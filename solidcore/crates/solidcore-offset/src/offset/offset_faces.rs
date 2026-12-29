@@ -4919,6 +4919,45 @@ impl OffsetFacesExecutive {
             faces.push(f);
             surfaces.push(surface);
         }
+        // A vanished corner cannot be closed by bridging its old edges: a top moved
+        // past a hole beside a slope would keep a fin of the old slope (#43401). When
+        // the plane supports the body, its inward move is exactly a half-space clip.
+        if let ([face], [target]) = (faces.as_slice(), surfaces.as_slice())
+            && let Some(surface) = consumed::inward_corner_sheet(k, b, *face, target, distance)?
+        {
+            eprintln!("DIAG clip_selected face={face:?} distance={distance}");
+            let mut legacy = b.clone_standing_for_self_keeping_definitions()?;
+            let old = local_operation_simple_swallowing(
+                k, &mut legacy, &faces, surfaces.clone(),
+            );
+            let volume = crate::mass::integrator::properties::brep_volume_default(
+                k, &mut legacy, 1e-8,
+            );
+            eprintln!(
+                "DIAG legacy={old:?} faces={} volume={volume:?}",
+                legacy.face_list().len(),
+            );
+            // Include the followed-blend marks: another closing pass, or putting
+            // the rounds back, must find the replacement face too.
+            let kept: Vec<Attribute> = b
+                .entity_attributes(EntityRef::Face(*face))
+                .into_iter()
+                .filter(|(_, a)| a.behavior().is_copy())
+                .map(|(_, a)| a.make_copy())
+                .collect();
+            let (mut sheet, cap) = crate::topology::brep::sheet::sheet_on(k, surface, tol)?;
+            put(&mut sheet, &kept, Some(EntityRef::Face(cap)))?;
+            let body = std::mem::take(b);
+            *b = crate::boolean::api_brep::boolean(
+                k,
+                body,
+                sheet,
+                crate::geom::a_object::BooleanOperation::Slice,
+            )?
+            .result;
+            b.refresh_cached_topology();
+            return Ok(());
+        }
         let targets: Vec<Surface> = surfaces.clone();
         // The local operation takes the surfaces over, also when it fails.
         let swallowed = local_operation_simple_swallowing(k, b, &faces, surfaces)?;

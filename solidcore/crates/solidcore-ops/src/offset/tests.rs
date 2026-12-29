@@ -29,6 +29,128 @@ fn block() -> Body {
 
 const ABC: f64 = 6000.0;
 
+/// The section in solidcraft#43401, extruded along Y, with an upright through bore.
+/// `height` may also be the final height, to build the expected part independently.
+fn sloping_bored_block(case: &str, height: f64, hole_x: f64) -> Body {
+    use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
+    let slope = (16.906_641 - 10.648_046) / 10.840_205;
+    let edge = 10.840_205 + (height - 16.906_641) / slope;
+    let points = [
+        [0.0, 0.0],
+        [45.0, 0.0],
+        [45.0, height],
+        [edge, height],
+        [0.0, 10.648_046],
+    ];
+    let section = Region2 {
+        outer: Loop2 {
+            segs: points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .map(|(a, b)| Seg2::Line {
+                    a: Vec2::new(a[0], a[1]),
+                    b: Vec2::new(b[0], b[1]),
+                })
+                .collect(),
+        },
+        holes: Vec::new(),
+    };
+    let plane = Plane {
+        origin: Vec3::new(0.0, 0.0, 0.0),
+        x: Vec3::new(1.0, 0.0, 0.0),
+        y: Vec3::new(0.0, 0.0, 1.0),
+    };
+    let block = crate::prism::extrude_planar_regions(&plane, &[section], -30.0, 0.0)
+        .unwrap_or_else(|e| panic!("{case}: prism: {e:?}"));
+    let drill = make_cylinder([hole_x, 11.720_824, -1.0], 2.205_354, 50.719_923)
+        .unwrap_or_else(|e| panic!("{case}: drill: {e:?}"));
+    crate::boolean::boolean(block, drill, crate::BooleanOp::Subtract)
+        .unwrap_or_else(|e| panic!("{case}: bore: {e:?}"))
+        .unwrap_or_else(|| panic!("{case}: bore removed the block"))
+}
+
+/// Lowering a supporting top past the hole/slope corners must remove the old slope's fin.
+/// At H = 16.906641 - 2.725763 = 14.180878 the slope ends at
+/// a = (H - 10.648046) / m, m = (16.906641 - 10.648046) / 10.840205.
+/// The section's area is 45 H - a (H - 10.648046)/2. The whole bore is now under the
+/// flat top, so V = 30 [45 H - (H - 10.648046)^2/(2m)] - pi r^2 H
+/// = 18603.2465 mm^3 (8 faces). Reflecting X, or turning Z onto -X, preserves V.
+/// Moving a hole already clear of the slope is the neighbouring unchanged case.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn a_supporting_top_moved_past_a_bore_keeps_no_old_slope() {
+    all_fixes();
+    let high: f64 = 16.906_641;
+    let by = -2.725_763;
+    let low = high + by;
+    let slope = (high - 10.648_046) / 10.840_205;
+    let expected = 30.0 * (45.0 * low - (low - 10.648_046).powi(2) / (2.0 * slope))
+        - PI * 2.205_354_f64.powi(2) * low;
+    for (case, hole_x, matrix, pick) in [
+        (
+            "reported",
+            12.380_524,
+            crate::affine::translation([0.0; 3]).unwrap(),
+            [44.3, 29.3, high],
+        ),
+        (
+            "mirror",
+            12.380_524,
+            [
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [45.0, 0.0, 0.0, 1.0],
+            ],
+            [0.7, 29.3, high],
+        ),
+        (
+            "sideways",
+            12.380_524,
+            [
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            [-high, 29.3, 44.3],
+        ),
+        (
+            "hole clear before the move",
+            20.0,
+            crate::affine::translation([0.0; 3]).unwrap(),
+            [44.3, 29.3, high],
+        ),
+    ] {
+        let b = sloping_bored_block(case, high, hole_x);
+        b.transform(&matrix)
+            .unwrap_or_else(|e| panic!("{case}: transform: {e:?}"));
+        let o = b
+            .to_record()
+            .unwrap_or_else(|e| panic!("{case}: record: {e:?}"))
+            .1;
+        let top = b
+            .face_at(&o, pick, 1e-6)
+            .unwrap_or_else(|e| panic!("{case}: pick: {e:?}"))
+            .unwrap_or_else(|| panic!("{case}: top not found"));
+        offset_faces(&b, &o, &[top], by)
+            .unwrap_or_else(|e| panic!("{case}: offset: {e:?}"));
+        let actual = b
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("{case}: volume: {e:?}"));
+        assert!(rel(actual, expected) < 1e-8, "{case}: {actual} vs {expected}");
+        let counts = b
+            .counts()
+            .unwrap_or_else(|e| panic!("{case}: counts: {e:?}"));
+        assert_eq!(counts[0], 8, "{case}: {counts:?}");
+        let direct = sloping_bored_block(case, low, hole_x);
+        let direct_volume = direct
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("{case}: direct volume: {e:?}"));
+        assert!(rel(actual, direct_volume) < 1e-8, "{case}: direct build");
+    }
+}
+
 fn rel(a: f64, b: f64) -> f64 {
     (a - b).abs() / b.abs().max(1.0)
 }

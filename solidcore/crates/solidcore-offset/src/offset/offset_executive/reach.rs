@@ -5616,6 +5616,50 @@ fn corner_with_quadric(
     line_with_quadric(planes_line(p, a, b, tangent_sine), q, tolerance)
 }
 
+/// Whether replacing plane `f` by `target` loses a three-face corner with a kept plane
+/// and quadric. The two planes must meet in a line proved apart from the quadric; parallel
+/// planes and an undecided intersection select no event. This uses the reach's own exact
+/// classes and discriminant enclosure, without following either old corner to a guessed end.
+pub(in crate::offset) fn plane_corner_lost(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    target: &Surface,
+) -> Result<bool> {
+    let Some(Exact::Plane(new)) = exact_class(k, target, b.tolerance())? else {
+        return Ok(false);
+    };
+    for v in crate::topology::face::p4::vertices(b, f, None, false, None)? {
+        k.check_cancelled(LOCAL_OP)?;
+        let others: Vec<FaceId> = crate::topology::vertex::faces(b, v)?
+            .into_iter()
+            .filter(|&g| g != f)
+            .collect();
+        let [a, c] = others.as_slice() else {
+            continue;
+        };
+        let class = |g: FaceId| -> Result<Option<Exact>> {
+            match b.face(g)?.surface.as_ref() {
+                Some(s) => exact_class(k, s, b.tolerance()),
+                None => Ok(None),
+            }
+        };
+        let (plane, quadric) = match (class(*a)?, class(*c)?) {
+            (Some(Exact::Plane(p)), Some(Exact::Quadric(q)))
+            | (Some(Exact::Quadric(q)), Some(Exact::Plane(p))) => (p, q),
+            _ => continue,
+        };
+        let at = crate::topology::vertex::point(b, v)?;
+        if planes_line(at, new, plane, EFF_ZERO).is_some()
+            && corner_with_quadric(at, new, plane, &quadric, EFF_ZERO, b.tolerance())
+                == CornerMeeting::Nowhere
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Where the plane `a` and two cylinders on one axis direction, `q` and another (or a
 /// cylinder `q` and a cone on its axis line, or equal-absolute-slope cones), meet at a
 /// corner, from the vertex `p`: where
@@ -7946,6 +7990,10 @@ fn corner(
                                 && planes_line(p, x, y, at.tangent_sine).is_some() =>
                         {
                             let faces = [at.own, Some(*fc), Some(*fd)];
+                            eprintln!(
+                                "DIAG nowhere vertex={:?} faces={faces:?} p={p:?}",
+                                at.vertex,
+                            );
                             let named = corner_passes_wall(
                                 k,
                                 b,
@@ -7957,6 +8005,7 @@ fn corner(
                                 at.tangent_sine,
                             )?;
                             if let Some(named) = named {
+                                eprintln!("DIAG corner_refusal={named:?}");
                                 return Err(named);
                             }
                             None

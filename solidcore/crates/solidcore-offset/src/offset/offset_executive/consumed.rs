@@ -5,6 +5,8 @@
 //! the opposing planes; a concave root distinguishes a rib from its persistent wall.
 //! An exact shoulder cut reconstructs the surviving planar neighbors. The
 //! persistent wall's new boundary must remain on its original trimmed face.
+//! A supporting plane moved inward past a vanished corner is clipped on its new plane,
+//! with the same positive rational hulls proving which faces the clip can reach.
 //!
 //! Upstream: none (regularized inner offsets).
 //! Deviations: finite topology walks and at most the input face count of
@@ -23,7 +25,7 @@ use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::math::{gamma, CPoint, NOW};
 use crate::nurbs::nurbs_crv::crv_split;
 use crate::surface::implicit::rounding_index;
-use crate::surface::surface::SurfaceKind;
+use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::brep::p1 as bp1;
 use crate::topology::brep::p3::with_nurb;
 use crate::topology::edge;
@@ -525,6 +527,93 @@ fn point_in_slab(point: CPoint, p: Plane, gap: f64, tolerance: f64) -> bool {
         && rounding.is_finite()
         && d - rounding >= -tolerance
         && d + rounding <= gap + tolerance
+}
+
+/// A sheet for an inward move of a supporting plane that loses a corner. Only the moved
+/// face and its neighbours may reach past the target; every neighbour is a plane or an
+/// upright cylinder, so clipping retrims the same supports as the local operation. All
+/// other faces are proved behind the target, and the whole body behind the old plane, by
+/// positive rational hulls. A fitted net supplies no such proof.
+///
+/// The slice keeps the normal's side, so the sheet faces into the body. Its face will be
+/// reversed in the result, carrying the moved face's attributes onto the new cap.
+pub(in crate::offset) fn inward_corner_sheet(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    target: &Surface,
+    distance: f64,
+) -> Result<Option<Surface>> {
+    if distance >= 0.0 || !distance.is_finite() {
+        return Ok(None);
+    }
+    let Some(old) = plane(b, f)? else {
+        return Ok(None);
+    };
+    let lost = super::reach::plane_corner_lost(k, b, f, target)?;
+    eprintln!("DIAG corner_lost={lost} face={f:?} distance={distance}");
+    if !lost {
+        return Ok(None);
+    }
+    let new = Plane {
+        origin: old.origin + old.normal * distance,
+        normal: old.normal,
+    };
+    let mut neighbours = BTreeSet::new();
+    for e in face4::edges(b, f, None, false, None)? {
+        neighbours.extend(edge::faces(b, e, None)?);
+    }
+    for g in bp1::faces(b, None)? {
+        k.check_cancelled(OP)?;
+        if !in_slab(k, b, g, old, f64::INFINITY)? {
+            eprintln!("DIAG old_support_unproved face={g:?}");
+            return Ok(None);
+        }
+        if g == f {
+            continue;
+        }
+        if !neighbours.contains(&g) {
+            if !in_slab(k, b, g, new, f64::INFINITY)? {
+                return Ok(None);
+            }
+        } else if let Some(p) = plane(b, g)? {
+            // A deliberate split of the top is a separate face to keep, not another
+            // part of the cap to move with it. Clipping would erase its step.
+            if p.normal.cross(old.normal) == Vec3::ZERO {
+                return Ok(None);
+            }
+        } else {
+            let Some(surface) = b.face(g)?.surface.as_ref() else {
+                return Ok(None);
+            };
+            let Some(found) = crate::surface::recognise::analytic_of(k, surface, b.tolerance())?
+            else {
+                return Ok(None);
+            };
+            let crate::surface::implicit::Implicit::Cone {
+                axis, tan_angle, ..
+            } = found.implicit
+            else {
+                return Ok(None);
+            };
+            if !found.exact || tan_angle != 0.0 || axis.cross(old.normal) != Vec3::ZERO {
+                return Ok(None);
+            }
+        }
+    }
+    let mut scratch = b.clone_standing_for_self_keeping_definitions()?;
+    let bounds = crate::query::brep::calculate_bounding_box(
+        k,
+        &mut scratch,
+        crate::query::brep::BoundingBoxOptions::default(),
+    )?;
+    crate::topology::brep::planar_section::create_plane_from_bbox(
+        k,
+        &bounds,
+        new.origin,
+        -new.normal,
+        b.tolerance(),
+    )
 }
 
 /// The protrusion is wholly beyond its shoulder. This distinguishes its short

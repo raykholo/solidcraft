@@ -1,0 +1,1 @@
+offset: an inward top offset past a hole beside a slope trims the slope at the new top instead of leaving a fin at vanished corners (#43401)
