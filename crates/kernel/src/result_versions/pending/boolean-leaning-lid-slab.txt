@@ -1,0 +1,1 @@
+boolean: cuts by a leaning lid remove the thin slab where its side faces overlap the block (#39094)

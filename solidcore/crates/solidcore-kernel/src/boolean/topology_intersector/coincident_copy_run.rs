@@ -286,6 +286,7 @@ fn copied_by_coincident_pair<O: ClassObject>(
         if b_surface.same_analytic_surface(t_surface, tol, &region) != Some(true)
             && (k.caches.leaning_walls_apart.get()
                 || !b_surface.is_one_wall_inside(t_surface, reach, &region))
+            && !super::coincident_strip::faces_share_end_strip(k, bb, bf, tb, tf)?
         {
             continue;
         }

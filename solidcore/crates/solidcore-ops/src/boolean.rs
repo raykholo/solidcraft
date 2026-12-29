@@ -605,6 +605,7 @@ fn without_the_gap(
     op: BooleanOp,
     expect: Expect,
 ) -> KernelResult<Option<Done>> {
+    eprintln!("DIAG fallback without-plane-gap");
     let (a, b) = operands.matched(k)?;
     let (first, second) = (brep_copy(k, &a)?, brep_copy(k, &b)?);
     let mut done = matched_pair(k, a, b, op, expect, Contract::Proved);

@@ -29,6 +29,13 @@
 //! and farther from it than the tolerance. Deciding the rule up front, from the planes and
 //! the faces' boundaries, removes all three.
 //!
+//! An overlap ending on one face's boundary need not cross both faces (#39094).
+//! [`ends_inside_coincident_pair`] uses the same affine hull bounds and additionally
+//! certifies positive overlap of the faces' projected ranges. That pair takes the
+//! coincident-edge imprint path. The sector and copied-edge gate use the same certificate.
+//! This construction never divides by the planes' sine, including below the crossing
+//! rule's angular guard. A shared boundary without positive overlap stays an intersection.
+//!
 //! The decision is a certificate over the whole face, not a sample and not an assumption
 //! about its shape. A face is compact, so the supremum of an affine function over it is
 //! reached on its boundary (inner loops included: they are checked too, and need not be).
@@ -100,7 +107,7 @@ use crate::surface::surface::Surface;
 use crate::topology::face::p2 as face_p2;
 use crate::topology::proto_topology::DeclaredContact;
 use crate::topology::topology_traverser::face_edges;
-use crate::topology::{edge, Brep, EdgeId};
+use crate::topology::{edge, Brep, EdgeId, FaceId};
 
 use super::p1::{can_imprint, ignore_soft, FaceIntersection};
 use super::p2::IntersectorBrepP2;
@@ -207,6 +214,195 @@ impl PlanePos {
             + 2.0 * e)
             * (1.0 + gamma(2))
     }
+}
+
+/// The existing affine boundary certificate, with an inward-enclosed range witnessed by
+/// edge ends. Unlike a crossing through both faces, an overlap beside the end of one face
+/// needs its edges imprinted as a coincident pair, not just its crossing omitted (#39094).
+struct BoundaryBand {
+    own: PlanePos,
+    other: PlanePos,
+    sine: f64,
+    sense: f64,
+    tol: f64,
+    within: (bool, bool),
+    min_upper: f64,
+    max_lower: f64,
+}
+
+impl BoundaryBand {
+    fn pair(a: PlanePos, mut b: PlanePos, tol: f64) -> Option<[Self; 2]> {
+        if a.unit_normal.dot(b.unit_normal) < 0.0 {
+            b.unit_normal = -b.unit_normal;
+        }
+        let sine = a.unit_normal.cross(b.unit_normal).length();
+        // This certificate never divides by sine or constructs the crossing line.
+        // The crossing rule's EFF_ZERO_SQRT guard would exclude the very leans
+        // whose full faces part but whose overlap stays in the band.
+        let crossing = sine.is_finite() && sine > 0.0;
+        if !crossing || !tol.is_finite() || tol <= 0.0 {
+            return None;
+        }
+        Some([(a, b, 1.0), (b, a, -1.0)].map(|(own, other, sense)| Self {
+            own,
+            other,
+            sine,
+            sense,
+            tol,
+            within: (true, true),
+            min_upper: f64::INFINITY,
+            max_lower: f64::NEG_INFINITY,
+        }))
+    }
+
+    /// Gap on the face's own plane, as in the sector's `planes_part`: a copied edge
+    /// may lie on the other plane. Projecting is affine, so projected hulls still
+    /// enclose the trace; its in-plane uncertainty is at most the edge zone, which
+    /// changes the gap by `zone * sine`. The projection's point error includes the
+    /// input coordinates (four times their error bounds its Euclidean norm), the
+    /// own-plane distance, and the scaled normal and subtraction, then the gap's
+    /// rounding and that of the final interval endpoints.
+    fn level(&self, q: Point3, e: f64, zone: f64) -> (f64, f64) {
+        let (h, h_rounding) = self.own.signed_distance(q);
+        let projected = q - self.own.unit_normal * h;
+        let error = (4.0 * e + h_rounding + gamma(16) * (q.length() + h.abs()))
+            * (1.0 + gamma(4));
+        let (g, rounding) = self.other.signed_distance(projected);
+        let margin = (error + rounding + self.sine * zone + gamma(4) * g.abs())
+            * (1.0 + gamma(4));
+        (self.sense * g, margin)
+    }
+
+    /// Hulls prove containment over every boundary; ends only witness an interval inside
+    /// the face's projection. Missing hulls and non-finite bounds prove nothing.
+    fn include(&mut self, k: &Kernel, curve: &Curve, interval: &Extent1d, zone: f64) -> Result<bool> {
+        k.check_cancelled(OP_STRIP)?;
+        if !zone.is_finite() || zone < 0.0 {
+            return Ok(false);
+        }
+        let Some(hull) = curve.hull_points_over(interval) else {
+            return Ok(false);
+        };
+        if hull.is_empty() {
+            return Ok(false);
+        }
+        for (q, e) in hull {
+            if !e.is_finite() || e < 0.0 {
+                return Ok(false);
+            }
+            let (g, margin) = self.level(q, e, zone);
+            if !g.is_finite() || !margin.is_finite() || margin < 0.0 {
+                return Ok(false);
+            }
+            self.within.0 &= g + margin < self.tol;
+            self.within.1 &= -g + margin < self.tol;
+        }
+        for t in [interval.min(), interval.max()] {
+            let q = match curve.evaluate_point(k, t) {
+                Ok(q) => q,
+                Err(e) if e.is_cancelled() => return Err(e),
+                Err(_) => return Ok(false),
+            };
+            let (g, margin) = self.level(q, gamma(8) * q.length(), zone);
+            let (lower, upper) = (g - margin, g + margin);
+            if !lower.is_finite() || !upper.is_finite() || margin < 0.0 {
+                return Ok(false);
+            }
+            self.min_upper = self.min_upper.min(upper);
+            self.max_lower = self.max_lower.max(lower);
+        }
+        Ok(true)
+    }
+
+    fn shares_end_strip(&self, other: &Self) -> bool {
+        // On A, g_B, and on B, -g_A, are the same affine coordinate
+        // (n_B - n_A).p + d_A - d_B. Each connected face projects to an interval.
+        // These witnessed intervals lie INSIDE those projections: strict overlap
+        // excludes faces that only meet at a shared boundary from opposite sides.
+        let overlap = self.min_upper.max(other.min_upper) < self.max_lower.min(other.max_lower);
+        let crosses = |b: &Self| b.min_upper < 0.0 && b.max_lower > 0.0;
+        // The crossing-through-both-faces rule already handles that construction.
+        let both_cross = crosses(self) && crosses(other);
+        overlap
+            && !both_cross
+            && ((self.within.0 && other.within.1) || (other.within.0 && self.within.1))
+    }
+}
+
+/// Whether planar faces overlap beside the end of one face and remain within their
+/// intersection band wherever both reach. Whole boundaries certify containment; inward
+/// endpoint witnesses certify positive projected overlap (see [`BoundaryBand`]).
+pub(super) fn ends_inside_coincident_pair<O: ClassObject>(
+    k: &Kernel,
+    brep: &impl IntersectorBrepP2<O>,
+    fa: O,
+    fb: O,
+) -> Result<bool> {
+    let (Some(pa), Some(pb)) = (plane_pos(brep, fa), plane_pos(brep, fb)) else {
+        return Ok(false);
+    };
+    let tol = xsect_tol_3d_from_zones(
+        k,
+        object_zone_tol_3d(k, brep, Some(fa))?,
+        object_zone_tol_3d(k, brep, Some(fb))?,
+    );
+    let Some([mut a, mut b]) = BoundaryBand::pair(pa, pb, tol) else {
+        return Ok(false);
+    };
+    for (face, band) in [(fa, &mut a), (fb, &mut b)] {
+        for edge in brep.face_edges_kept(k, face)? {
+            let (Some(curve), Some(interval)) = (
+                brep.edge_curve(edge).flatten().and_then(|c| brep.curve(c)),
+                brep.edge_interval(edge),
+            ) else {
+                return Ok(false);
+            };
+            let zone = object_zone_tol_3d(k, brep, Some(edge))?;
+            if !band.include(k, curve, &interval, zone)? {
+                return Ok(false);
+            }
+        }
+    }
+    let accepted = a.shares_end_strip(&b);
+    eprintln!("DIAG end-pair accepted={accepted} tol={tol:e} sine={:e} a=[{:e},{:e}] b=[{:e},{:e}] sides={:?}/{:?}",
+        a.sine, a.min_upper, a.max_lower, b.min_upper, b.max_lower, a.within, b.within);
+    Ok(accepted)
+}
+
+/// The same end-strip certificate for the concrete faces read by the sector and merge.
+pub(crate) fn faces_share_end_strip(
+    k: &Kernel,
+    a: &Brep,
+    fa: FaceId,
+    b: &Brep,
+    fb: FaceId,
+) -> Result<bool> {
+    let (Some(sa), Some(sb)) = (face_p2::surface(a, fa)?, face_p2::surface(b, fb)?) else {
+        return Ok(false);
+    };
+    let (Some(pa), Some(pb)) = (PlanePos::from_surface(sa), PlanePos::from_surface(sb)) else {
+        return Ok(false);
+    };
+    let tol = xsect_tol_3d_from_zones(k, face_p2::tolerance(a, fa)?, face_p2::tolerance(b, fb)?);
+    let Some([mut ba, mut bb]) = BoundaryBand::pair(pa, pb, tol) else {
+        return Ok(false);
+    };
+    for (brep, face, band) in [(a, fa, &mut ba), (b, fb, &mut bb)] {
+        for edge in face_edges(brep, face)? {
+            let record = brep.edge(edge)?;
+            let Some(curve) = record.curve.as_ref() else {
+                return Ok(false);
+            };
+            let zone = zone_tol3d(k, edge::tolerance(brep, edge)?);
+            if !band.include(k, curve, &record.interval, zone)? {
+                return Ok(false);
+            }
+        }
+    }
+    let accepted = ba.shares_end_strip(&bb);
+    eprintln!("DIAG end-sector fa={fa:?} fb={fb:?} accepted={accepted} tol={tol:e} sine={:e} a=[{:e},{:e}] b=[{:e},{:e}] sides={:?}/{:?}",
+        ba.sine, ba.min_upper, ba.max_lower, bb.min_upper, bb.max_lower, ba.within, bb.within);
+    Ok(accepted)
 }
 
 /// Whether the crossing line of planar faces `fa` and `fb` (of the two operands) lies
@@ -1027,6 +1223,67 @@ mod tests {
     const TOL: f64 = 1e-5;
     const LEN: f64 = 10.0;
     const OFF: f64 = 5e-6;
+
+    /// A side pair of the leaning lid, with its bottom edge at the crossing exactly.
+    /// Both whole faces leave the 1e-7 band, but their shared 1.5e-5-high strip is
+    /// less than 1.1e-12 wide. A neighbouring pair sharing only the upper edge has
+    /// no such strip, nor does a pair separated along the height. Copying the edges
+    /// onto A's plane must leave the certificate on B's own plane unchanged.
+    #[test]
+    fn an_end_strip_needs_positive_overlap_but_not_two_crossings() {
+        let k = Kernel::default();
+        for slope in [7.071067811865475e-8, -7.071067811865475e-8] {
+            for (foot, copied, expected) in [
+                (0.0, false, true),
+                (0.0, true, true),
+                (1.5e-5, false, false),
+                (1.5e-5, true, false),
+                (1e-3, false, false),
+            ] {
+                let case = format!("slope {slope:e}, foot {foot:e}, copied {copied}");
+                let normal = Vec3::new(1.0, 0.0, -slope);
+                let pa = PlanePos {
+                    origin: Point3::ZERO,
+                    unit_normal: Vec3::X,
+                };
+                let pb = PlanePos {
+                    origin: Point3::ZERO,
+                    unit_normal: normal / normal.length(),
+                };
+                let [mut a, mut b] = BoundaryBand::pair(pa, pb, 1e-7)
+                    .unwrap_or_else(|| panic!("{case}: planes do not cross"));
+                for (band, tilt, bottom, top) in [
+                    (&mut a, 0.0, -21.496985, 1.5e-5),
+                    (&mut b, if copied { 0.0 } else { slope }, foot, 9.473),
+                ] {
+                    let corners = [
+                        Point3::new(tilt * bottom, 0.0, bottom),
+                        Point3::new(tilt * bottom, 44.733, bottom),
+                        Point3::new(tilt * top, 44.733, top),
+                        Point3::new(tilt * top, 0.0, top),
+                    ];
+                    for (p, q) in [
+                        (corners[0], corners[1]),
+                        (corners[1], corners[2]),
+                        (corners[2], corners[3]),
+                        (corners[3], corners[0]),
+                    ] {
+                        let line = Curve::from(
+                            Line::create_line_segment(3, p, q, None)
+                                .unwrap_or_else(|e| panic!("{case}: line: {e:?}")),
+                        );
+                        assert!(
+                            band.include(&k, &line, &Extent1d::from_min_max(0.0, 1.0), 1e-6)
+                                .unwrap_or_else(|e| panic!("{case}: boundary: {e:?}")),
+                            "{case}"
+                        );
+                    }
+                }
+                assert_eq!(a.shares_end_strip(&b), expected, "{case}");
+                assert_eq!(b.shares_end_strip(&a), expected, "{case}, reverse order");
+            }
+        }
+    }
 
     fn cubic(points: &[Point3; 4]) -> Curve {
         Curve::from(

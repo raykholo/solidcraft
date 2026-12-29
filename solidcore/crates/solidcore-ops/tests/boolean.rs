@@ -63,6 +63,85 @@ fn two_overlapping_boxes() {
     assert!(near(volume(&i), 1.0), "{}", volume(&i));
 }
 
+/// The leaning lid of #39094. Its bottom is
+/// z = 21.496985 - tan(1e-7)/sqrt(2) * (x - 14.8725 - y + 22.3665).
+/// The linear terms integrate to zero over the centred rectangle, so the cut has
+/// 29.745 * 44.733 * 21.496985 = 28603.524619498725 mm³, up to the side wedges
+/// (less than 5e-15 mm³). Leaving the slab gives 28603.544578245 instead.
+/// The opposite lean reverses the side pairs; zero lean is the neighbouring aligned cut.
+#[test]
+fn a_leaning_lid_cuts_the_thin_slab_in_both_orientations() {
+    all_fixes();
+    let axis = [-0.1772156967467624, -0.09477108365911735, 0.37233209975102466];
+    let turn = solidcore_ops::affine::rotation([0.0; 3], axis, 114.0123_f64.to_radians()).unwrap();
+    let shift = solidcore_ops::affine::translation([-835.977, 628.737, 0.0]).unwrap();
+    for lean in [1e-7, -1e-7, 0.0] {
+        for turned in [false, true] {
+            let case = format!("lean {lean:e}, turned {turned}");
+            let make = |[x, y, z]: [f64; 3], [l, w, h]: [f64; 3]| {
+                // solid.box extrudes a rectangle, then Combine reads the body record.
+                let p = [[x, y, z], [x + l, y, z], [x + l, y + w, z], [x, y + w, z]];
+                let lines = [(p[0], p[1]), (p[1], p[2]), (p[2], p[3]), (p[3], p[0])]
+                    .map(|(start, end)| Curve::Line { start, end });
+                let body = extrude(
+                    &lines,
+                    [0.0, 0.0, 1.0],
+                    (z + h) - z,
+                    0.0,
+                    DraftCorner::Curvature,
+                    true,
+                )
+                .unwrap_or_else(|e| panic!("{case}: box: {e:?}"));
+                let (record, _) = body
+                    .to_record()
+                    .unwrap_or_else(|e| panic!("{case}: record: {e:?}"));
+                Body::from_record(&record, true)
+                    .unwrap_or_else(|e| panic!("{case}: read: {e:?}"))
+                    .0
+            };
+            let a = make([0.0; 3], [29.745, 44.733, 21.497]);
+            let b = make([0.0, 0.0, 21.496985], [29.745, 44.733, 9.473]);
+            let tilt = solidcore_ops::affine::rotation(
+                [14.8725, 22.3665, 21.496985],
+                [1.0, 1.0, 0.0],
+                lean,
+            )
+            .unwrap_or_else(|e| panic!("{case}: tilt: {e:?}"));
+            b.transform(&tilt)
+                .unwrap_or_else(|e| panic!("{case}: lean: {e:?}"));
+            if turned {
+                for body in [&a, &b] {
+                    body.transform(&turn)
+                        .unwrap_or_else(|e| panic!("{case}: turn: {e:?}"));
+                    body.transform(&shift)
+                        .unwrap_or_else(|e| panic!("{case}: shift: {e:?}"));
+                }
+            }
+            let cut = boolean(a, b, BooleanOp::Subtract)
+                .unwrap_or_else(|e| panic!("{case}: cut: {e:?}"))
+                .unwrap_or_else(|| panic!("{case}: empty cut"));
+            let got = cut
+                .volume(1e-8)
+                .unwrap_or_else(|e| panic!("{case}: volume: {e:?}"));
+            let want = 29.745 * 44.733 * 21.496985;
+            assert!((got - want).abs() < 1e-6, "{case}: {got} != {want}");
+            let (record, _) = cut
+                .to_record()
+                .unwrap_or_else(|e| panic!("{case}: save: {e:?}"));
+            let read = Body::from_record(&record, true)
+                .unwrap_or_else(|e| panic!("{case}: read cut: {e:?}"))
+                .0;
+            let report = read
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{case}: check: {e:?}"));
+            assert!(report.is_valid(), "{case}: {}", report.text);
+            assert!(read
+                .is_manifold_solid()
+                .unwrap_or_else(|e| panic!("{case}: manifold: {e:?}")));
+        }
+    }
+}
+
 /// A pocket cut into a block's top that stops a wall `w` short of the block's side, the two
 /// boxes made as the app makes them (tangency-labs/solidcraft#27209): each a rectangle extruded
 /// up, the pocket from z = 0.17 by 0.25 - 0.17 (a rounding under 0.08), and every tolerance

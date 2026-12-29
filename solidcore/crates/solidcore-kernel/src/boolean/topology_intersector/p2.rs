@@ -170,7 +170,7 @@ use crate::EntityRef;
 
 use super::coincident_copy_run::drop_runs_along_coincident_copies;
 use super::coincident_strip::{
-    crossing_inside_coincident_pair, seam_strip_contacts, strip_contacts,
+    crossing_inside_coincident_pair, ends_inside_coincident_pair, seam_strip_contacts, strip_contacts,
 };
 use super::curved_strip::drop_strip_crossings;
 use super::duplicate_edge_run::{
@@ -1956,6 +1956,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 };
                 let (mut are_coincident, _coincident_distance) =
                     surface_coincidence_check(k, brep, surf1, surf2, coinc_tol, false)?;
+                eprintln!("DIAG surface-pair {ii}/{jj} coincident={are_coincident} tol={coinc_tol:e}");
                 // Not upstream (#36787): the check above compares whole surfaces, and two round
                 // walls whose axes lean apart by a hair part beyond the tolerance far from
                 // where the faces meet. The faces meet only where both their boxes reach: walls
@@ -1982,6 +1983,14 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 if !are_coincident && crossing_inside_coincident_pair(k, brep, f1, f2)? {
                     continue;
                 }
+
+                // A strip can end on one face's boundary instead of crossing both faces.
+                // Its boundary still needs copying and imprinting, as for a coincident
+                // surface pair, so the slab's four corners have the same mates (#39094).
+                if !are_coincident {
+                    are_coincident = ends_inside_coincident_pair(k, brep, f1, f2)?;
+                }
+                eprintln!("DIAG imprint-pair {ii}/{jj} coincident={are_coincident}");
 
                 let ang_tol_deg = 20.0;
                 k.work_counters.add_face_intersection();

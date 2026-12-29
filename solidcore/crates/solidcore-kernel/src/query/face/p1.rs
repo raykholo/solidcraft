@@ -275,6 +275,11 @@ pub fn faces_on_other_surfaces(
         return Ok(true);
     }
     if let (SurfaceKind::Plane(pa), SurfaceKind::Plane(pb)) = (a.kind(), b.kind()) {
+        if crate::boolean::topology_intersector::coincident_strip::faces_share_end_strip(
+            k, brep, face, other, other_face,
+        )? {
+            return Ok(false);
+        }
         return planes_part(k, brep, face, pb, other, other_face, pa);
     }
     // of one kind, only quadrics have definitions that tell two surfaces apart
