@@ -804,9 +804,11 @@ fn sections(
             )?
         };
         let Some(section) = solved else {
+            eprintln!("DIAG sections missing at={t}");
             return Ok(None);
         };
         if !is_ball_at(k, target, solver, offsets, past_domain, curve, t, &section)? {
+            eprintln!("DIAG sections not-ball at={t} past={past_domain:?}");
             return Ok(None);
         }
         out.push(section);
@@ -973,6 +975,7 @@ pub(super) fn is_ball_at(
         let radius = offsets.get(rail).map_or(f64::NAN, |o| o.abs());
         let miss = ((*centre - contact).length() - radius).abs();
         if miss.is_nan() || miss > tol {
+            eprintln!("DIAG ball rail={rail} contact={contact:?} centre={centre:?} radius={radius} miss={miss} tol={tol}");
             return Ok(false);
         }
     }
@@ -1480,6 +1483,7 @@ fn rails_wholly_past(
     alone: bool,
     tangency: &mut Tangency,
 ) -> Result<([Option<Rollover>; 2], bool)> {
+    eprintln!("DIAG rollover edge={:?} faces={:?} offsets={:?}", inputs.edge, inputs.faces, inputs.offsets);
     let none = [None, None];
     // the section solves set the solver's trace state: it is put back after the probe
     let saved = solver.base().clone();
@@ -1493,6 +1497,7 @@ fn rails_wholly_past(
         tangency,
     ));
     *solver.base_mut() = saved.clone();
+    eprintln!("DIAG rollover proposal={}", matches!(&probed, Ok(Some(Some(_)))));
     let Some(Some(mut sides)) = probed? else {
         return Ok((none, false));
     };
@@ -1530,7 +1535,9 @@ fn rails_wholly_past(
             } else {
                 &mut *target
             };
-            if carried(k, on, solver, inputs, &sides, trial, true)? {
+            let carries = carried(k, on, solver, inputs, &sides, trial, true)?;
+            eprintln!("DIAG rollover rail={rail} candidate={rollover:?} carried={carries}");
+            if carries {
                 *slot = Some(rollover);
                 break;
             }
@@ -2672,7 +2679,9 @@ fn carried_rolled(
                 }
                 continue;
             }
-            if off(classify(k, target, rollover.face, uv, tolerance)?)
+            let class = classify(k, target, rollover.face, uv, tolerance)?;
+            eprintln!("DIAG rolled-contact rail={rail} face={:?} uv={uv:?} class={class:?}", rollover.face);
+            if off(class)
                 && !(inputs.seam_split && (index == 0 || index == last))
                     .then(|| end_contact_beside(k, target, solver, inputs, rail, rollover.face, uv))
                     .transpose()?
@@ -2755,6 +2764,7 @@ fn offset_proved_regular(
             | SurfaceKind::SurfOfExtrusion(_)
     );
     if !exact || !offset.is_finite() {
+        eprintln!("DIAG regular face={face:?} exact={exact} offset={offset}");
         return Ok(false);
     }
     let Some(with) = crate::topology::brep::p3::with_nurb(k, surface)? else {
@@ -2778,10 +2788,14 @@ fn offset_proved_regular(
     let d = if facing > 0.0 { offset } else { -offset };
     let domain = crate::topology::face::p2::uv_domain(target, face)?;
     let uv_box = [domain.min.x, domain.max.x, domain.min.y, domain.max.y];
-    if offset_proved_on_meridian(k, surface, nurb, d, uv_box)? {
+    let meridian = offset_proved_on_meridian(k, surface, nurb, d, uv_box)?;
+    eprintln!("DIAG regular face={face:?} offset={offset} net_offset={d} box={uv_box:?} meridian={meridian}");
+    if meridian {
         return Ok(true);
     }
-    nurb_offset_unfolded_once(k, nurb, d, uv_box)
+    let result = nurb_offset_unfolded_once(k, nurb, d, uv_box);
+    eprintln!("DIAG regular boxes={result:?}");
+    result
 }
 
 /// How far past the offset asked [`offset_proved_on_meridian`] proves it, as a share of it.
@@ -3414,6 +3428,7 @@ impl SessionObjects<'_> {
                         seam_split,
                     ),
                 };
+                eprintln!("DIAG rolled-rail side={which} face={onto:?} result={within:?}");
                 if probe(within)? != Some(true) {
                     return Ok(false);
                 }

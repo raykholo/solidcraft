@@ -1,0 +1,1 @@
+blend: sections on a rolled support keep both contact guesses instead of projecting a new second contact (#43033)

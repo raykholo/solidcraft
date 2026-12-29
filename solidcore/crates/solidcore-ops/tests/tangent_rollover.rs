@@ -6328,6 +6328,82 @@ fn a_boss_foot_round_that_touches_the_top_s_round_rests_on_its_ledge() {
     }
 }
 
+/// A boss of radius 10 hangs 5 below a 40 x 40 x 10 plate. Its free rim is rounded 2,
+/// then its foot is rounded `r`. Above `r = 3` the cylinder is consumed: in the meridian
+/// measured away from the plate, the old round's centre is `(8, 3)`, the foot's centre
+/// `(c, r)`, where `d = sqrt(10 r - 5)` and `c = 8 + d`. Their contact is
+/// `(8 + 2 d / (r + 2), 5 r / (r + 2))`. Integrating the squares of their radii gives
+/// `16000 + pi [985/3 + 10 r² + 8 (r+3) d - (c r²-32) acos((r-3)/(r+2))]`.
+/// At `r = 4` this is 17734.39554... mm³, the report's 17734.396. Below 3 the ordinary
+/// quarter-circle foot adds its spandrel to the boss's `1300 pi / 3 + 16 pi²`.
+/// Reflection in the plate's midplane and a rigid turn preserve that volume.
+#[test]
+fn a_rounded_boss_foot_rolls_over_its_free_round_on_either_side_of_a_plate() {
+    let quarter_about_x_and_moved = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, -1.0, 0.0, 0.0],
+        [20.0, -30.0, 7.0, 1.0],
+    ];
+    for r in [2.5_f64, 3.0, 3.1, 3.5, 4.0, 4.9, 5.5] {
+        let closed = if r <= 3.0 {
+            16000.0 + 1300.0 * PI / 3.0 + 16.0 * PI * PI
+                + PI * (20.0 * r * r + 5.0 * r * r * r / 3.0 - PI * (10.0 + r) * r * r / 2.0)
+        } else {
+            let d = (10.0 * r - 5.0).sqrt();
+            let c = 8.0 + d;
+            16000.0
+                + PI * (985.0 / 3.0 + 10.0 * r * r + 8.0 * (r + 3.0) * d
+                    - (c * r * r - 32.0) * ((r - 3.0) / (r + 2.0)).acos())
+        };
+        if r == 4.0 {
+            assert!((closed - 17734.396).abs() < 0.0005, "r {r}: {closed}");
+        }
+        for orientation in ["under", "above", "turned"] {
+            fixes();
+            let row = format!("foot {r}, {orientation}");
+            let above = orientation == "above";
+            let (base, tip, foot) = if above {
+                (10.0, 15.0, 10.0)
+            } else {
+                (-5.0, -5.0, 0.0)
+            };
+            let plate = make_box([-20.0, -20.0, 0.0], [40.0, 40.0, 10.0])
+                .unwrap_or_else(|e| panic!("{row}, plate: {e:?}"));
+            let boss = make_cylinder([0.0, 0.0, base], 10.0, 5.0)
+                .unwrap_or_else(|e| panic!("{row}, boss: {e:?}"));
+            let body = boolean(plate, boss, BooleanOp::Union)
+                .unwrap_or_else(|e| panic!("{row}, join: {e:?}"))
+                .unwrap_or_else(|| panic!("{row}, empty join"));
+            if orientation == "turned" {
+                body.transform(&quarter_about_x_and_moved)
+                    .unwrap_or_else(|e| panic!("{row}, transform: {e:?}"));
+            }
+            for (z, size) in [(tip, 2.0), (foot, r)] {
+                let at = if orientation == "turned" {
+                    [20.0, -30.0 - z, 17.0]
+                } else {
+                    [0.0, 10.0, z]
+                };
+                let edge = edge_at(&body, at);
+                blend(&body, Blend::Round, &[edge], &[size], &[], Corners::Filled)
+                    .unwrap_or_else(|e| panic!("{row}, round {size}: {e:?}"));
+            }
+            let report = body
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{row}, check: {e:?}"));
+            assert!(report.is_valid(), "{row}: {report}");
+            let volume = body
+                .volume(1e-10)
+                .unwrap_or_else(|e| panic!("{row}, volume: {e:?}"));
+            assert!(
+                (volume - closed).abs() < 1e-5,
+                "{row}: volume {volume}, closed form {closed}"
+            );
+        }
+    }
+}
+
 /// [`boss_on_a_disc`] at r 2.51: the ball would touch the rim 0.23 degrees past the ledge,
 /// within the angle tolerance (0.5 degrees) of the ledge's own plane: still refused.
 #[test]

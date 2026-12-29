@@ -108,6 +108,9 @@
 //!   dimensioned feet when they select the crossing opposite the edge's local one.
 //!   Initial values on the original supports then start at those feet. The local crossing
 //!   keeps its existing initialization, including limiting tangent contacts.
+//! - **Rolled contacts.** The ordinary constant-offset plane solve retains both supplied
+//!   contacts when its second support has rolled onto another face. Projecting a new second
+//!   guess discards the contact chosen on that support, including its side of a seam.
 
 use crate::blend::edge_support::FanParameter;
 use crate::blend::fillet_custom_solver::{
@@ -970,6 +973,32 @@ fn cr_initial_body<S: ConstantRadiusOps + ?Sized>(
     // the next two entries in rIntervals and rPeriodicities.
     let mut domain = base2.natural_uv_domain_with_nurb(k)?;
     solver.setup_offset_extension(k, base2, &mut domain)?; // expands sDomain
+    let (ivls, periodic) = offset_intervals(k, base2, domain, fs.solver.seam_domain)?;
+    let surface2_index = guess_t.len();
+    let [ivl_u, ivl_v] = ivls;
+    *interval_at(intervals, surface2_index, OP)? = ivl_u;
+    *interval_at(intervals, plus(surface2_index, 1, OP)?, OP)? = ivl_v;
+
+    periodicities.extend(periodic);
+
+    // set output
+    guess_t.push(srf2_guess_uv.x);
+    guess_t.push(srf2_guess_uv.y);
+
+    Ok(Some(InitialValues {
+        surface2_rail: other_rail,
+        surface2_index,
+    }))
+}
+
+/// The extended offset's solve intervals, restricted to its closed turn and wrapping
+/// a periodic seam when `seam` asks for it. Shared by projected and supplied contacts.
+fn offset_intervals(
+    k: &Kernel,
+    base: &Surface,
+    domain: Extent2d,
+    seam: SeamDomain,
+) -> Result<([Extent1d; 2], [bool; 2])> {
     let mut ivls = [
         Extent1d::from_min_max(domain.min().x, domain.max().x),
         Extent1d::from_min_max(domain.min().y, domain.max().y),
@@ -986,7 +1015,7 @@ fn cr_initial_body<S: ConstantRadiusOps + ?Sized>(
     // the rail ends of an R 5 round along a 45 degree chamfer round a block's R 7 corners
     // (quarter-turn cylinders and cones) were solved off the extension and the round was
     // refused ("Corner Edge Computation Failure").
-    if let Some(dirs) = closed_turn(k, base2)? {
+    if let Some(dirs) = closed_turn(k, base)? {
         for ((ivl, p), dir) in ivls.iter_mut().zip(periodic.iter_mut()).zip(dirs) {
             if let Some((closed, wraps)) = dir {
                 (*ivl, *p) = within_closed_turn(*ivl, closed, wraps);
@@ -994,11 +1023,11 @@ fn cr_initial_body<S: ConstantRadiusOps + ?Sized>(
         }
     }
     // Not upstream (#15767): the ball's section solve wraps a closed base across its seam
-    if fs.solver.seam_domain == SeamDomain::Wrapped {
+    if seam == SeamDomain::Wrapped {
         for ((ivl, p), period) in ivls
             .iter_mut()
             .zip(periodic.iter_mut())
-            .zip(seam_periods(k, base2)?)
+            .zip(seam_periods(k, base)?)
         {
             if let Some(period) = period {
                 *ivl = period;
@@ -1007,21 +1036,7 @@ fn cr_initial_body<S: ConstantRadiusOps + ?Sized>(
         }
     }
 
-    let surface2_index = guess_t.len();
-    let [ivl_u, ivl_v] = ivls;
-    *interval_at(intervals, surface2_index, OP)? = ivl_u;
-    *interval_at(intervals, plus(surface2_index, 1, OP)?, OP)? = ivl_v;
-
-    periodicities.extend(periodic);
-
-    // set output
-    guess_t.push(srf2_guess_uv.x);
-    guess_t.push(srf2_guess_uv.y);
-
-    Ok(Some(InitialValues {
-        surface2_rail: other_rail,
-        surface2_index,
-    }))
+    Ok((ivls, periodic))
 }
 
 impl ConstantRadiusAssistedFs {
@@ -1351,7 +1366,8 @@ impl ConstantRadiusAssistedFs {
 /// the method (`SmEiffelTowerFS`, `SmSecantConstantRadiusFS`): its virtual
 /// `GetJacobianSize`, `LoadInitialValues` and (through the `SmFilletSphereSolveENFO`)
 /// `LoadJacobian` dispatch on the solver's class. Loads the initial values from `rUV1`
-/// on rail 0 (`rUV2` is not used), solves the solver's equations on the plane through
+/// on rail 0; an ordinary constant-offset solver on a rolled second support keeps
+/// `rUV2` as well. Solves the solver's equations on the plane through
 /// `crPlaneOrig` normal to `crPlaneNormal` (again with the plane adjusting when that
 /// fails) and, when found, stores both UV points, the surface points, derivatives and
 /// unit normals and the first surface point as the curve point in `point`
@@ -1377,10 +1393,11 @@ pub fn point_on_plane_solve(
     uv_domain1: &Extent2d,
     uv_domain2: &Extent2d,
     uv1: Point2,
-    _uv2: Point2,
+    uv2: Point2,
     point: &mut TsectPnt,
 ) -> Result<bool> {
     const OP: &str = OP_PLANE;
+    eprintln!("DIAG plane start={plane_orig:?} uv1={uv1:?} uv2={uv2:?} rolled={:?} offsets={:?}", solver.solver().rolled_faces, solver.solver().orientations);
     // Now Set up Solver
     let jacobian_size = solver.jacobian_size()?;
     let mut intervals = plane_intervals(jacobian_size, uv_domain1, uv_domain2)?;
@@ -1393,40 +1410,54 @@ pub fn point_on_plane_solve(
     }
     let mut guess_t = vec![uv1.x, uv1.y];
 
-    let mut surface1 = rail_offset(solver.solver(), 0)?.clone();
-    let domain_before = surface1.surface.natural_uv_domain_with_nurb(k)?;
     let surf1_index = 0; // UV values of Surface1
-    let rail_index = 0;
-
-    // Load the initial values
-    // given current inputs - place a good guess for upcoming solve in sGuessT
-    let init = solver.load_initial_values(
-        k,
-        brep,
-        true,
-        rail_index,
-        &mut surface1,
-        surf1_index,
-        &mut intervals,
-        &mut periodicities,
-        &mut guess_t,
-    );
-    // (upstream's crSurface1 is the solver's own offset: it keeps the extension the
-    // evaluations of crSurface1 made, unless the solver's own offset was extended
-    // later in the call, as by the custom solvers' GuessPointOnPlaneSolve)
-    let own = &mut rail_offset_mut(solver.solver_mut(), 0)?.surface;
-    if own.natural_uv_domain_with_nurb(k)? == domain_before {
-        own.take_extension_of(&surface1.surface);
-    }
-    let init = init?;
-    let surf2_index = init.map_or(0, |v| v.surface2_index);
+    let surf2_index = if solver.uses_constant_offset_equations()
+        && solver.solver().rolled_faces.get(1).is_some_and(Option::is_some)
+    {
+        // The caller's second contact is on the reached support. Its old edge use
+        // belongs to the face rolled off, so projection discards that choice
+        // of contact (or the previous section's side of a seam).
+        let base = rail_offset(solver.solver(), 1)?.base_surface();
+        let mut domain = base.natural_uv_domain_with_nurb(k)?;
+        solver.setup_offset_extension(k, base, &mut domain)?;
+        let (ivls, periodic) = offset_intervals(k, base, domain, solver.solver().seam_domain)?;
+        for (i, ivl) in ivls.into_iter().enumerate() {
+            *interval_at(&mut intervals, 2 + i, OP)? = ivl;
+        }
+        periodicities.extend(periodic);
+        guess_t.extend([uv2.x, uv2.y]);
+        2
+    } else {
+        let mut surface1 = rail_offset(solver.solver(), 0)?.clone();
+        let domain_before = surface1.surface.natural_uv_domain_with_nurb(k)?;
+        let init = solver.load_initial_values(
+            k,
+            brep,
+            true,
+            0,
+            &mut surface1,
+            surf1_index,
+            &mut intervals,
+            &mut periodicities,
+            &mut guess_t,
+        );
+        // Keep the extension made on the copy unless the solver's own offset was
+        // extended later by a custom solver's GuessPointOnPlaneSolve.
+        let own = &mut rail_offset_mut(solver.solver_mut(), 0)?.surface;
+        if own.natural_uv_domain_with_nurb(k)? == domain_before {
+            own.take_extension_of(&surface1.surface);
+        }
+        eprintln!("DIAG plane projected-init={:?}", init.as_ref().map(|_| ()));
+        init?.map_or(0, |v| v.surface2_index)
+    };
+    eprintln!("DIAG plane guesses={guess_t:?} second={surf2_index}");
 
     // get plane equation for given PlanePt and PlaneNormal
     let plane_d = -plane_orig.dot(plane_normal);
 
     // Solve equations with NewtonRaphson iteration (and again with the plane
     // adjusting)
-    let sol = fillet_sphere_solve(
+    let solved = fillet_sphere_solve(
         k,
         solver,
         plane_normal,
@@ -1434,7 +1465,9 @@ pub fn point_on_plane_solve(
         &intervals,
         &periodicities,
         &guess_t,
-    )?;
+    );
+    eprintln!("DIAG plane result={:?}", solved.as_ref().map(|s| (s.found, &s.x)));
+    let sol = solved?;
 
     // when a solution point was found
     if !sol.found {
@@ -1477,6 +1510,7 @@ pub fn point_on_plane_solve(
     // Now compute the point and vectors for the 3D curve
     // Point is average of surface points
     *point.crv_pos_mut() = point.srf_pos(SrfIndex::First);
+    eprintln!("DIAG plane centre={:?} contacts={:?}/{:?}", point.crv_pos(), point.uv_pos(SrfIndex::First), point.uv_pos(SrfIndex::Second));
     Ok(true)
 }
 
