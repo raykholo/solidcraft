@@ -345,6 +345,7 @@ fn settled_overlaps(
     corners: Option<&[Vec2]>,
     one_course: &impl Fn(&Edge, &Edge) -> bool,
     course: &impl Fn(usize) -> Option<Seg2>,
+    close: &Close,
 ) -> (Vec<Option<usize>>, Vec<Vec<usize>>) {
     let joined = without_overlaps(edges, tol, one_course, |_, _| true);
     let is_line = |e: &Edge| matches!(e.seg, Seg2::Line { .. });
@@ -372,7 +373,7 @@ fn settled_overlaps(
     let regions = |twins: &[Option<usize>]| -> Vec<(Vec<usize>, f64, f64)> {
         let mut alive: Vec<bool> = twins.iter().map(Option::is_none).collect();
         prune_dangling_edges(n, edges, &mut alive);
-        closed_walks(n, edges, &alive, corners, course)
+        closed_walks(n, edges, &alive, corners, course, close)
             .into_iter()
             .filter_map(|walk| {
                 let segs: Vec<Seg2> = walk.iter().filter_map(|&h| half_edge(edges, h)).map(|(seg, _, _)| seg).collect();
@@ -3766,7 +3767,7 @@ fn island_loops_by(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns
                         })
                     }))
         };
-        settled_overlaps(n, &edges, tol, corners, &one_course, &course)
+        settled_overlaps(n, &edges, tol, corners, &one_course, &course, close)
     };
     let mut alive: Vec<bool> = twins.iter().map(Option::is_none).collect();
     // The curves of the pieces left out on each kept piece (a side drawn on a projected edge).
