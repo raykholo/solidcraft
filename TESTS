@@ -1,0 +1,7 @@
+solidcore-blend walls_are_told_apart
+solidcore-ops inside_edges_in_line
+solidcore-ops wider_than_its_walls
+solidcore-ops opening
+solidcore-ops overhang
+solidcore-ops mitre
+solidcraft-engine fillet_connected_rounds
