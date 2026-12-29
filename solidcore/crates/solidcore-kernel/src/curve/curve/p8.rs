@@ -1059,7 +1059,7 @@ impl Curve {
                 )?
                 .without_objects());
         }
-        self.global_curve_intersect_body(
+        let result = self.global_curve_intersect_body(
             k,
             interval,
             other,
@@ -1072,7 +1072,9 @@ impl Curve {
             contact_tol,
             false,
             excluded_target_ends,
-        )
+        )?;
+        eprintln!("DIAG CCI global final {}/{} params={:?}", self.type_string(), other.type_string(), result.as_slice().iter().map(|s| (s.solution_type, s.start.parameters[0], s.start.parameters[1])).collect::<Vec<_>>());
+        Ok(result)
     }
 
     /// [`Curve::global_curve_intersect`] for a caller that names no handles, keeping
