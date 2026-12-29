@@ -2540,6 +2540,10 @@ impl FilletSession<'_> {
                     }
                 }
             }
+            eprintln!(
+                "DIAG chamfer-choice index={index} stationwise={stationwise} closed={closed} chain={} wedge={wedge}",
+                on_chain.len(),
+            );
             measured.push((wedge, stationwise));
         }
         self.objects.open_held_chamfers.extend(open_held);

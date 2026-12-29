@@ -2122,7 +2122,15 @@ impl GnSectionFsg {
             &mut pieces,
         );
         self.pieces = pieces;
+        if chamfer.and_then(ChamferDefinition::station_size).is_some() {
+            eprintln!("DIAG chamfer-proof pieces={pieces} success={}", certified.is_ok());
+        }
         let (mut stations, bound, spans, [certifications, halvings], with_room) = certified?;
+        if chamfer.and_then(ChamferDefinition::station_size).is_some() {
+            eprintln!(
+                "DIAG chamfer-proof spans={spans} certifications={certifications} halvings={halvings} bound={bound} tol={tol}",
+            );
+        }
         self.certified_bound = bound;
         self.certified_spans = spans;
         self.certifications = certifications;
