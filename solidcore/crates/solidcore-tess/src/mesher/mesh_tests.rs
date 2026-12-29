@@ -23,6 +23,57 @@ fn record(body: &solidcore_ops::Body) -> brep::Brep {
     body.to_record().expect("the body's record").0
 }
 
+/// A surrogate for the four coplanar extrusion sides in #27711, whose private sketch
+/// coordinates are unavailable. Four adjacent 14 x 10 rectangles extruded in +Z to
+/// heights 10, 6, 9 and 5.61 have side area 10 * (10 + 6 + 9 + 5.61) = 306.1 mm²
+/// at x = 14, and volume 14 * 306.1 = 4285.4 mm³. This does not reproduce the private
+/// boundary. Its reflection in x = 0 has the same volume; raising the last extrusion
+/// to 6 gives side area 310 mm² and volume 4340 mm³.
+#[test]
+fn four_extrusions_with_coplanar_sides_mesh_closed() {
+    for (what, x, last_height, area) in [
+        ("four extrusion sides", 0.0, 5.61, 306.1),
+        ("reflected extrusion sides", -14.0, 5.61, 306.1),
+        ("neighbouring extrusion height", 0.0, 6.0, 310.0),
+    ] {
+        let mut body = make_box([x, 0.0, 0.0], [14.0, 10.0, 10.0])
+            .unwrap_or_else(|e| panic!("{what}: first extrusion: {e:?}"));
+        for (y, height) in [(10.0, 6.0), (20.0, 9.0), (30.0, last_height)] {
+            let next = make_box([x, y, 0.0], [14.0, 10.0, height])
+                .unwrap_or_else(|e| panic!("{what}: extrusion at y={y}: {e:?}"));
+            body = boolean(body, next, BooleanOp::Union)
+                .unwrap_or_else(|e| panic!("{what}: join at y={y}: {e:?}"))
+                .unwrap_or_else(|| panic!("{what}: empty join at y={y}"));
+        }
+        let expected_volume = 14.0 * area;
+        let volume = body.volume(1e-9)
+            .unwrap_or_else(|e| panic!("{what}: exact volume: {e:?}"));
+        assert!((volume - expected_volume).abs() <= 1e-7 * expected_volume, "{what}: volume {volume}, expected {expected_volume}");
+        let b = body.to_record()
+            .unwrap_or_else(|e| panic!("{what}: record: {e:?}")).0;
+        // Bounding diagonal: sqrt(14² + 40² + 10²) = sqrt(1896) mm.
+        let size = 1896.0_f64.sqrt();
+        let spec = MeshSpec::chord(crate::MeshTolerance::export_of(size).chord);
+        let (plan, stats) = crate::mesh(&b, &spec, size, None)
+            .unwrap_or_else(|e| panic!("{what}: mesh: {e:?}"));
+        assert!(stats.unmeshed.is_empty(), "{what}: {:?}", stats.unmeshed);
+        assert!(stats.lenient.is_empty(), "{what}: {:?}", stats.lenient);
+        let (welded, refused) = plan.welded()
+            .unwrap_or_else(|e| panic!("{what}: weld: {e:?}"));
+        assert!(refused.is_empty(), "{what}: {refused:?}");
+        assert_closed(&welded, what);
+        let mesh_volume = enclosed_volume(&welded);
+        assert!((mesh_volume - expected_volume).abs() <= 1e-7 * expected_volume, "{what}: mesh volume {mesh_volume}, expected {expected_volume}");
+        let side_x = if x < 0.0 { x } else { x + 14.0 };
+        let side_area: f64 = welded.triangles.iter()
+            .map(|t| t.map(|i| welded.positions[i as usize]))
+            .filter(|ps| ps.iter().all(|p| (p.x - side_x).abs() < 1e-9))
+            .map(|[a, b, c]: [P; 3]| 0.5 * length(cross(sub(b, a), sub(c, a))))
+            .sum();
+        assert!((side_area - area).abs() <= 1e-7 * area, "{what}: side area {side_area}, expected {area}");
+    }
+}
+
 /// tangency-labs/solidcraft#14915: a plate 60 x 60 x 10 with a ball of radius 20 sunk 0.1 mm into
 /// its top (centre at z = 19.9), joined: the two meet at under 6 degrees round a circle of radius
 /// 1.9975 on the plate's top face. Its box diagonal: 98.44.

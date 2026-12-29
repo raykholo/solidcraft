@@ -344,6 +344,15 @@ fn bounded(
             cdt.add_constraint(a, b);
         }
     }
+    if !lenient && !clipped {
+        let subdivided: Vec<_> = sides.iter()
+            .filter(|&&(a, b)| a != b && !cdt.exists_constraint(a, b))
+            .map(|&(a, b)| (a.index(), b.index()))
+            .collect();
+        if !subdivided.is_empty() {
+            eprintln!("DIAG cdt-subdivided sides={subdivided:?} boundary={boundary:?} loops={loops:?} scale={scale:?}");
+        }
+    }
     Some(Bounded {
         cdt,
         index,

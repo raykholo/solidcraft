@@ -406,6 +406,15 @@ fn plan_with_stations(
                 kind(&face.surface)
             )));
         }
+        if let Err(error) = &result {
+            eprintln!("DIAG record face={fi} error={error} definition={face:?}");
+            for oe in face_edges(face) {
+                if let Some(edge) = b.edges.get(oe.edge as usize) {
+                    let ends = edge.vertices.map(|v| b.vertices.get(v as usize));
+                    eprintln!("DIAG record face={fi} edge={} definition={edge:?} ends={ends:?}", oe.edge);
+                }
+            }
+        }
         let (fp, stats) = match result? {
             (Planned::Face(fp), stats) => (fp, stats),
             split => return Ok(split),
@@ -4773,6 +4782,9 @@ fn plan_face_split(
     // A compact face is its boundary's constrained Delaunay alone: no seeds, no refinement and
     // no shaping, the flat fill's included.
     let compact = matches!(purpose, Purpose::Mesh(shape) if planar && shape.planar == Planar::Compact);
+    if planar {
+        eprintln!("DIAG layout face={fi} planar={planar} bare={bare} compact={compact} seamed={seamed} h={h:?} speed={speed:?} tol={tol:?} reach={reach:?} loops={loops:?} ranges={ranges:?}");
+    }
     let polys: Vec<&[[f64; 2]]> = ranges.iter().filter_map(|r| uvs.get(r.clone())).collect();
     let step = [h / speed[0], h / speed[1]];
     let delaunay = || {
@@ -5106,6 +5118,13 @@ fn plan_face_split(
         };
         // Shaped whole: the fans kept as they are, the rings split in the face where they must,
         // the face's own boundary sides on their edges.
+        if planar {
+            let closed = closed_boundary(&ranges, &fixed, &uvs, &tris);
+            eprintln!("DIAG before-shape face={fi} closed={closed} nodes={} triangles={} carried={}", nodes.len(), tris.len(), !shape.inside.is_empty());
+            if !closed {
+                eprintln!("DIAG before-shape face={fi} merged={:?} map={map:?} uv={nodes:?} fixed={pos:?} triangles={tris:?}", meshed.merged);
+            }
+        }
         match shape::shape(
             &mut nodes,
             &mut pos,
@@ -5117,6 +5136,7 @@ fn plan_face_split(
         ) {
             // The sides its shaping would split go on their edges first ([`plan_at`]).
             shape::Shaped::Split(split) => {
+                eprintln!("DIAG shaping-split face={fi} sides={split:?}");
                 let sides = split
                     .into_iter()
                     .filter_map(|(i, j, at)| {
@@ -5315,6 +5335,7 @@ fn plan_face_split(
     // imported sliver, its short sides within the vertices' tolerance) is made of them alone:
     // both edges have the same nodes, and the faces either side of it meet there.
     if lenient == Lenient::No && !closed_boundary(&ranges, &fixed, &uvs, &triangles) {
+        eprintln!("DIAG failed-boundary face={fi} ranges={ranges:?} uv={uvs:?} fixed={fixed:?} extra={extra:?} triangles={triangles:?}");
         return Err(fail("triangulation does not follow the boundary"));
     }
     // At a pole the boundary has two copies of one node: a triangle on both copies has two
@@ -5843,7 +5864,7 @@ fn closed_boundary(
             .count();
         crossed % 2 == 0
     };
-    runs.iter().all(|(k, &(fwd, bwd, ends))| match sides.get(k) {
+    let boundary_ok = runs.iter().all(|(k, &(fwd, bwd, ends))| match sides.get(k) {
         Some(&t) => {
             if fwd + bwd == 1 {
                 t == 1
@@ -5852,9 +5873,12 @@ fn closed_boundary(
             }
         }
         None => fwd == bwd && outside(*k, ends),
-    }) && sides
-        .iter()
-        .all(|(k, &m)| runs.contains_key(k) || m == 2)
+    });
+    let interior_ok = sides.iter().all(|(k, &m)| runs.contains_key(k) || m == 2);
+    if !boundary_ok || !interior_ok {
+        eprintln!("DIAG boundary-check boundary_ok={boundary_ok} interior_ok={interior_ok} aliases={one:?} runs={runs:?} triangle_sides={sides:?}");
+    }
+    boundary_ok && interior_ok
 }
 
 #[cfg(test)]
