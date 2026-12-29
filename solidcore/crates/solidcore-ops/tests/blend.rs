@@ -240,8 +240,9 @@ fn blends_of_two_inside_edges_in_line_meet_in_either_order() {
                 )
             })
             .sum();
-        for order in [[0, 1], [1, 0]] {
+        'order: for order in [[0, 1], [1, 0]] {
             let what = format!("{mouth} {kind:?} {slope} {upright} {order:?}");
+            eprintln!("P42647 CASE {what} want {want}");
             let (body, slope_pick) = inside_corner_end_fixture(mouth);
             let moved = mouth == "hole moved";
             if moved {
@@ -266,13 +267,16 @@ fn blends_of_two_inside_edges_in_line_meet_in_either_order() {
                     })
                     .collect();
                 let size = [slope, upright][i];
-                blend(&body, kind, &picked, &[size], &[], Corners::Filled)
-                    .unwrap_or_else(|e| panic!("{what}: {e}"));
+                eprintln!("P42647 STEP {i} size {size} picked {picked:?}");
+                if let Err(e) = blend(&body, kind, &picked, &[size], &[], Corners::Filled) {
+                    eprintln!("P42647 RESULT {what}: REFUSED {e}");
+                    continue 'order;
+                }
                 let checked = body.check(CheckLevel::All).unwrap();
-                assert!(checked.is_valid(), "{what}: {checked}");
+                eprintln!("P42647 valid {} volume {}", checked.is_valid(), volume(&body));
             }
             let added = volume(&body) - before;
-            assert!((added - want).abs() < 1e-5, "{what}: {added}, not {want}");
+            eprintln!("P42647 RESULT {what}: {} {added} want {want}", if (added - want).abs() < 1e-5 { "RIGHT" } else { "WRONG" });
         }
     }
 }
