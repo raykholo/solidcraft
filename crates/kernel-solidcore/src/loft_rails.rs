@@ -273,6 +273,16 @@ pub(crate) fn railed(
 pub(crate) struct RailedRows {
     pub curves: Vec<Vec<CurveN<4>>>,
     pub contacts: Vec<usize>,
+    /// The profile segments each column of the rows comes from, of every section.
+    pub numbers: Vec<Vec<usize>>,
+}
+
+impl RailedRows {
+    fn of(sections: &[Section], curves: Vec<Vec<CurveN<4>>>, contacts: Vec<usize>) -> Self {
+        let columns = sections.first().map_or(0, |s| s.numbers.len());
+        let numbers = (0..columns).map(|k| sections.iter().filter_map(|s| s.numbers.get(k)).flatten().copied().collect()).collect();
+        Self { curves, contacts, numbers }
+    }
 }
 
 /// [`railed`] with the contact rows the skin must split at. The shared kernel computes
@@ -377,7 +387,7 @@ fn railed_ending(
     homogeneous_spacing: bool,
 ) -> Result<(RailedRows, Vec<f64>)> {
     if rails.is_empty() {
-        return Ok((RailedRows { curves: sections.iter().map(|s| s.curves.clone()).collect(), contacts: Vec::new() }, Vec::new()));
+        return Ok((RailedRows::of(sections, sections.iter().map(|s| s.curves.clone()).collect(), Vec::new()), Vec::new()));
     }
     // Three or more rails between sections are solidcore's loft (`smlib_sweeps::railed_skin`);
     // to a point they warp the stations made here (#20985).
@@ -672,7 +682,7 @@ fn railed_ending(
     }
     out.push(sections.last().map(|s| s.curves.clone()).ok_or_else(|| fail("sections"))?);
     out_along.push(along.last().copied().ok_or_else(|| fail("sections"))?);
-    Ok((RailedRows { curves: out, contacts: out_contacts }, out_along))
+    Ok((RailedRows::of(sections, out, out_contacts), out_along))
 }
 
 /// The stations of the span between the sections `ends` (their normals `normals`), as `turned`

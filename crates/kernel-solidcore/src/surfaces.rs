@@ -7224,7 +7224,8 @@ mod imp {
         }
     }
 
-    /// The shared contact-piece skin for the whole-height bounded turn.
+    /// The shared contact-piece skin for the whole-height bounded turn, and the curves each of its
+    /// faces is skinned from as [`lofted`] gives them: by their columns, on every piece.
     pub(super) fn lofted_contacts(
         stations: &crate::loft_rails::RailedRows,
         leaves: [solidcore_ops::sweep::LoftLeave; 2],
@@ -7233,10 +7234,11 @@ mod imp {
         let rows: Vec<Vec<_>> = stations.curves.iter().map(|row| row.iter().map(crate::loft_rails::loft_curve).collect()).collect();
         let how =
             solidcore_ops::sweep::railed::RailLoft { cap: false, homogeneous_spacing, ..solidcore_ops::sweep::railed::RailLoft::relative(1e-4) };
-        let skin = crate::watch::under_stop(|| solidcore_ops::sweep::railed::skin_rail_stations(&rows, &stations.contacts, &how, leaves))
-            .map_err(|e| failed(format!("surface loft: {e}")))?;
-        let (record, _) = skin.to_record().map_err(|e| failed(format!("surface loft: {e}")))?;
-        Ok((record, None))
+        let ops = |e| crate::body::ops_failure("surface loft", e);
+        let (skin, columns) =
+            crate::watch::under_stop(|| solidcore_ops::sweep::railed::skin_rail_stations(&rows, &stations.contacts, &how, leaves)).map_err(ops)?;
+        let (record, _) = skin.to_record().map_err(ops)?;
+        Ok((record, columns))
     }
 
     /// Whether every strip of the sheet [`lofted`] skins through its rows `sections` has no area
