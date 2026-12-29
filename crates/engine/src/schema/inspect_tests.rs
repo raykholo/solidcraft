@@ -1445,12 +1445,12 @@ fn classify_points_honours_tolerance_trim_and_face_selection() {
     assert!(s.execute(id, &json!({"body":"Block", "points":[[2,2,10]], "face":[5,5,10]})).is_err());
 }
 
-/// Both sides of the boundary use the sum of the point and face tolerances (#32803).
-/// Here each is 1e-5 mm. Keep a little clear of the cutoff on curved faces where
+/// Both sides of the boundary use the face's tolerance alone (#32803).
+/// Here it is 1e-5 mm. Keep a little clear of the cutoff on curved faces where
 /// adding a tiny displacement to a large radius can round either way.
 #[cfg(feature = "solidcore")]
 #[test]
-fn classify_points_counts_both_tolerances_at_a_plane_bore_and_ball() {
+fn classify_points_counts_only_the_entity_tolerance_at_a_plane_bore_and_ball() {
     for scale in [1.0, 1000.0] {
         let mut s = Session { param_check: ParamCheck::Strict, ..Session::default() };
         run(&mut s, "solid.box", json!({"length":60.*scale, "width":40.*scale, "height":25.*scale, "body_name":"Block"}));
@@ -1468,8 +1468,8 @@ fn classify_points_counts_both_tolerances_at_a_plane_bore_and_ball() {
                 assert_eq!(r["results"][i]["class"], expected, "{body} at {:?}: {r}", points[i]);
             }
         };
-        check("Block", [-2.1e-5, -2e-5, 2e-5, 2.1e-5].map(|d| [-d, 20. * scale, 12.5 * scale]));
-        let offsets = [-2.1e-5, -1.9e-5, 1.9e-5, 2.1e-5];
+        check("Block", [-1.1e-5, -1e-5, 1e-5, 1.1e-5].map(|d| [-d, 20. * scale, 12.5 * scale]));
+        let offsets = [-1.1e-5, -0.9e-5, 0.9e-5, 1.1e-5];
         check("Block", offsets.map(|d| [38. * scale - d, 20. * scale, 12.5 * scale]));
         check("Ball", offsets.map(|d| [12. * scale + 0.6 * d, 16. * scale + 0.8 * d, 0.]));
     }
@@ -1477,8 +1477,8 @@ fn classify_points_counts_both_tolerances_at_a_plane_bore_and_ball() {
 
 #[cfg(feature = "solidcore")]
 /// A hollow rectangular tube (60x25x238 mm, 2.5 mm walls) with a batch containing points
-/// squarely on outer/inner planar faces, edges, vertices and within the `(tol, 2*tol)`
-/// B-rep classification band must classify every point cleanly when `face` is omitted,
+/// squarely on outer/inner planar faces, edges, vertices and within their own tolerance
+/// bands must classify every point cleanly when `face` is omitted,
 /// while still rejecting points off an explicitly selected face.
 #[test]
 fn classify_points_handles_hollow_tube_boundary_grid_and_tolerance_band() {

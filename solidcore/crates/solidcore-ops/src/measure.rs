@@ -311,8 +311,8 @@ pub enum ClassifiedPoint {
     Inside,
     /// Outside material, including holes and cavities.
     Outside,
-    /// A face, edge or vertex hit. A vertex hit can be farther from the reported face
-    /// than the combined body and face tolerances because it is tested per axis.
+    /// A face, edge or vertex hit at the entity's own zone tolerance. A vertex hit
+    /// is tested per axis, so its distance to the vertex can exceed that tolerance.
     On {
         /// Face index in the supplied record order.
         face: usize,
@@ -3236,6 +3236,8 @@ impl Body {
     /// rollback scope. A single mutable B-rep query classifies the whole batch without
     /// another body copy. Face boxes are built once and exclude distant faces before
     /// exact trimmed-face membership is tested, in record order.
+    /// Query points carry no zone tolerance of their own: the boundary band is the
+    /// face, edge or vertex's zone tolerance alone (per axis at a vertex).
     ///
     /// `face` selects one normal's face for all boundary points; without it the first
     /// containing face is chosen per point. Classes remain relative to the whole body.
@@ -4491,8 +4493,11 @@ fn classify_with_normals(
     let query = BrepQuery::of_brep(b);
     let mut locations = Vec::with_capacity(points.len());
     for &p in points {
+        // A coordinate is an exact query point, not a body vertex with a zone of its own.
+        // The boundary solve adds the target entity's tolerance; adding `tol` here
+        // would count the body's modelling tolerance twice on an ordinary face.
         let pc = query
-            .point_3d_classify(k, b, point(p)?, tol, true)
+            .point_3d_classify(k, b, point(p)?, 0.0, true)
             .map_err(status)?;
         let location = match point_class(located(b, &pc))? {
             PointClass::Inside => LocatedPoint::Inside,
@@ -4524,7 +4529,7 @@ fn classify_with_normals(
         Some(PointNormalFace::Point(p)) => {
             let p = point(p)?;
             let pc = query
-                .point_3d_classify(k, b, p, tol, true)
+                .point_3d_classify(k, b, p, 0.0, true)
                 .map_err(status)?;
             let (index, _) = resolve_point_normal(k, b, &faces, p, boundary_hit(&pc), None)?
                 .ok_or(Error::Argument)?;
@@ -5888,14 +5893,12 @@ pub(crate) mod tests {
         );
     }
 
-    /// `BrepQuery::point_3d_classify` classifies a point as `OnBoundary` up to
-    /// `tol + entity_tol` (and up to `tol + vertex.tolerance` per axis near a vertex),
-    /// where membership at strict `tol` misses it. Face membership is tested in the same
-    /// band (`face_point_tol`), so a batch resolves the face, edge or vertex point on the
+    /// Exact query points are `OnBoundary` within the entity's tolerance alone
+    /// (per axis near a vertex). A batch resolves the face, edge or vertex point on the
     /// face it lies on (including a selected face adjacent to the entity classification
     /// located), while preserving `Error::Argument` when an unrelated `face` is selected.
     #[test]
-    fn classify_points_with_normals_resolves_boundary_hits_beyond_strict_zone_tol() {
+    fn classify_points_with_normals_resolves_hits_at_the_entity_zone_tol() {
         all_fixes();
         let b = make_box([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]).unwrap();
         let order = kernel_order(&b);
@@ -5904,25 +5907,22 @@ pub(crate) mod tests {
         })
         .unwrap();
 
-        // Each point lies inside `tol + entity_tol` (so B-rep classification reports it on
-        // the boundary) yet outside strict `tol` from every face.
-        let face_pt = [-1.5 * tol, 5.0, 5.0];
-        let edge_pt = [-1.2 * tol, -1.2 * tol, 5.0];
-        let vertex_pt = [-1.2 * tol, -1.2 * tol, -1.2 * tol];
-        let strict_hits = with_body("strict_tol", &b, |k, g| {
-            let mut hits = 0usize;
-            for p in [face_pt, edge_pt, vertex_pt] {
-                let p = Point3::new(p[0], p[1], p[2]);
-                for &f in &order.faces {
-                    if q::face_parameters_at_point(k, g, f, p, tol)?.is_some() {
-                        hits += 1;
-                    }
-                }
-            }
-            Ok(hits)
-        })
-        .unwrap();
-        assert_eq!(strict_hits, 0);
+        // Each point lies within the entity's tolerance. The vertex is tested per axis:
+        // its Euclidean distance is sqrt(3) * 0.7 * tol, greater than tol.
+        let face_pt = [-0.75 * tol, 5.0, 5.0];
+        let edge_pt = [-0.7 * tol, -0.7 * tol, 5.0];
+        let vertex_pt = [-0.7 * tol, -0.7 * tol, -0.7 * tol];
+
+        // The former doubled band must now give the actual material side, not a hit.
+        let beyond = [
+            [-1.5 * tol, 5.0, 5.0],
+            [-1.2 * tol, -1.2 * tol, 5.0],
+            [-1.2 * tol, -1.2 * tol, -1.2 * tol],
+        ];
+        assert_eq!(
+            b.classify_points_with_normals(&order, &beyond, None).unwrap(),
+            vec![ClassifiedPoint::Outside; beyond.len()]
+        );
 
         let batch = [
             face_pt,
@@ -5947,22 +5947,18 @@ pub(crate) mod tests {
             assert!((value - expected).abs() < 1e-12, "{face_normal:?}");
         }
 
-        // `Body::face_normal_at_point` tests membership in the Euclidean `face_point_tol` band
-        // (2 * tol here): `face_pt` (1.5 * tol) and `edge_pt` (sqrt(2) * 1.2 * tol ≈ 1.70 * tol)
-        // lie within it, whereas `vertex_pt` (sqrt(3) * 1.2 * tol ≈ 2.08 * tol) lies outside it
-        // and proves `classify_points_with_normals` falls back to the located vertex hit.
-        for p in [face_pt, edge_pt] {
-            let Some(normal) = b.face_normal_at_point(&order, x0_face, p).unwrap() else {
+        // Normal lookup still resolves the same incident face for every accepted hit.
+        for p in [face_pt, edge_pt, vertex_pt] {
+            let Some(normal) = b
+                .face_normal_at_point(&order, x0_face, p)
+                .unwrap_or_else(|e| panic!("point {p:?}: {e:?}"))
+            else {
                 panic!("expected {p:?} on the x=0 face");
             };
             for (value, expected) in normal.value.into_iter().zip([-1.0, 0.0, 0.0]) {
                 assert!((value - expected).abs() < 1e-12, "{normal:?}");
             }
         }
-        assert_eq!(
-            b.face_normal_at_point(&order, x0_face, vertex_pt).unwrap(),
-            None
-        );
 
         for (result, allowed) in [
             (results[1], [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]].as_slice()),
@@ -5998,7 +5994,7 @@ pub(crate) mod tests {
                     &[face_pt, edge_pt, vertex_pt],
                     Some(selected),
                 )
-                .unwrap();
+                .unwrap_or_else(|e| panic!("selected {selected:?}: {e:?}"));
             for item in on_x0 {
                 let ClassifiedPoint::On { face, normal } = item else {
                     panic!("expected on x=0 face: {item:?}");
@@ -6019,7 +6015,11 @@ pub(crate) mod tests {
         };
         assert_ne!(x10_face, x0_face);
         for p in [face_pt, edge_pt, vertex_pt] {
-            assert_eq!(b.face_normal_at_point(&order, x10_face, p).unwrap(), None);
+            assert_eq!(
+                b.face_normal_at_point(&order, x10_face, p)
+                    .unwrap_or_else(|e| panic!("point {p:?}: {e:?}")),
+                None
+            );
             assert_eq!(
                 b.classify_points_with_normals(
                     &order,

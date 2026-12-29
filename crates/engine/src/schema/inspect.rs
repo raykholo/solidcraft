@@ -82,9 +82,9 @@ pub struct BodyListParams {
 /// Maximum points in one exact classification or distance request.
 pub const MAX_CLASSIFY_POINTS: usize = 256;
 
-/// Classify world-space points against an exact body. In the interior of a face the gap may
-/// reach the sum of the body and face tolerances (0.00002 mm if each is 0.00001 mm).
-/// At a vertex the combined body and vertex tolerances apply separately along each axis.
+/// Classify world-space points against an exact body at its boundary entities' modelling
+/// tolerances (0.00001 mm on an ordinary face). Query points carry no tolerance of their own.
+/// At a vertex its tolerance applies separately along each axis.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct ClassifyPointsParams {
@@ -168,8 +168,8 @@ pub enum ClassifiedPoint {
     Inside,
     /// Outside the body or in a hole or cavity.
     Outside,
-    /// On a face, edge or vertex. At a vertex the per-axis test can accept a point farther
-    /// from the reported face than the combined body and face tolerances.
+    /// On a face, edge or vertex at that entity's modelling tolerance. At a vertex the
+    /// per-axis test can accept a point farther from the vertex than its tolerance.
     On {
         /// Persistent face name, as model.faces lists it.
         face: String,

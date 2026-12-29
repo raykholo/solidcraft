@@ -1,0 +1,1 @@
+make: exact point queries use the boundary entity's tolerance once, including Pull and Emboss target decisions near a face (#32803)

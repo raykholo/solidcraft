@@ -352,6 +352,121 @@ fn a_point_below_a_turned_block_is_outside_though_its_ray_passes_an_edge() {
     assert_eq!(block.classify_point([0.0; 3]).unwrap(), PointClass::Inside);
 }
 
+/// #32803: exact query points carry no tolerance to add to the boundary's own 1e-5 mm.
+/// The block is [0,60s] x [0,40s] x [0,25s], minus the through cylinder at (30s,20s),
+/// radius 8s: volume (60000 - 1600 pi) s^3. The ball has radius 20s, volume
+/// 32000 pi s^3 / 3. The three feet are (0,20s,12.5s), (38s,20s,12.5s) and
+/// (12s,16s,0), with outward normals (-1,0,0), (-1,0,0) and (0.6,0.8,0).
+/// Thus positive offsets are outside material, negative offsets inside, and only
+/// |d| <= 1e-5 is on. Turning (x,y,z) into (z,x,y) preserves these exact distances.
+#[test]
+fn exact_point_normals_use_one_boundary_tolerance_on_a_bored_block_and_ball() {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::{BooleanOp, ClassifiedPoint};
+
+    all_fixes();
+    let offsets: [f64; 15] = [
+        -3e-5, -2.001e-5, -2e-5, -1.99e-5, -1.5e-5, -1.01e-5, -0.5e-5, 0.0, 0.5e-5, 1.01e-5,
+        1.5e-5, 1.99e-5, 2e-5, 2.001e-5, 3e-5,
+    ];
+    for scale in [1.0, 1000.0] {
+        for turned in [false, true] {
+            let label = format!("scale {scale}, turned {turned}");
+            let block = make_box([0.0; 3], [60.0 * scale, 40.0 * scale, 25.0 * scale])
+                .unwrap_or_else(|e| panic!("{label}: box: {e:?}"));
+            let bore = make_cylinder(
+                [30.0 * scale, 20.0 * scale, 0.0],
+                8.0 * scale,
+                25.0 * scale,
+            )
+            .unwrap_or_else(|e| panic!("{label}: bore: {e:?}"));
+            let block = boolean(block, bore, BooleanOp::Subtract)
+                .unwrap_or_else(|e| panic!("{label}: cut: {e:?}"))
+                .unwrap_or_else(|| panic!("{label}: cut removed all material"));
+            let ball = make_sphere([0.0; 3], 20.0 * scale)
+                .unwrap_or_else(|e| panic!("{label}: ball: {e:?}"));
+            if turned {
+                // Row-vector transform: x -> y, y -> z, z -> x.
+                let turn = [
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ];
+                block
+                    .transform(&turn)
+                    .unwrap_or_else(|e| panic!("{label}: turn block: {e:?}"));
+                ball.transform(&turn)
+                    .unwrap_or_else(|e| panic!("{label}: turn ball: {e:?}"));
+            }
+            let (block_record, block_order) = block
+                .to_record()
+                .unwrap_or_else(|e| panic!("{label}: block record: {e:?}"));
+            let (ball_record, ball_order) = ball
+                .to_record()
+                .unwrap_or_else(|e| panic!("{label}: ball record: {e:?}"));
+            assert_eq!(block_record.tolerance, 1e-5, "{label}");
+            assert_eq!(ball_record.tolerance, 1e-5, "{label}");
+            let moved = |[x, y, z]: [f64; 3]| if turned { [z, x, y] } else { [x, y, z] };
+            for (surface, body, order, points, outward) in [
+                (
+                    "plane",
+                    &block,
+                    &block_order,
+                    offsets.map(|d: f64| moved([-d, 20.0 * scale, 12.5 * scale])),
+                    moved([-1.0, 0.0, 0.0]),
+                ),
+                (
+                    "bore",
+                    &block,
+                    &block_order,
+                    offsets.map(|d: f64| moved([38.0 * scale - d, 20.0 * scale, 12.5 * scale])),
+                    moved([-1.0, 0.0, 0.0]),
+                ),
+                (
+                    "ball",
+                    &ball,
+                    &ball_order,
+                    offsets.map(|d: f64| {
+                        moved([12.0 * scale + 0.6 * d, 16.0 * scale + 0.8 * d, 0.0])
+                    }),
+                    moved([0.6, 0.8, 0.0]),
+                ),
+            ] {
+                let found = body
+                    .classify_points_with_normals(order, &points, None)
+                    .unwrap_or_else(|e| panic!("{label}, {surface}: {e:?}"));
+                assert_eq!(found.len(), offsets.len(), "{label}, {surface}");
+                for (d, got) in offsets.into_iter().zip(found) {
+                    let class = match got {
+                        ClassifiedPoint::Inside => PointClass::Inside,
+                        ClassifiedPoint::Outside => PointClass::Outside,
+                        ClassifiedPoint::On { normal, .. } => {
+                            assert!(
+                                normal
+                                    .value
+                                    .into_iter()
+                                    .zip(outward)
+                                    .all(|(a, b): (f64, f64)| (a - b).abs() < 1e-10),
+                                "{label}, {surface}, d={d}: {normal:?}"
+                            );
+                            PointClass::OnBoundary
+                        }
+                    };
+                    let expected = if d.abs() <= 1e-5 {
+                        PointClass::OnBoundary
+                    } else if d < 0.0 {
+                        PointClass::Inside
+                    } else {
+                        PointClass::Outside
+                    };
+                    assert_eq!(class, expected, "{label}, {surface}, d={d}");
+                }
+            }
+        }
+    }
+}
+
 /// Many points at once classify as each does alone, in order, a point that is not finite
 /// refused in its place; a batch of only such points is refused point by point.
 #[test]
