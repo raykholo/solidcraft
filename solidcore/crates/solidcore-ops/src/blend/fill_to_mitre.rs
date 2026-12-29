@@ -16,7 +16,7 @@ use super::{
 };
 use crate::boolean::boolean_with;
 use crate::session::{read_body, with_body};
-use crate::{Body, BooleanOp, Contract, Error, Result};
+use crate::{Body, BooleanOp, Contract, Error, PointClass, Result};
 
 /// The call's name in the session's records.
 const CALL: &str = "blend_fill_to_mitre";
@@ -134,10 +134,22 @@ fn plan_on_copy(
     }))
 }
 
+/// Which pieces [`join`] adds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lacks {
+    /// Those of which any part is missing.
+    Any,
+    /// Those whose middle is open air. Where the two flats cross almost where the round leaves a
+    /// wall, one of the two pieces is a sliver there, and joining it fails.
+    Middle,
+}
+
 /// The rounded `body` with each of `fills` it lacks joined on, and `blended` with its faces'
 /// indices on the result. `None`, `body` untouched, where a piece cannot be built, does not
 /// close against the walls and the flat the round ended on (an opening in one of them), or a
-/// join makes or loses a solid. Pieces already present are left alone by exact subtraction;
+/// join makes or loses a solid. `lacks` says which pieces are joined; with [`Lacks::Middle`] also
+/// `None` where the result still misses more than a sliver of one of `fills`. Pieces already
+/// present are left alone by exact subtraction;
 /// differences certified as openings of `original` stay open without undoing other fills.
 ///
 /// # Errors
@@ -148,6 +160,7 @@ pub(super) fn join(
     body: &Body,
     blended: &Blended,
     fills: &[FillToMitre],
+    lacks: Lacks,
     options: BlendOptions,
 ) -> Result<Option<Blended>> {
     let (mut out, seen) = body.copy_counted()?;
@@ -159,6 +172,10 @@ pub(super) fn join(
     })??;
     tag_step_end_faces(&out, &blended.made)?;
     for fill in fills {
+        let p = fill.inside;
+        if lacks == Lacks::Middle && body.classify_point([p.x, p.y, p.z])? != PointClass::Outside {
+            continue;
+        }
         let Some(piece) = piece(fill, options.contract)? else {
             return Ok(None);
         };
@@ -204,6 +221,9 @@ pub(super) fn join(
     if out.solid_count()? != solids {
         return Ok(None);
     }
+    if lacks == Lacks::Middle && !whole(original, &out, fills, options.contract)? {
+        return Ok(None);
+    }
     with_body(CALL, &out, |k, b| done(k, b, expect, options.contract))??;
     let made = take_step_end_faces(&out)?;
     if !body.take_from_unchanged(&out, seen) {
@@ -213,6 +233,30 @@ pub(super) fn join(
         made,
         ..blended.clone()
     }))
+}
+
+/// Whether nothing of `fills` is missing from `rounded` but what an opening of `original` takes away
+/// and slivers.
+fn whole(
+    original: &Body,
+    rounded: &Body,
+    fills: &[FillToMitre],
+    contract: Contract,
+) -> Result<bool> {
+    for fill in fills {
+        let Some(piece) = piece(fill, contract)? else {
+            return Ok(false);
+        };
+        let Some(missing) = boolean_with(piece, rounded.copy()?, BooleanOp::Subtract, contract)?
+        else {
+            continue;
+        };
+        if !fill.is_sliver(missing.volume(1e-6)?) && !omitted_in_opening(original, &missing, fill)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Builds the kernel's whole planned piece, without clipping it to an opening.
