@@ -6311,6 +6311,11 @@ pub struct SimpleShell {
 /// that has no width, between an open face and a side that moves up to it, is made again without
 /// that part ([`crate::kernel::ClosedLedges`]), and kept on the same two terms.
 ///
+/// (not upstream, solidcraft#43318) An inward shell refused because an edge vanishes, after an edge
+/// of its inset ended at the touch between the two points of a dip within the tolerance, is made
+/// again with no edge ended so ([`crate::kernel::DipTouches`]), and kept on the same two terms. An
+/// edge that vanishes elsewhere vanishes in both, and the first refusal stands.
+///
 /// # Errors
 ///
 /// Those of [`api_shell_brep_full`]; a cancellation, or an unported step, of a seam's turn.
@@ -6324,6 +6329,7 @@ pub fn shell_brep_simple_reporting(
         return shell_trying_splits(kernel, original, options, faces);
     }
     kernel.closed_ledges.leave_out(false);
+    kernel.dip_touches.pass_over(false);
     if options.offset.extend_convex_edges {
         let mut seams = SeamReport::default();
         let mitred =
@@ -6338,6 +6344,27 @@ pub fn shell_brep_simple_reporting(
             return Ok(SimpleShell { shell, seams });
         }
     }
+    kernel.dip_touches.pass_over(false);
+    let first = shell_leaving_out_ledges(kernel, original, options, faces);
+    let met = kernel.dip_touches.pass_over(false);
+    let refused = match first {
+        Err(e) if met && e.is_offset_edge_vanishes() => e,
+        r => return r,
+    };
+    kernel.dip_touches.pass_over(true);
+    let again = shell_leaving_out_ledges(kernel, original, options, faces);
+    kernel.dip_touches.pass_over(false);
+    whole_or_refused(kernel, original, options, faces, again, refused)
+}
+
+/// [`shell_brep_simple_reporting`]'s inward shell, with the edges beside a dip within the tolerance
+/// ended as the kernel says: with the flats that close beside an open face left in, then without.
+fn shell_leaving_out_ledges(
+    kernel: &mut Kernel,
+    original: &Brep,
+    options: ShellOptions,
+    faces: &[FaceId],
+) -> Result<SimpleShell> {
     kernel.closed_ledges.leave_out(false);
     let first = shell_rounding_parted_edges(kernel, original, options, faces);
     let met = kernel.closed_ledges.leave_out(false);

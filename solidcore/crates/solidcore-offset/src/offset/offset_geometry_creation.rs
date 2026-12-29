@@ -7585,8 +7585,9 @@ impl OffsetGeometryCreation {
             // together with any span across a collapsed face to that neighbour.
             let mut uncut: Vec<(O, Extent2d, f64)> = Vec::new();
             // (not upstream, #40370) the stretches of the curve within the tolerance of an
-            // adjacent face's extended surface
-            let mut stretches: Vec<Stretch<O>> = Vec::new();
+            // adjacent face's extended surface, and whether each lies between two single points of
+            // a dip (#41702)
+            let mut stretches: Vec<(Stretch<O>, bool)> = Vec::new();
             for &off_adj_eu in &off_adj_eus {
                 let f = brep
                     .edgeuse_face(off_adj_eu)?
@@ -7651,7 +7652,7 @@ impl OffsetGeometryCreation {
                             Ok((end.param(0)?, Point2::new(end.param(1)?, end.param(2)?)))
                         };
                         let ends = [at(&sol.start)?, at(&sol.end)?];
-                        stretches.push((ext_surface, ext_domain, tol_3d, ends));
+                        stretches.push(((ext_surface, ext_domain, tol_3d, ends), false));
                         // Not upstream (solidcraft#41710): nor is a line that runs along a plane as
                         // far as both reach cut by it
                         if runs_along_plane(
@@ -7732,13 +7733,20 @@ impl OffsetGeometryCreation {
                 }
                 // Not upstream (#41702): the two places where a dip within the tolerance crosses
                 // the surface, each read as a touch above, hold one touch between them (below).
-                // The solve may give that one too, between the two
-                grazes.sort_by(|a, b| a.0.total_cmp(&b.0));
-                for apart in [1, 2] {
-                    let pairs = grazes.iter().zip(grazes.iter().skip(apart));
-                    stretches.extend(
-                        pairs.map(|(&lo, &hi)| (ext_surface, ext_domain, tol_3d, [lo, hi])),
-                    );
+                // The solve may give that one too, between the two. A shell refused as an edge
+                // vanishes passes them over in its second try (solidcraft#43318): the solve gives
+                // another edge of the corner only one of the two places, so that edge ends
+                // elsewhere
+                if !k.dip_touches.passed_over() {
+                    grazes.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    for apart in [1, 2] {
+                        let pairs = grazes.iter().zip(grazes.iter().skip(apart));
+                        stretches.extend(
+                            pairs.map(|(&lo, &hi)| {
+                                ((ext_surface, ext_domain, tol_3d, [lo, hi]), true)
+                            }),
+                        );
+                    }
                 }
                 if let Some(&(lo, hi)) = face_solutions.last() {
                     if lo == hi {
@@ -7767,7 +7775,9 @@ impl OffsetGeometryCreation {
                     .all(|sol| sol.solution_type == SolutionType::RangeOfValues)
             {
                 let mut touches = Vec::new();
-                for (surface, domain, tol, ends) in stretches {
+                // whether a dip's two points gave each
+                let mut of_dip = Vec::new();
+                for ((surface, domain, tol, ends), dip) in stretches {
                     touches.extend(touch_between(
                         k,
                         curve_of(brep, curve_3d)?,
@@ -7776,6 +7786,7 @@ impl OffsetGeometryCreation {
                         &domain,
                         tol,
                     )?);
+                    of_dip.resize(touches.len(), dip);
                 }
                 if !touches.is_empty() {
                     touch = Self::carried_onto(
@@ -7787,6 +7798,10 @@ impl OffsetGeometryCreation {
                         &touches,
                         brep.brep_tolerance(base_edge)?,
                     )?;
+                    let mut given = touches.iter().zip(&of_dip);
+                    if touch.is_some_and(|at| given.any(|(&p, &dip)| dip && p == at)) {
+                        k.dip_touches.note();
+                    }
                 }
             }
             if touch.is_some() {
