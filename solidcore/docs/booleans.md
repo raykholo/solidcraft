@@ -127,17 +127,19 @@ union leaves such a copy apart. Left as copies, the other operand's edge along t
 to one copy only, the face sets flood across the other, and a union filling a notch beside the line
 lost a solid to the outside (refused by the leak check of §8).
 
-A line that ends inside the face at both ends (the tip of a groove closed at both ends, in the bottom
-face) is not in that face any more when the next boolean takes the body: every boolean removes the
-inner loops of no area from its result (§6, contact curves inside a face), and only the groove's two
-walls keep the edge. A cut level with that face then splits its own face along the tip and not the
-body's, and can keep a piece of it that bounds nothing. So where a boolean of two solids is refused,
-each edge that is proved to lie inside a face it does not bound is drawn back into the face and
-glued, as above, on copies of the operands, and the boolean is made once more
-(`put_back_contact_lines`, `boolean/self_contact.rs`; #39221). A boolean that is not refused never
-looks for such edges. The second answer is taken only where it is a proved solid that passes the
-check and has every piece of the operands; else the refusal stands (`with_contact_lines`,
-`solidcore-ops/src/boolean.rs`).
+A line that ends inside the face at both ends (the tip of a groove closed at both ends, in the
+bottom face) is not in that face any more when the next boolean takes the body: every boolean
+removes the inner loops of no area from its result (§6, contact curves inside a face), and only the
+groove's two walls keep the edge. A cut level with that face then splits its own face along the tip
+and not the body's, and can keep a piece of it that bounds nothing. So where a boolean of two solids
+is refused in every way it is tried (the other order, rebuilt operands, walls kept apart), each edge
+that is proved to lie inside a face it does not bound is drawn back into the face and glued, as
+above, on copies of the operands, and the boolean is made once more (`put_back_contact_lines`,
+`boolean/self_contact.rs`; #39221). A boolean that is not refused never looks for such edges. A
+union that takes its operands by value (`boolean`) does not either: its callers go on to
+`union_copies` or `union_after_leak`, which look for them last. The second answer is taken only
+where it is a proved solid that passes the check and has every piece of the operands; else the
+refusal stands (`with_contact_lines`, `solidcore-ops/src/boolean.rs`).
 
 **A solid folded onto one surface.** Where a face of one operand stands out of a face of the other
 by a hair, the pieces kept on the two sides of the hair bound a lens: a rod's round end, cut across

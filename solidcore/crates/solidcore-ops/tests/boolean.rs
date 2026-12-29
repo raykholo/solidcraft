@@ -5575,6 +5575,36 @@ fn a_slice_over_an_end_of_a_closed_groove_cuts() {
     }
 }
 
+/// #39221, two such grooves side by side, their tips along x = -4 and x = 4 in one bottom face, in
+/// a block 20 mm long. The block holds 360 - 2 * 14.4 = 331.2 mm³, and the slice 2 < y < 4 takes
+/// 2 * (60 - 2 * 3.6) = 105.6 mm³ of it: 225.6 mm³ are left, in two pieces. A slice one mm deeper
+/// takes the same material.
+#[test]
+fn a_slice_across_two_closed_grooves_cuts() {
+    all_fixes();
+    for vertical in [false, true] {
+        for bottom in [-1.0, 0.0] {
+            let case = format!("vertical={vertical} bottom={bottom}");
+            let at = |[x, y, z]: [f64; 3]| if vertical { [x, z, y] } else { [x, y, z] };
+            let mut body = make_box([-10.0, 0.0, 0.0], at([20.0, 6.0, 3.0])).unwrap();
+            for x in [-4.0, 4.0] {
+                body = boolean(body, closed_vee(at, x), BooleanOp::Subtract)
+                    .unwrap_or_else(|e| panic!("{case}, the groove at {x}: {e:?}"))
+                    .unwrap_or_else(|| panic!("{case}, the groove at {x}: nothing left"));
+            }
+            assert!(near(volume(&body), 331.2), "{case}: {}", volume(&body));
+            let slice = make_box(at([-10.0, 2.0, bottom]), at([20.0, 2.0, 3.0 - bottom])).unwrap();
+            let cut = boolean(body, slice, BooleanOp::Subtract)
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"))
+                .unwrap_or_else(|| panic!("{case}: nothing left"));
+            let report = cut.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "{case}:\n{}", report.text);
+            assert_eq!(cut.solid_count().unwrap(), 2, "{case}");
+            assert!(near(volume(&cut), 225.6), "{case}: {}", volume(&cut));
+        }
+    }
+}
+
 /// #39221: the copying entry points, which the application joins and intersects with, on the
 /// grooved block and a block level with its bottom. What it has in common with the slice
 /// 2 < y < 4 is the 52.8 mm³ the cut above takes off, in two pieces that touch along the tip. A
@@ -5584,12 +5614,16 @@ fn a_block_level_with_a_closed_groove_joins_and_intersects_by_copies() {
     all_fixes();
     for vertical in [false, true] {
         let at = |[x, y, z]: [f64; 3]| if vertical { [x, z, y] } else { [x, y, z] };
-        let sized = |corner, size| make_box(at(corner), at(size)).unwrap();
+        let sized = |corner: [f64; 3], size: [f64; 3]| make_box(at(corner), at(size)).unwrap();
         let grooved = closed_groove(vertical, false);
         let slice = sized([-5.0, 2.0, 0.0], [10.0, 2.0, 3.0]);
         let under = sized([-5.0, 0.0, -1.0], [10.0, 6.0, 1.0]);
-        let common = intersect_copies(&grooved, &slice).unwrap().unwrap();
-        let joined = union_copies(&grooved, &under).unwrap().unwrap();
+        let common = intersect_copies(&grooved, &slice)
+            .unwrap_or_else(|e| panic!("common, vertical={vertical}: {e:?}"))
+            .unwrap_or_else(|| panic!("common, vertical={vertical}: nothing left"));
+        let joined = union_copies(&grooved, &under)
+            .unwrap_or_else(|e| panic!("joined, vertical={vertical}: {e:?}"))
+            .unwrap_or_else(|| panic!("joined, vertical={vertical}: nothing left"));
         for (b, solids, want) in [(&common, 2, 52.8), (&joined, 1, 225.6)] {
             let report = b.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "{want} {vertical}:\n{}", report.text);
@@ -5636,12 +5670,20 @@ fn closed_groove(vertical: bool, reflected: bool) -> Body {
     } else {
         [10.0, 6.0, 3.0]
     };
-    let corners = [[0.0, 1.0, 0.0], [2.0, 1.0, 5.0], [-2.0, 1.0, 5.0]];
+    let block = make_box(corner, size).unwrap();
+    boolean(block, closed_vee(at, 0.0), BooleanOp::Subtract)
+        .unwrap()
+        .unwrap()
+}
+
+/// What makes the groove of [`closed_groove`], its tip at `x`, each point placed by `at`.
+fn closed_vee(at: impl Fn([f64; 3]) -> [f64; 3], x: f64) -> Body {
+    let corners = [[x, 1.0, 0.0], [x + 2.0, 1.0, 5.0], [x - 2.0, 1.0, 5.0]];
     let outline = [(0, 1), (1, 2), (2, 0)].map(|(a, b)| Curve::Line {
         start: at(corners[a]),
         end: at(corners[b]),
     });
-    let vee = extrude(
+    extrude(
         &outline,
         at([0.0, 1.0, 0.0]),
         4.0,
@@ -5649,12 +5691,10 @@ fn closed_groove(vertical: bool, reflected: bool) -> Body {
         DraftCorner::Curvature,
         true,
     )
-    .unwrap();
-    boolean(make_box(corner, size).unwrap(), vee, BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    .unwrap()
 }
 
+#[allow(clippy::panic)] // a test's helper: the panic names the case
 fn check_cut_across_closed_groove(vertical: bool, reflected: bool, bottom: f64, swapped: bool) {
     let grooved = closed_groove(vertical, reflected);
     let slice_at = |y: f64, [dx, dy, dz]: [f64; 3]| {
@@ -5666,7 +5706,7 @@ fn check_cut_across_closed_groove(vertical: bool, reflected: bool, bottom: f64, 
         };
         make_box(corner, size).unwrap()
     };
-    let grade = |b: &Body, solids, want| {
+    let grade = |b: &Body, solids: usize, want: f64| {
         let report = b.check(CheckLevel::All).unwrap();
         let case =
             format!("vertical={vertical} reflected={reflected} bottom={bottom} swapped={swapped}");
@@ -5688,9 +5728,13 @@ fn check_cut_across_closed_groove(vertical: bool, reflected: bool, bottom: f64, 
         } else {
             (operand, slice, 2, 112.8)
         };
+        let case = format!(
+            "vertical={vertical} reflected={reflected} bottom={bottom} swapped={swapped} \
+             tripped={tripped}"
+        );
         let cut = boolean(primary, other, BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"))
+            .unwrap_or_else(|| panic!("{case}: nothing left"));
         grade(&cut, solids, want);
         grade(&round_tripped(&cut), solids, want);
     }
@@ -5703,9 +5747,8 @@ fn check_cut_across_closed_groove(vertical: bool, reflected: bool, bottom: f64, 
 /// L = 2.920253 + 9.0800837 - 6.7398915. Thus the union holds
 /// 16.0711073 * 13.9865043 * h - A * L = 433.39188 mm³ (rounded).
 /// Turning about x preserves this volume and puts the contact face upright.
-/// The consuming union leaked in the swapped row. The application uses
-/// `union_copies`, which already recovers that refusal in the other order; the
-/// consuming entry point tries that order too.
+/// `boolean` leaks in the swapped row; `union_copies`, which the application joins with,
+/// takes the other order then.
 #[test]
 fn a_block_filling_part_of_a_closed_groove_still_joins() {
     all_fixes();
@@ -5737,9 +5780,8 @@ fn a_block_filling_part_of_a_closed_groove_still_joins() {
 /// 64.6922467 * 17.4336684 * 9, giving 32959.1037 mm³ (rounded).
 /// Turning about x and exchanging operands preserve the volume. A neighbour
 /// one mm below the bottom already worked: the same volume in two separate solids.
-/// The consuming union refused the exact-contact row with `NotSolid`. The
-/// application's `union_copies` already tries the other order for that refusal;
-/// so does the consuming entry point.
+/// `boolean` refused the exact-contact row with `NotSolid`; `union_copies`, which the
+/// application joins with, tries more ways round.
 #[test]
 fn a_block_under_a_closed_groove_still_joins() {
     all_fixes();
@@ -5765,6 +5807,7 @@ fn a_block_under_a_closed_groove_still_joins() {
     }
 }
 
+#[allow(clippy::panic)] // a test's helper: the panic names the case
 fn check_join_to_closed_groove(
     blank: ([f64; 3], [f64; 3]),
     triangle: [[f64; 3]; 3],
@@ -5821,10 +5864,12 @@ fn check_join_to_closed_groove(
             } else {
                 (operand, addition)
             };
-            let union = boolean(a, b, BooleanOp::Union).unwrap().unwrap();
+            let case = format!("turned={turned} swapped={swapped} tripped={tripped}");
+            let union = union_copies(&a, &b)
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"))
+                .unwrap_or_else(|| panic!("{case}: nothing left"));
             for body in [&union, &round_tripped(&union)] {
                 let report = body.check(CheckLevel::All).unwrap();
-                let case = format!("turned={turned} swapped={swapped} tripped={tripped}");
                 assert!(report.is_valid(), "{case}:\n{}", report.text);
                 assert_eq!(body.solid_count().unwrap(), solids, "{case}");
                 let got = volume(body);

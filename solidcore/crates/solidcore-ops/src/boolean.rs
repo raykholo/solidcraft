@@ -539,6 +539,14 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
         }
         sized_tolerances(k, &mut ca, &mut cb)?;
         let mut without_planes = matched_tolerances_or_without_planes(k, &mut ca, &mut cb)?;
+        // (#39221) kept for the last try of all; a union's caller has other ways round first, and
+        // [`union_copies`] and [`union_after_leak`] make that try after them
+        let held = if op != BooleanOp::Union && expect.solid() && !later_try() {
+            let held = ca.clone_for_trial_keeping_definitions().ok();
+            held.zip(cb.clone_for_trial_keeping_definitions().ok())
+        } else {
+            None
+        };
         let done = pair_past_leaning_walls(k, ca, cb, |k, ca, cb| {
             // (#39711) The operands for a second try, where the user combines a ball or a ring. Not
             // inside a later try of another kind, or the tries would multiply; nor where the call's
@@ -576,6 +584,10 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
                 None => done,
             }
         });
+        let done = match held {
+            Some((a, b)) if was_refused(&done) => with_contact_lines(k, done, &a, &b, op, expect),
+            _ => done,
+        };
         if let Err(e) = &done {
             if matches!(
                 e.boolean_failure(),
@@ -679,7 +691,7 @@ fn without_the_gap(
 ) -> KernelResult<Option<Done>> {
     let (a, b) = operands.matched(k)?;
     let (first, second) = (brep_copy(k, &a)?, brep_copy(k, &b)?);
-    let mut done = trying_again(|| matched_pair(k, a, b, op, expect, Contract::Proved));
+    let mut done = matched_pair(k, a, b, op, expect, Contract::Proved);
     if refused_or_unsound(k, &mut done)? {
         return Ok(None);
     }
@@ -826,19 +838,12 @@ fn matched_pair(
         .ids()
         .next_back()
         .map_or(0, |f| f.index().saturating_add(1));
-    let mut witnesses = Witnesses::of(k, &a, &b, op, expect)?;
+    let witnesses = Witnesses::of(k, &a, &b, op, expect)?;
     let coarser = CoarserTolerance::of([&a, &b]);
     let held = if op == BooleanOp::Union {
         Held::of(k, &[&a, &b], expect)?
     } else {
         Held::default()
-    };
-    // kept for a second try ([`with_contact_lines`]); the result's own checks hold the rest
-    let first_try = expect.solid() && !later_try();
-    let primary = if first_try && op == BooleanOp::Subtract {
-        a.clone_for_trial_keeping_definitions().ok()
-    } else {
-        None
     };
     let res = if op == BooleanOp::Union {
         sm::boolean_union_constrained(k, a, b).map(|body| (body, None))
@@ -848,7 +853,7 @@ fn matched_pair(
     let done = finish_or_refute_empty(
         k,
         res,
-        &mut witnesses,
+        witnesses,
         expect,
         contract,
         primary_orig_slots,
@@ -859,139 +864,10 @@ fn matched_pair(
         BooleanOp::Union => misplaced_as_refusal(done),
         _ => done,
     };
-    let mut done = done.and_then(|d| match held.operands.as_slice() {
+    done.and_then(|d| match held.operands.as_slice() {
         [a, b] => other_order(k, d, a, b, expect),
         _ => Ok(d),
-    });
-    // The other order for a union that did not close, as [`union_copies`] tries it.
-    if let ([a, b], Some(leaks)) = (held.operands.as_slice(), open_union(&done, expect)) {
-        let cb = brep_copy(k, b)?;
-        let ca = brep_copy(k, a)?;
-        if let Some(again) = union_other_way_round(k, cb, ca, expect, leaks)? {
-            done = Ok(again);
-        }
-    }
-    if !first_try || !was_refused(&done) {
-        return done;
-    }
-    match operands_held(&held, &witnesses, primary.as_ref(), op) {
-        Some((a, b)) => with_contact_lines(k, done, a, b, op, expect),
-        None => done,
-    }
-}
-
-/// `first`, a refusal of `a` op `b`; where one of the two touches one of its own faces along a line
-/// inside that face, the boolean of copies of them with such lines put back into the faces
-/// ([`put_back_contact_lines`], #39221: a cut level with the bottom of a block, across a groove
-/// whose tip runs along that bottom). Every boolean takes these lines out of its result, and one
-/// that meets such a line again can need it. The second answer is taken only where it is a body
-/// that is proved, passes the check [`refused_or_unsound`] makes, and has every piece of the
-/// operands ([`has_every_piece`]); else `first` stands, with what it reported.
-///
-/// It is a later try ([`trying_again`]): it starts no second try of another kind.
-///
-/// # Errors
-/// `first`'s; a cancellation or a spent work budget.
-fn with_contact_lines(
-    k: &mut Kernel,
-    first: KernelResult<Done>,
-    a: &Brep,
-    b: &Brep,
-    op: BooleanOp,
-    expect: Expect,
-) -> KernelResult<Done> {
-    let (ca, cb) = match copies_with_contact_lines(k, a, b) {
-        Ok(Some(copies)) => copies,
-        Err(stop) if sm::stopped(&stop) => return Err(stop),
-        Ok(None) | Err(_) => return first,
-    };
-    let again = once_more(
-        || {
-            let mut done = matched_pair(k, ca, cb, op, expect, Contract::Proved);
-            if done.as_ref().is_err_and(sm::stopped) {
-                return (done, true);
-            }
-            match whole_and_sound(k, &mut done, a, b, op) {
-                Err(stop) if sm::stopped(&stop) => (Err(stop), true),
-                // a check that cannot tell does not take the refusal's place
-                stands => (done, stands.unwrap_or(false)),
-            }
-        },
-        |(_, stands)| *stands,
-    );
-    match again {
-        Some((done, _)) => done,
-        None => first,
-    }
-}
-
-/// Copies of `a` and `b` with the lines along which either touches its own faces put back
-/// ([`put_back_contact_lines`]); `None` where neither has one near the other.
-///
-/// # Errors
-/// Those of the copies and of putting the lines back.
-fn copies_with_contact_lines(
-    k: &mut Kernel,
-    a: &Brep,
-    b: &Brep,
-) -> KernelResult<Option<(Brep, Brep)>> {
-    let mut ca = a.clone_for_trial_keeping_definitions()?;
-    let mut cb = b.clone_for_trial_keeping_definitions()?;
-    let in_a = put_back_contact_lines(k, &mut ca, b)?;
-    let in_b = put_back_contact_lines(k, &mut cb, a)?;
-    Ok((in_a || in_b).then_some((ca, cb)))
-}
-
-/// Whether `done` is a body that passes the check of [`refused_or_unsound`] and has every piece of
-/// `a` op `b` ([`has_every_piece`]).
-///
-/// # Errors
-/// Those of the two checks.
-fn whole_and_sound(
-    k: &mut Kernel,
-    done: &mut KernelResult<Done>,
-    a: &Brep,
-    b: &Brep,
-    op: BooleanOp,
-) -> KernelResult<bool> {
-    if refused_or_unsound(k, done)? {
-        return Ok(false);
-    }
-    match done {
-        Ok(Done::Body(body, _)) => has_every_piece(k, body, a, b, op),
-        _ => Ok(false),
-    }
-}
-
-/// Whether the kernel ran `done` to its end and refused it. A body and an empty answer stand as
-/// they are: nothing more is asked of them, so what was accepted before stays accepted.
-fn was_refused(done: &KernelResult<Done>) -> bool {
-    match done {
-        Ok(Done::Body(..) | Done::Empty) => false,
-        Ok(Done::Refused(_)) => true,
-        Err(e) => !e.is_unported_or_cancelled() && !e.root_cause().is_not_certified(),
-    }
-}
-
-/// The operands of `op` as they were before the boolean took them: the copies its result's checks
-/// hold, and `primary`, the one a subtraction's do not.
-fn operands_held<'a>(
-    held: &'a Held,
-    witnesses: &'a Witnesses,
-    primary: Option<&'a Brep>,
-    op: BooleanOp,
-) -> Option<(&'a Brep, &'a Brep)> {
-    match op {
-        BooleanOp::Union => match held.operands.as_slice() {
-            [a, b] => Some((a, b)),
-            _ => None,
-        },
-        BooleanOp::Intersect => match witnesses.0.as_slice() {
-            [b, a] => Some((&a.against, &b.against)),
-            _ => None,
-        },
-        BooleanOp::Subtract => Some((primary?, &witnesses.0.first()?.against)),
-    }
+    })
 }
 
 /// `first`, a boolean that left the pieces a seam cuts the crossing of two nearly touching surfaces
@@ -1089,13 +965,166 @@ fn with_pieces_joined(
     }
 }
 
+/// `first`, a refusal of `a` op `b`; where one of the two touches one of its own faces along a line
+/// inside that face, the boolean of copies of them with such lines put back into the faces
+/// ([`put_back_contact_lines`], #39221: a cut level with the bottom of a block, across a groove
+/// whose tip runs along that bottom). Every boolean takes these lines out of its result, and one
+/// that meets such a line again can need it. The second answer is taken only where it is a body
+/// that is proved, passes the check [`refused_or_unsound`] makes, and has every piece of the
+/// operands ([`has_every_piece`]); else `first` stands, with what it reported.
+///
+/// It is a later try ([`trying_again`]), and the last: every other way of making the boolean has
+/// been refused before it, so what one of them makes stays as it is.
+///
+/// # Errors
+/// `first`'s; a cancellation or a spent work budget.
+fn with_contact_lines(
+    k: &mut Kernel,
+    first: KernelResult<Done>,
+    a: &Brep,
+    b: &Brep,
+    op: BooleanOp,
+    expect: Expect,
+) -> KernelResult<Done> {
+    let (ca, cb) = match copies_with_contact_lines(k, a, b) {
+        Ok(Some(copies)) => copies,
+        Err(stop) if sm::stopped(&stop) => return Err(stop),
+        Ok(None) | Err(_) => return first,
+    };
+    let again = once_more(
+        || {
+            let mut done = matched_pair(k, ca, cb, op, expect, Contract::Proved);
+            if done.as_ref().is_err_and(sm::stopped) {
+                return (done, true);
+            }
+            match whole_and_sound(k, &mut done, a, b, op) {
+                Err(stop) if sm::stopped(&stop) => (Err(stop), true),
+                // a check that cannot tell does not take the refusal's place
+                stands => (done, stands.unwrap_or(false)),
+            }
+        },
+        |(_, stands)| *stands,
+    );
+    match again {
+        Some((done, _)) => done,
+        None => first,
+    }
+}
+
+/// [`with_contact_lines`] of copies of two bodies, their tolerances matched as every boolean
+/// matches them. `first` where they are not both solids, or inside a later try of another kind.
+///
+/// # Errors
+/// Those of [`with_contact_lines`].
+fn with_contact_lines_of(
+    k: &mut Kernel,
+    first: KernelResult<Done>,
+    (a, b): (&Body, &Body),
+    op: BooleanOp,
+    expect: Expect,
+) -> KernelResult<Done> {
+    if !expect.solid() || later_try() {
+        return first;
+    }
+    let copies = (|| -> KernelResult<(Brep, Brep)> {
+        let mut ca = read_locked(a, |a| brep_copy(k, a))?;
+        let mut cb = read_locked(b, |b| brep_copy(k, b))?;
+        sized_tolerances(k, &mut ca, &mut cb)?;
+        matched_tolerances(k, &mut ca, &mut cb)?;
+        Ok((ca, cb))
+    })();
+    match copies {
+        Ok((ca, cb)) => with_contact_lines(k, first, &ca, &cb, op, expect),
+        Err(stop) if sm::stopped(&stop) => Err(stop),
+        Err(_) => first,
+    }
+}
+
+/// Copies of `a` and `b` with the lines along which either touches its own faces put back
+/// ([`put_back_contact_lines`]); `None` where neither has one near the other.
+///
+/// # Errors
+/// Those of the copies and of putting the lines back.
+fn copies_with_contact_lines(
+    k: &mut Kernel,
+    a: &Brep,
+    b: &Brep,
+) -> KernelResult<Option<(Brep, Brep)>> {
+    let mut ca = a.clone_for_trial_keeping_definitions()?;
+    let mut cb = b.clone_for_trial_keeping_definitions()?;
+    let in_a = put_back_contact_lines(k, &mut ca, b)?;
+    let in_b = put_back_contact_lines(k, &mut cb, a)?;
+    Ok((in_a || in_b).then_some((ca, cb)))
+}
+
+/// Whether `done` is a body that passes the check of [`refused_or_unsound`] and has every piece of
+/// `a` op `b` ([`has_every_piece`]).
+///
+/// # Errors
+/// Those of the two checks.
+fn whole_and_sound(
+    k: &mut Kernel,
+    done: &mut KernelResult<Done>,
+    a: &Brep,
+    b: &Brep,
+    op: BooleanOp,
+) -> KernelResult<bool> {
+    if refused_or_unsound(k, done)? {
+        return Ok(false);
+    }
+    match done {
+        Ok(Done::Body(body, _)) => has_every_piece(k, body, a, b, op),
+        _ => Ok(false),
+    }
+}
+
+/// Whether the kernel ran `done` to its end and refused it. A body and an empty answer stand as
+/// they are: nothing more is asked of them, so what was accepted before stays accepted.
+fn was_refused(done: &KernelResult<Done>) -> bool {
+    match done {
+        Ok(Done::Body(..) | Done::Empty) => false,
+        Ok(Done::Refused(_)) => true,
+        Err(e) => !e.is_unported_or_cancelled() && !e.root_cause().is_not_certified(),
+    }
+}
+
+/// A copy of each of two bodies, with the map of its entities to the body's.
+type MappedCopies = [(Brep, CopyBrepMap<EntityRef>); 2];
+
+/// `tries`, a boolean of two bodies on copies of them, given with what the result must be.
+/// Where all it tries is refused, the bodies are tried with the lines along which either touches its
+/// own faces ([`with_contact_lines_of`]).
+fn on_copies(
+    a: &Body,
+    b: &Body,
+    op: BooleanOp,
+    tries: impl FnOnce(&mut Kernel, MappedCopies, Expect) -> KernelResult<Done>,
+) -> Result<Option<Body>> {
+    let inputs = [("a", a), ("b", b)];
+    let d = run_on("SmApiBoolean", &inputs, |k| {
+        let (ca, source_a) = read_locked(a, |a| brep_copy_with_source_map(k, a))?;
+        let (cb, source_b) = read_locked(b, |b| brep_copy_with_source_map(k, b))?;
+        let mut operands = [(ca, Proof::default()), (cb, Proof::default())];
+        let expect = expect_of(k, &mut operands, Contract::Closed)?;
+        let [(ca, _), (cb, _)] = operands;
+        let done = tries(k, [(ca, source_a), (cb, source_b)], expect);
+        if was_refused(&done) {
+            return with_contact_lines_of(k, done, (a, b), op, expect);
+        }
+        done
+    })?;
+    result(d, Ok(None))
+}
+
 /// Union copies of two bodies under [`Contract::Closed`]. For a failed radial search at a
 /// shared edge between solid operands, retry in reverse order and, if needed, with rebuilt native
 /// operands. Solid operands whose union is [`Error::NotSolid`], or leaves one of the solids open
 /// to the outside ([`BooleanFailure::SolidLeaks`]), are united once more in reverse order, and
 /// keep that refusal unless it gives a proved solid; after a leak also unless that solid holds
-/// the operands' whole boundaries ([`Held::holds_all`]). The inputs and the attributes
-/// that carry their provenance are kept.
+/// the operands' whole boundaries ([`Held::holds_all`]). Where all of that is refused and one of
+/// the two touches its own face along a line inside it, they are united once more with that line
+/// put back ([`with_contact_lines_of`]). The inputs and the attributes that carry their provenance
+/// are kept.
 pub fn union_copies(a: &Body, b: &Body) -> Result<Option<Body>> {
     let inputs = [("a", a), ("b", b)];
     if inputs.iter().any(|(_, body)| body.is_poisoned()) {
@@ -1109,13 +1138,7 @@ pub fn union_copies(a: &Body, b: &Body) -> Result<Option<Body>> {
 
 /// [`union_copies`] of the two bodies as they are.
 fn union_copies_as_one(a: &Body, b: &Body) -> Result<Option<Body>> {
-    let inputs = [("a", a), ("b", b)];
-    let d = run_on("SmApiBoolean", &inputs, |k| {
-        let (ca, source_a) = read_locked(a, |a| brep_copy_with_source_map(k, a))?;
-        let (cb, source_b) = read_locked(b, |b| brep_copy_with_source_map(k, b))?;
-        let mut operands = [(ca, Proof::default()), (cb, Proof::default())];
-        let expect = expect_of(k, &mut operands, Contract::Closed)?;
-        let [(ca, _), (cb, _)] = operands;
+    let tries = |k: &mut Kernel, [(ca, source_a), (cb, source_b)]: MappedCopies, expect: Expect| {
         let original = match union_in_either_order(k, ca, cb, (a, b), expect) {
             Err(original) => original,
             done => return done,
@@ -1178,8 +1201,8 @@ fn union_copies_as_one(a: &Body, b: &Body) -> Result<Option<Body>> {
             Err(e) if e.root_cause().is_not_certified() => Err(e),
             _ => Err(diagnose_exhausted_retry(k, a, b, original)),
         }
-    })?;
-    result(d, Ok(None))
+    };
+    on_copies(a, b, BooleanOp::Union, tries)
 }
 
 /// The union of copies of two bodies whose [`boolean`] was refused for leaving one of the solids
@@ -1189,7 +1212,8 @@ fn union_copies_as_one(a: &Body, b: &Body) -> Result<Option<Body>> {
 /// where that placed a face by a rule only [`boolean`] has (`by_rule`). Where it then fails in the
 /// radial search at a shared edge, the reverse is judged as in [`union_copies`], and tried by the
 /// rule too. Never with rebuilt operands, as there: a join refused at once is not to be refused
-/// after ten times as long (tangency-labs/solidcraft#42255).
+/// after ten times as long (tangency-labs/solidcraft#42255). Last, and only where one of the two
+/// touches its own face along a line inside it, with that line put back ([`with_contact_lines_of`]).
 ///
 /// # Errors
 /// The cancellation, the session running out of fuel, and those of copying the bodies.
@@ -1224,33 +1248,19 @@ pub fn union_after_leak(a: &Body, b: &Body, by_rule: bool) -> Result<Option<Body
             return Ok(done);
         }
         if !radial {
-            return Ok(Done::Empty);
+            return with_contact_lines_of(k, Ok(Done::Empty), (a, b), BooleanOp::Union, expect);
         }
         let cb = read_locked(b, |b| brep_copy(k, b))?;
         let ca = read_locked(a, |a| brep_copy(k, a))?;
         match union_pair_constrained(k, cb, ca, expect, Contract::Proved) {
             done @ (Ok(Done::Body(..))
             | Err(SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => done,
-            Ok(Done::Empty | Done::Refused(_)) | Err(_) => Ok(Done::Empty),
+            Ok(Done::Empty | Done::Refused(_)) | Err(_) => {
+                with_contact_lines_of(k, Ok(Done::Empty), (a, b), BooleanOp::Union, expect)
+            }
         }
     })?;
     result(d, Ok(None))
-}
-
-/// A solid union that leaked or did not close may use the existing reverse-order
-/// recovery. A leak also requires the repeated result to hold the whole boundary.
-/// Accepted bodies, empty results and stopped work are final here.
-fn open_union(first: &KernelResult<Done>, expect: Expect) -> Option<bool> {
-    if !expect.solid() {
-        return None;
-    }
-    match first {
-        Err(e) if matches!(e.boolean_failure(), Some(BooleanFailure::SolidLeaks { .. })) => {
-            Some(true)
-        }
-        Ok(Done::Refused(Error::NotSolid)) => Some(false),
-        _ => None,
-    }
 }
 
 /// The union of copies of two solids in the order given, the reverse of the one refused: the body
@@ -1378,46 +1388,29 @@ fn union_in_either_order(
     sized_tolerances(k, &mut ca, &mut cb)?;
     matched_tolerances(k, &mut ca, &mut cb)?;
     pair_past_leaning_walls(k, ca, cb, |k, ca, cb| {
-        let done = united_or_reversed(k, ca, cb, (a, b), expect);
-        if !expect.solid() || later_try() || !was_refused(&done) {
-            return done;
+        let first = united(k, ca, cb, expect, Contract::Closed).map(|(_, done)| done);
+        let leaks = first
+            .as_ref()
+            .is_err_and(|e| matches!(e.boolean_failure(), Some(BooleanFailure::SolidLeaks { .. })));
+        if expect.solid() && (leaks || matches!(first, Ok(Done::Refused(Error::NotSolid)))) {
+            // A test ray along a wall that only just misses the other operand can put one piece
+            // on the wrong side in this order and on the right side in the other (#38420); so can
+            // a piece that ends a rounding from the other operand's face (#29354).
+            let cb = read_locked(b, |b| brep_copy(k, b))?;
+            let ca = read_locked(a, |a| brep_copy(k, a))?;
+            return match union_other_way_round(k, cb, ca, expect, leaks)? {
+                Some(again) => Ok(again),
+                None => first,
+            };
         }
-        let mut ca = read_locked(a, |a| brep_copy(k, a))?;
-        let mut cb = read_locked(b, |b| brep_copy(k, b))?;
-        sized_tolerances(k, &mut ca, &mut cb)?;
-        matched_tolerances(k, &mut ca, &mut cb)?;
-        with_contact_lines(k, done, &ca, &cb, BooleanOp::Union, expect)
-    })
-}
-
-/// The union of `ca` with `cb`, whose tolerances are matched, and where the result's own tests
-/// refuse it, of fresh copies of `a` and `b` the other way round.
-fn united_or_reversed(
-    k: &mut Kernel,
-    ca: Brep,
-    cb: Brep,
-    (a, b): (&Body, &Body),
-    expect: Expect,
-) -> KernelResult<Done> {
-    let first = united(k, ca, cb, expect, Contract::Closed).map(|(_, done)| done);
-    if let Some(leaks) = open_union(&first, expect) {
-        // A test ray along a wall that only just misses the other operand can put one piece
-        // on the wrong side in this order and on the right side in the other (#38420); so can
-        // a piece that ends a rounding from the other operand's face (#29354).
-        let cb = read_locked(b, |b| brep_copy(k, b))?;
+        let first = first?;
+        if !lost_material(&first) {
+            return Ok(first);
+        }
         let ca = read_locked(a, |a| brep_copy(k, a))?;
-        return match union_other_way_round(k, cb, ca, expect, leaks)? {
-            Some(again) => Ok(again),
-            None => first,
-        };
-    }
-    let first = first?;
-    if !lost_material(&first) {
-        return Ok(first);
-    }
-    let ca = read_locked(a, |a| brep_copy(k, a))?;
-    let cb = read_locked(b, |b| brep_copy(k, b))?;
-    other_order(k, first, &ca, &cb, expect)
+        let cb = read_locked(b, |b| brep_copy(k, b))?;
+        other_order(k, first, &ca, &cb, expect)
+    })
 }
 
 fn union_pair(
@@ -1596,7 +1589,8 @@ fn one_at_a_time(k: &mut Kernel, first: Done, held: &Held, expect: Expect) -> Ke
 
 /// Intersect copies of two bodies under [`Contract::Closed`]. For a failed radial search at a
 /// shared edge between solid operands, retry in reverse order and, if needed, with rebuilt native
-/// operands in both orders. The inputs and the attributes that carry their provenance are kept.
+/// operands in both orders. Last, as [`union_copies`], with the lines put back along which either
+/// touches its own face. The inputs and the attributes that carry their provenance are kept.
 pub fn intersect_copies(a: &Body, b: &Body) -> Result<Option<Body>> {
     let inputs = [("a", a), ("b", b)];
     if inputs.iter().any(|(_, body)| body.is_poisoned()) {
@@ -1610,13 +1604,7 @@ pub fn intersect_copies(a: &Body, b: &Body) -> Result<Option<Body>> {
 
 /// [`intersect_copies`] of the two bodies as they are.
 fn intersect_copies_as_one(a: &Body, b: &Body) -> Result<Option<Body>> {
-    let inputs = [("a", a), ("b", b)];
-    let d = run_on("SmApiBoolean", &inputs, |k| {
-        let (ca, source_a) = read_locked(a, |a| brep_copy_with_source_map(k, a))?;
-        let (cb, source_b) = read_locked(b, |b| brep_copy_with_source_map(k, b))?;
-        let mut operands = [(ca, Proof::default()), (cb, Proof::default())];
-        let expect = expect_of(k, &mut operands, Contract::Closed)?;
-        let [(ca, _), (cb, _)] = operands;
+    let tries = |k: &mut Kernel, [(ca, source_a), (cb, source_b)]: MappedCopies, expect: Expect| {
         let first = intersect_pair(k, ca, cb, expect, Contract::Closed);
         let Err(original) = first else { return first };
         if !expect.solid() || !radial_sector_failure(&original) {
@@ -1649,8 +1637,8 @@ fn intersect_copies_as_one(a: &Body, b: &Body) -> Result<Option<Body>> {
             return rebuilt_ba;
         }
         Err(diagnose_exhausted_retry(k, a, b, original))
-    })?;
-    result(d, Ok(None))
+    };
+    on_copies(a, b, BooleanOp::Intersect, tries)
 }
 
 fn is_settled_intersect(outcome: &KernelResult<Done>) -> bool {
@@ -1678,27 +1666,19 @@ fn intersect_pair(
             .ids()
             .next_back()
             .map_or(0, |f| f.index().saturating_add(1));
-        let mut witnesses = Witnesses::of(k, &a, &b, BooleanOp::Intersect, expect)?;
+        let witnesses = Witnesses::of(k, &a, &b, BooleanOp::Intersect, expect)?;
         let coarser = CoarserTolerance::of([&a, &b]);
         let res =
             sm::boolean_with_empty_crossing_diagnostic(k, a, b, operation(BooleanOp::Intersect));
-        let done = finish_or_refute_empty(
+        finish_or_refute_empty(
             k,
             res,
-            &mut witnesses,
+            witnesses,
             expect,
             contract,
             primary_orig_slots,
             coarser,
-        );
-        if !expect.solid() || later_try() || !was_refused(&done) {
-            return done;
-        }
-        let held = Held::default();
-        match operands_held(&held, &witnesses, None, BooleanOp::Intersect) {
-            Some((a, b)) => with_contact_lines(k, done, a, b, BooleanOp::Intersect, expect),
-            None => done,
-        }
+        )
     })
 }
 
@@ -1710,7 +1690,7 @@ fn intersect_pair(
 fn finish_or_refute_empty(
     k: &mut Kernel,
     res: KernelResult<(Brep, Option<BooleanFailure>)>,
-    witnesses: &mut Witnesses,
+    mut witnesses: Witnesses,
     expect: Expect,
     contract: Contract,
     primary_orig_slots: u32,
@@ -1756,7 +1736,7 @@ fn finish_or_refute_empty(
         }
         Err((err @ (Error::NotSolid | Error::NotSolidBecause(..)), mut refused)) => {
             let found = k.with_diagnostic_query(|query| {
-                probe_not_solid_operands(query, &mut refused, primary_orig_slots, witnesses)
+                probe_not_solid_operands(query, &mut refused, primary_orig_slots, &mut witnesses)
             });
             match found {
                 Ok(Some(failure)) => {
@@ -1985,7 +1965,7 @@ impl Witnesses {
         Ok(None)
     }
 
-    fn refute(&self, k: &Kernel) -> Done {
+    fn refute(self, k: &Kernel) -> Done {
         for check in &self.0 {
             let located = locate_points_with_tolerances(k, &check.against, &check.points);
             let on_its_side = |l: &std::result::Result<Located, _>| matches!(l, Ok(Located::InRegion { material: Some(m), .. }) if *m == check.material);
