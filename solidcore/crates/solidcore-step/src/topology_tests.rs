@@ -3889,6 +3889,205 @@ fn a_ruling_is_not_certified_one_way_by_its_rounding() {
     assert_eq!(seams::angular_sign(&[[0.0, 1.0], [w, w], [1.0, 0.0]]), Some(-1));
 }
 
+/// The outer face of the reported spherical zone: R = 20, z = -10..10, four
+/// 30-degree windows over z = -3..3. Each edge below is a circle or a meridian.
+/// `sideways` rotates the complete face 90 degrees about y, including its axis.
+fn pocketed_zone_face(revolved: bool, sideways: bool, offset: f64) -> Solid {
+    let turn = |[x, y, z]: V| if sideways { [z, y, -x] } else { [x, y, z] };
+    let at = |theta: f64, z: f64| {
+        let radius = det::sqrt(400.0 - z * z);
+        turn([radius * det::cos(theta), radius * det::sin(theta), z])
+    };
+    let mut w = W::default();
+    let surface = if revolved {
+        let profile = w.circle([0.0; 3], turn([0.0, -1.0, 0.0]), turn([1.0, 0.0, 0.0]), 20.0);
+        let origin = w.pt([0.0; 3]);
+        let direction = w.dir(turn([0.0, 0.0, 1.0]));
+        let axis = w.add(format!("AXIS1_PLACEMENT('',#{origin},#{direction})"));
+        w.add(format!("SURFACE_OF_REVOLUTION('',#{profile},#{axis})"))
+    } else {
+        let axis = w.axis([0.0; 3], turn([0.0, 0.0, 1.0]), turn([1.0, 0.0, 0.0]));
+        w.add(format!("SPHERICAL_SURFACE('',#{axis},20.)"))
+    };
+    let mut bounds = Vec::new();
+    for z in [-10.0, 10.0] {
+        let v = w.vertex(at(0.0, z));
+        let circle = w.circle(turn([0.0, 0.0, z]), turn([0.0, 0.0, 1.0]), turn([1.0, 0.0, 0.0]), det::sqrt(400.0 - z * z));
+        let e = w.add(format!("EDGE_CURVE('',#{v},#{v},#{circle},.T.)"));
+        let u = w.oe(e, z < 0.0);
+        bounds.push(w.bound(&[u], z < 0.0, true));
+    }
+    for k in 0..4 {
+        let centre = f64::from(k) * PI / 2.0 + offset;
+        let (a, b) = (centre - PI / 12.0, centre + PI / 12.0);
+        let [al, ah, bl, bh] = [(a, -3.0), (a, 3.0), (b, -3.0), (b, 3.0)].map(|(t, z)| w.vertex(at(t, z)));
+        let mut arcs = Vec::new();
+        for (z, va, vb) in [(-3.0, al, bl), (3.0, ah, bh)] {
+            let c = w.circle(turn([0.0, 0.0, z]), turn([0.0, 0.0, 1.0]), turn([1.0, 0.0, 0.0]), det::sqrt(391.0));
+            arcs.push(w.add(format!("EDGE_CURVE('',#{va},#{vb},#{c},.T.)")));
+        }
+        let mut meridians = Vec::new();
+        for (t, va, vb) in [(a, al, ah), (b, bl, bh)] {
+            let c = w.circle([0.0; 3], turn([det::sin(t), -det::cos(t), 0.0]), turn([det::cos(t), det::sin(t), 0.0]), 20.0);
+            meridians.push(w.add(format!("EDGE_CURVE('',#{va},#{vb},#{c},.T.)")));
+        }
+        // Clockwise window: up its left meridian, right along the top, down, left.
+        let uses = [(meridians[0], true), (arcs[1], true), (meridians[1], false), (arcs[0], false)].map(|(e, o)| w.oe(e, o));
+        bounds.push(w.bound(&uses, false, true));
+    }
+    let face = w.face(&bounds, surface, true);
+    let shell = w.add(format!("OPEN_SHELL('',(#{face}))"));
+    let model = w.add(format!("SHELL_BASED_SURFACE_MODEL('pocketed zone',(#{shell}))"));
+    one_solid(&w.file(&[model]))
+}
+
+/// A spherical zone has area 2π R H. Removing four 30° × 6 mm windows
+/// removes 4 R (π/6) 6, leaving 720π mm². No quarter meridian misses the
+/// windows at offset 0, although the gaps between them are 60 degrees wide.
+#[test]
+fn a_revolved_band_can_put_its_seam_between_blocked_quarter_lines() {
+    for (revolved, sideways, offset) in [(true, false, 0.0), (true, true, 0.0), (true, false, PI / 4.0), (false, false, 0.0)] {
+        let label = format!("revolved {revolved}, sideways {sideways}, offset {offset}");
+        let s = pocketed_zone_face(revolved, sideways, offset);
+        assert!(s.sheet, "{label}");
+        assert_eq!(s.brep.faces.len(), 1, "{label}: {:?}", s.notes);
+        if revolved {
+            assert!(matches!(s.brep.faces[0].surface, BSurface::PlacedRevolution { .. }), "{label}");
+        }
+        assert!(s.notes.iter().any(|n| n.contains("1 seam edges added")), "{label}: {:?}", s.notes);
+        let (body, _) = solidcore_ops::body::Body::from_record(&s.brep, false).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        let area = body.mass_properties(1e-8).unwrap_or_else(|e| panic!("{label}: {e:?}")).area;
+        assert!((area - 720.0 * PI).abs() < 1e-5, "{label}: area {area}");
+    }
+}
+
+/// The report's cubic helix: 16 Bezier spans per turn, with height linear in each
+/// span's parameter. The same controls define the grooved shaft and the square coil.
+fn cubic_helix(w: &mut W, radius: f64, start: f64, hand: f64, z: f64, pitch: f64, turns: u32) -> u64 {
+    let at = |t: f64, z: f64| [radius * det::cos(start + t), hand * radius * det::sin(start + t), z + pitch * t / TAU];
+    let delta = TAU / 16.0;
+    let tangent = 4.0 / 3.0 * det::tan(delta / 4.0);
+    let mut points = Vec::new();
+    for k in 0..16 * turns {
+        let a = f64::from(k) * delta;
+        let b = a + delta;
+        let p = at(a, z);
+        let q = at(b, z);
+        if k == 0 {
+            points.push(w.pt(p));
+        }
+        points.push(w.pt([
+            p[0] - tangent * radius * det::sin(start + a),
+            p[1] + hand * tangent * radius * det::cos(start + a),
+            z + (a + delta / 3.0) * pitch / TAU,
+        ]));
+        points.push(w.pt([
+            q[0] + tangent * radius * det::sin(start + b),
+            q[1] - hand * tangent * radius * det::cos(start + b),
+            z + (a + 2.0 * delta / 3.0) * pitch / TAU,
+        ]));
+        points.push(w.pt(q));
+    }
+    let mults = (0..=16 * turns).map(|k| if k == 0 || k == 16 * turns { "4" } else { "3" }).collect::<Vec<_>>().join(",");
+    let knots = (0..=16 * turns).map(|k| real(f64::from(k) * delta)).collect::<Vec<_>>().join(",");
+    w.add(format!("B_SPLINE_CURVE_WITH_KNOTS('',3,({}),.UNSPECIFIED.,.F.,.F.,({mults}),({knots}),.UNSPECIFIED.)", list(&points)))
+}
+
+/// The reported grooved shaft's outer face alone: R = 5, H = 5, groove height
+/// 0.25 and pitch 1 over two turns, ending at the top. Its helices are the
+/// report's 32 cubic Bezier spans. `left_handed` mirrors y; `start` turns the
+/// groove relative to the lower rim's vertex (the neighbouring unobstructed case).
+fn grooved_shaft_face(left_handed: bool, start: f64) -> Solid {
+    let mut w = W::default();
+    let hand = if left_handed { -1.0 } else { 1.0 };
+    let at = |t: f64, z: f64| [5.0 * det::cos(start + t), hand * 5.0 * det::sin(start + t), z + t / TAU];
+    let [low_start, high_start, low_end, high_end] = [(0.0, 2.75), (0.0, 3.0), (2.0 * TAU, 2.75), (2.0 * TAU, 3.0)].map(|(t, z)| {
+        let p = at(t, z);
+        (w.vertex(p), p)
+    });
+    let low_curve = cubic_helix(&mut w, 5.0, start, hand, 2.75, 1.0, 2);
+    let high_curve = cubic_helix(&mut w, 5.0, start, hand, 3.0, 1.0, 2);
+    let low = w.add(format!("EDGE_CURVE('',#{},#{},#{low_curve},.T.)", low_start.0, low_end.0));
+    let high = w.add(format!("EDGE_CURVE('',#{},#{},#{high_curve},.T.)", high_start.0, high_end.0));
+    let first = w.line_edge(low_start, high_start, true, 1.0);
+    let last = w.line_edge(low_end, high_end, true, 1.0);
+    let rim_curve = w.circle([0.0, 0.0, 5.0], [0.0, 0.0, hand], [det::cos(start), hand * det::sin(start), 0.0], 5.0);
+    let rim = w.add(format!("EDGE_CURVE('',#{},#{},#{rim_curve},.T.)", high_end.0, high_end.0));
+    let foot = w.vertex([5.0, 0.0, 0.0]);
+    let bottom_curve = w.circle([0.0; 3], [0.0, 0.0, hand], [1.0, 0.0, 0.0], 5.0);
+    let bottom = w.add(format!("EDGE_CURVE('',#{foot},#{foot},#{bottom_curve},.T.)"));
+    let below = w.oe(bottom, !left_handed);
+    let mut above = vec![(first, true), (high, true), (rim, false), (last, false), (low, false)];
+    if left_handed {
+        above.reverse();
+        for (_, forward) in &mut above {
+            *forward = !*forward;
+        }
+    }
+    let above: Vec<u64> = above.into_iter().map(|(e, o)| w.oe(e, o)).collect();
+    let bounds = [w.bound(&[below], true, true), w.bound(&above, false, true)];
+    let axis = w.axis([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    let surface = w.add(format!("CYLINDRICAL_SURFACE('',#{axis},5.)"));
+    let face = w.face(&bounds, surface, true);
+    let shell = w.add(format!("OPEN_SHELL('',(#{face}))"));
+    let model = w.add(format!("SHELL_BASED_SURFACE_MODEL('grooved shaft',(#{shell}))"));
+    // The cubic circle's radial error is below 2e-6 mm, as in the report.
+    one_solid(&w.file(&[model]))
+}
+
+/// The cylinder has area 2π·5·5; the groove removes 5·4π·0.25, leaving
+/// 45π mm². At start 0 every vertex ruling meets an end wall before a clear
+/// crossing, but interior rulings reach the lower helix from the bottom rim.
+#[test]
+fn a_wound_band_can_start_its_seam_inside_a_rim_edge() {
+    for (left_handed, start) in [(false, 0.0), (true, 0.0), (false, PI / 2.0)] {
+        let label = format!("left handed {left_handed}, start {start}");
+        let s = grooved_shaft_face(left_handed, start);
+        assert!(s.sheet, "{label}");
+        assert_eq!(s.brep.faces.len(), 1, "{label}: {:?}", s.notes);
+        assert!(s.notes.iter().any(|n| n.contains("1 seam edges added")), "{label}: {:?}", s.notes);
+        let (body, _) = solidcore_ops::body::Body::from_record(&s.brep, false).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        let area = body.mass_properties(1e-7).unwrap_or_else(|e| panic!("{label}: {e:?}")).area;
+        assert!((area - 45.0 * PI).abs() < 1e-4, "{label}: area {area}");
+    }
+}
+
+/// The square coil's outer strip, radius 10 and height 2, over N turns of pitch
+/// 5. Its area is R·2πN·h = 40πN mm², independent of pitch. These are the
+/// report's 8/9-turn control/failure and 38/40/65-turn failures, with the same
+/// cubic controls and file uncertainty. The half-turn steps at 40 turns alias
+/// when the winding is counted with only 16 samples per whole edge.
+#[test]
+fn coil_strips_keep_their_winding_across_many_cubic_spans() {
+    for turns in [8, 9, 38, 40, 65] {
+        let label = format!("{turns} turns");
+        let mut w = W::default();
+        let height = 5.0 * f64::from(turns);
+        let [ls, le, hs, he] =
+            [[10.0, 0.0, 0.0], [10.0, 0.0, height], [10.0, 0.0, 2.0], [10.0, 0.0, height + 2.0]].map(|p| (w.vertex(p), p));
+        let low_curve = cubic_helix(&mut w, 10.0, 0.0, 1.0, 0.0, 5.0, turns);
+        let high_curve = cubic_helix(&mut w, 10.0, 0.0, 1.0, 2.0, 5.0, turns);
+        let low = w.add(format!("EDGE_CURVE('',#{},#{},#{low_curve},.T.)", ls.0, le.0));
+        let high = w.add(format!("EDGE_CURVE('',#{},#{},#{high_curve},.T.)", hs.0, he.0));
+        let first = w.line_edge(ls, hs, true, 1.0);
+        let last = w.line_edge(le, he, true, 1.0);
+        let uses = [(low, true), (last, true), (high, false), (first, false)].map(|(e, o)| w.oe(e, o));
+        let bound = w.bound(&uses, true, true);
+        let axis = w.axis([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        let surface = w.add(format!("CYLINDRICAL_SURFACE('',#{axis},10.)"));
+        let face = w.face(&[bound], surface, true);
+        let shell = w.add(format!("OPEN_SHELL('',(#{face}))"));
+        let model = w.add(format!("SHELL_BASED_SURFACE_MODEL('coil strip',(#{shell}))"));
+        let s = one_solid(&w.file(&[model]));
+        assert_eq!(s.brep.faces.len(), 1, "{label}: {:?}", s.notes);
+        assert!(!s.notes.iter().any(|n| n.contains("seam edges added")), "{label}: the strip closes already: {:?}", s.notes);
+        let (body, _) = solidcore_ops::body::Body::from_record(&s.brep, false).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        let area = body.mass_properties(1e-6).unwrap_or_else(|e| panic!("{label}: {e:?}")).area;
+        let expected = 40.0 * PI * f64::from(turns);
+        assert!((area - expected).abs() < 1e-3, "{label}: area {area} vs {expected}");
+    }
+}
+
 /// The arcs a seam must keep clear of are widened by their rounding and by the tolerance at their
 /// radius: a vertex a rounding past a ruling's angle, or a loop within the tolerance of the seam,
 /// is not clear.

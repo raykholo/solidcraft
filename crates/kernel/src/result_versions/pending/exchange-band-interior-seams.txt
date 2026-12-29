@@ -1,0 +1,1 @@
+exchange: STEP bands with obstructed quarter lines or vertex rulings keep their missing faces (#20529)

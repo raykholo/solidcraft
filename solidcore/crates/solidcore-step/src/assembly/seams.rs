@@ -4,8 +4,8 @@
 //! apex); schema 4 keeps every loop closed in the surface's (u, v), so such a face gets a seam:
 //! a ruling line on a cylinder or cone, a meridian arc on a sphere, from a vertex of one loop to
 //! the other loop (split there when it has no vertex at that angle) or to the pole the face
-//! covers; on a surface of revolution, its profile turned to a quarter line (a multiple of a
-//! quarter turn from the profile), where the revolution's form starts, the loops split there.
+//! covers; on a surface of revolution, its profile turned to a quarter line where the form
+//! starts, or reoriented to a clear meridian when its quarter lines are all obstructed.
 //! The loops merge into one: the first, the seam out, the second (or nothing at a pole), the seam
 //! back. On a cylinder or cone whose other loops reach every angle, the seam runs along one ruling
 //! through the loops it crosses, a seam edge for each stretch inside the face, and those loops
@@ -959,7 +959,18 @@ impl Assembly<'_> {
             let mut axis_turns = false;
             for (li, l) in face.loops.iter().enumerate() {
                 let Bound::Edges(es) = l else { continue };
-                let mut w = self.winding(&eval, es, periods, &poles)?;
+                // Off the axis, each piece lies in a convex hull spanning less than half
+                // a turn. The curve and its control polygon are homotopic there: `sweep`
+                // counts their exact winding, however many turns an edge makes. Sixteen
+                // projected samples alias a 40-turn helix (2.5 turns per step). Loops whose
+                // hulls reach a pole still need the surface's pole-aware walk below.
+                let axial = found.as_ref().filter(|ax| ax.kind == Kind::Ruled).and_then(|ax| self.sweep(es, &Perpendicular::new(ax)));
+                eprintln!("DIAG winding face #{} loop {li}: hull {:?}, sampled {:?}",
+                    face.origin, axial.as_ref().map(|s| s.turns), self.winding(&eval, es, periods, &poles));
+                let mut w = match axial {
+                    Some(s) => [s.turns, 0],
+                    None => self.winding(&eval, es, periods, &poles)?,
+                };
                 // A spline closed in both directions has two possible seam curves. The rims of
                 // the band tell us which parameter wraps. Both rims must wrap the same way.
                 if dom.iter().all(Option::is_some)
@@ -4412,23 +4423,53 @@ impl Assembly<'_> {
         // by that of A's first vertex (both measured right-handed about the axis, or both round
         // the tube).
         let offset = angle(self, first)? - seam_angle(self.vpoint(first)?);
-        if let Kind::Revolved(_) = ax.kind {
+        if let Kind::Revolved(profile) = &ax.kind {
             // A revolution's form starts on the quarter line its seam lies in (`brep::form`: a
-            // whole turn is the four quarters from the one it starts in), and its frame cannot
-            // be turned to start at a seam elsewhere (`frames`): a seam off a quarter line leaves
-            // its second use past the form's end. Its seam is the meridian on the first quarter
-            // line no other loop reaches, both loops starting there, split where they don't.
-            let start = (0..4u8)
+            // whole turn is the four quarters from the one it starts in), and `frames` does not
+            // turn its profile: a seam off that grid leaves its second use past the form's end.
+            // Keep the first clear quarter line when there is one, both loops split there.
+            let quarter = (0..4u8)
                 .map(|q| f64::from(q) * FRAC_PI_2)
-                .find(|u| blocked.as_ref().is_none_or(|b| b.clear(u - offset)))
-                .ok_or_else(|| unsupported("a band round a revolved surface whose other loops reach each of its quarter lines"))?;
+                .find(|u| blocked.as_ref().is_none_or(|b| b.clear(u - offset)));
+            // A quarter grid is a parameterization choice, not a restriction on the face.
+            // When all four lines meet holes, turn the profile to a proved clear meridian.
+            // R_axis(u) R_axis(start) profile(v) = R_axis(u + start) profile(v):
+            // the surface is unchanged, and its form now starts exactly on the seam.
+            eprintln!("DIAG revolved band face {fi}: quarter {quarter:?}, clear {:?}",
+                blocked.as_ref().and_then(Blocked::widest_clear));
+            let turned_surface = match quarter {
+                Some(_) => None,
+                None => {
+                    let clear = blocked
+                        .as_ref()
+                        .and_then(Blocked::widest_clear)
+                        .ok_or_else(|| unsupported("a band round a revolved surface whose other loops leave its seam no angle"))?;
+                    let start = clear + offset;
+                    let mut surface = self.faces.get(fi).ok_or("face reference")?.surface.clone();
+                    let BSurface::PlacedRevolution { profile: slot, .. } = &mut surface else { return Err("revolution reference".into()) };
+                    **slot = meridian(profile, ax.origin, ax.z, start)?;
+                    Some(surface)
+                }
+            };
+            let turned_eval = turned_surface.as_ref().map(SurfaceEval::new).transpose().map_err(|e| e.to_string())?;
+            let turned_axis = turned_surface.as_ref().and_then(axis);
+            let (ax, eval) = match (&turned_axis, &turned_eval) {
+                (Some(a), Some(e)) => (a, e),
+                _ => (ax, eval),
+            };
+            let start = quarter.unwrap_or(0.0);
             let i = self.seam_start(fi, la, start, ax, eval)?;
             let j = self.seam_start(fi, lb, start, ax, eval)?;
             *splits += 2;
             if *splits > MAX_SPLITS {
                 return Err(format!("more than {MAX_SPLITS} edges split for seams"));
             }
-            return self.join_by_seam(fi, la, lb, i, j, ax, eval);
+            self.join_by_seam(fi, la, lb, i, j, ax, eval)?;
+            if let Some(surface) = turned_surface {
+                let face = self.faces.get_mut(fi).ok_or("face reference")?;
+                (face.surface, face.extent) = (surface, None);
+            }
+            return Ok(());
         }
         let clear = |s: &Self, v: u32| -> R<bool> {
             let a = seam_angle(s.vpoint(v)?);
@@ -4566,12 +4607,13 @@ impl Assembly<'_> {
     /// without crossing: where both run one way round the axis the loop passes the ruling once
     /// there, and that piece is the loop going on from the seam's end, no matter unless it reaches
     /// back along the seam from there by more than the tolerance. Vertices are tried in loop order,
-    /// `la`'s first.
+    /// `la`'s first, then interior crossings at the angular arrangement's cell midpoints.
     fn wound_band_seam(&mut self, fi: usize, la: usize, lb: usize, ax: &Axis, eval: &SurfaceEval, splits: &mut usize) -> R<()> {
         let frame = Perpendicular::new(ax);
         let height = |p: Vec3| (p - ax.origin).dot(ax.z);
         let (loops, points) = self.uses_about(fi, &frame)?;
-        // Candidate starts: (loop, use) whose start vertex has the loop's way on both sides.
+        // Candidate starts: (loop, use, interior piece, point, form parameter). A vertex
+        // has the loop's way on both sides. An interior point is on one monotone piece.
         let mut starts = Vec::new();
         for (from, way) in [(la, 1i8), (lb, -1i8)] {
             let Some((_, uses)) = loops.iter().find(|(li, _)| *li == from) else { return Err("loop reference".into()) };
@@ -4579,16 +4621,38 @@ impl Assembly<'_> {
                 let before = uses.get(k.checked_sub(1).unwrap_or(uses.len().saturating_sub(1))).and_then(|u| u.pieces.last());
                 let after = uses.get(k).and_then(|u| u.pieces.first());
                 if before.is_some_and(|p| p.runs == Some(way)) && after.is_some_and(|p| p.runs == Some(way)) {
-                    starts.push((from, k));
+                    let u = uses.get(k).ok_or("loop use")?;
+                    starts.push((from, k, None, self.vpoint(self.start((u.edge, u.forward))?)?, None));
                 }
             }
         }
-        for (from, k) in starts {
+        // Vertices can all lie on obstructed rulings (a groove ending at a shaft's rim).
+        // The arrangement of the pieces' padded angular hulls also supplies interior
+        // candidates, away from end walls and knots. Their crossings are solved on the
+        // curves themselves, then certified against every other piece below, as vertices are.
+        let arcs = loops.iter().flat_map(|(_, uses)| uses.iter().flat_map(|w| w.pieces.iter().map(Piece::blocked)));
+        let arcs = arcs.chain(points.iter().map(|&p| frame.point_arc(p, self.tol)));
+        for theta in angular_ranges(arcs).into_iter().take(100).map(|(_, theta)| theta) {
+            for (from, way) in [(la, 1i8), (lb, -1i8)] {
+                let Some((_, uses)) = loops.iter().find(|(li, _)| *li == from) else { continue };
+                'bound: for (k, u) in uses.iter().enumerate() {
+                    for (pi, piece) in u.pieces.iter().enumerate() {
+                        if piece.runs == Some(way)
+                            && let Meets::Once { p, x, .. } = meets(&frame, &u.form, piece, theta, height, |h| h, self.tol)?
+                        {
+                            starts.push((from, k, Some(pi), p, Some(x)));
+                            break 'bound;
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("DIAG wound band face {fi}: {} vertices, {} interiors",
+            starts.iter().filter(|s| s.2.is_none()).count(), starts.iter().filter(|s| s.2.is_some()).count());
+        for (from, k, interior, pv, source_parameter) in starts {
             let (onto, up) = if from == la { (lb, 1.0) } else { (la, -1.0) };
             let Some((_, uses)) = loops.iter().find(|(li, _)| *li == from) else { continue };
             let Some(u) = uses.get(k) else { continue };
-            let v = self.start((u.edge, u.forward))?;
-            let pv = self.vpoint(v)?;
             let theta = frame.angle(pv);
             // Signed distance along the ruling from the vertex, towards the other loop.
             let along = |h: f64| up * (h - height(pv));
@@ -4616,9 +4680,13 @@ impl Assembly<'_> {
                     for (pi, piece) in w.pieces.iter().enumerate() {
                         let here = place;
                         place += 1;
-                        // The vertex's own pieces meet the ruling there only (monotone, under half
-                        // a turn).
-                        if *li == from && ((ui == k && pi == 0) || (ui == before && pi == last)) {
+                        // The source's own piece (two at a vertex) meets this ruling there
+                        // only: its angle is monotone and spans under half a turn.
+                        let source = match interior {
+                            Some(at) => ui == k && pi == at,
+                            None => (ui == k && pi == 0) || (ui == before && pi == last),
+                        };
+                        if *li == from && source {
                             continue;
                         }
                         match meets(&frame, &w.form, piece, theta, height, along, self.tol)? {
@@ -4667,6 +4735,15 @@ impl Assembly<'_> {
             if !(d > self.tol) || other <= d + self.tol {
                 continue;
             }
+            eprintln!("DIAG wound seam face {fi}: interior {interior:?}, distance {d}, other {other}, from {pv:?} to {p:?}");
+            // Keep the source edge's parameter before changing either loop.
+            let source = match source_parameter {
+                Some(x) => {
+                    let Some(t) = self.edge_parameter(u.edge, x, pv)? else { continue };
+                    Some(t)
+                }
+                None => None,
+            };
             let edge = self.edges.get(e as usize).ok_or("edge reference")?;
             let [e0, e1] = edge.vertices;
             let at_vertex = [e0, e1].into_iter().find(|&x| self.vpoint(x).is_ok_and(|q| q.dist(p) <= self.tol));
@@ -4681,11 +4758,21 @@ impl Assembly<'_> {
                     self.split_edge(e, t)?
                 }
             };
+            let v = match source {
+                Some(t) => {
+                    *splits += 1;
+                    if *splits > MAX_SPLITS {
+                        return Err(format!("more than {MAX_SPLITS} edges split for seams"));
+                    }
+                    self.split_edge(u.edge, t)?
+                }
+                None => self.start((u.edge, u.forward))?,
+            };
             let (i, j) =
                 if from == la { (self.use_at(fi, la, v)?, self.use_at(fi, lb, vb)?) } else { (self.use_at(fi, la, vb)?, self.use_at(fi, lb, v)?) };
             return self.join_by_seam(fi, la, lb, i, j, ax, eval);
         }
-        Err(unsupported("a band winding round its axis whose rulings from its vertices meet another loop first"))
+        Err(unsupported("a band winding round its axis whose candidate rulings meet another loop first"))
     }
 
     /// Each edge loop of face `fi` (its index) with its uses in order: the use, its edge's NURBS
@@ -4754,18 +4841,7 @@ impl Assembly<'_> {
         // The ends of every piece's arc, padded, and of every vertex loop's.
         let arcs = loops.iter().flat_map(|(_, uses)| uses.iter().flat_map(|w| w.pieces.iter().map(Piece::blocked)));
         let arcs = arcs.chain(points.iter().map(|&p| frame.point_arc(p, self.tol)));
-        let mut ends: Vec<f64> = arcs.flat_map(|[a, b]| [a.rem_euclid(TAU), b.rem_euclid(TAU)]).filter(|a| a.is_finite()).collect();
-        ends.sort_by(f64::total_cmp);
-        ends.dedup();
-        // (width, middle) of each range between two ends, round the turn.
-        let mut ranges: Vec<(f64, f64)> = Vec::new();
-        for (k, a) in ends.iter().enumerate() {
-            let next = ends.get(k + 1).copied().or_else(|| ends.first().map(|f| f + TAU));
-            if let Some(b) = next {
-                ranges.push((b - a, a + 0.5 * (b - a)));
-            }
-        }
-        ranges.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.total_cmp(&y.1)));
+        let ranges = angular_ranges(arcs);
         // (height, loop, edge, point, parameter of the edge's form) where the ruling meets a loop.
         type Crossing = (f64, usize, u32, Vec3, f64);
         let mut chosen: Option<Vec<Crossing>> = None;
@@ -5553,6 +5629,23 @@ struct WoundUse {
     forward: bool,
     form: Option<CurveEval>,
     pieces: Vec<Piece>,
+}
+
+/// Width and midpoint of the angular arrangement's cells, widest first. These are seam
+/// candidates, not a clearance test: every crossing is still decided by [`meets`].
+fn angular_ranges(arcs: impl Iterator<Item = [f64; 2]>) -> Vec<(f64, f64)> {
+    let mut ends: Vec<f64> = arcs.flat_map(|[a, b]| [a.rem_euclid(TAU), b.rem_euclid(TAU)]).filter(|a| a.is_finite()).collect();
+    ends.sort_by(f64::total_cmp);
+    ends.dedup();
+    let mut ranges = Vec::new();
+    for (k, a) in ends.iter().enumerate() {
+        let next = ends.get(k + 1).copied().or_else(|| ends.first().map(|f| f + TAU));
+        if let Some(b) = next {
+            ranges.push((b - a, a + 0.5 * (b - a)));
+        }
+    }
+    ranges.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.total_cmp(&y.1)));
+    ranges
 }
 
 /// Where the ruling at angle `theta` meets a Bézier piece (parameters `on` of the NURBS form `c`)
