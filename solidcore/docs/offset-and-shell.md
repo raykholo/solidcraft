@@ -1075,12 +1075,17 @@ the direction of the move, as the offset surface would move it, by `(√2 − 1)
 surface moves it by `d`. Where the two faces meet at the angle `α` on the round's side, the middle
 moves `(1 / sin(α/2) − 1) d`.
 
-A flat face moved straight out with a slot or a notch through the fillet in its inside corner
-(solidcraft#38382) moves as one with the pieces of fillet beside it (`offset_faces/slide.rs`): the
-removal cannot make the cut's walls shrink to the sharp corner, and nothing has to come off. The
-topology stays, the edges and vertices of those faces move with them, and the walls between them and
-the rest are continued or trimmed. Only planes and cylinders parallel to the move may stand near the
-space swept; anything else there leaves the move to the local operation, as before.
+A flat face translated with smooth curved neighbours can move as one with them
+(`offset_faces/slide.rs`), inward or outward. This also carries a curvature round imported as a
+spline: its section translates exactly, with no radius or blend definition to
+recover. A whole-edge normal-field certificate finds the smooth neighbours, including pieces
+separated by seams. Planes and cylinders parallel to the move stay on their supports. The topology
+stays, the edges and vertices of the moving faces move with them, and the walls between them and
+the rest are continued or trimmed. Every edge from a moved vertex into the rest must be a straight
+line along the move that does not close or reverse, and only planes and cylinders parallel to the
+move may stand near the space swept. Anything else leaves the move to the local operation, as
+before. The same construction carries pieces of fillet cut by slots or notches
+(solidcraft#38382), whose removal cannot make the cut's walls shrink to the sharp corner.
 
 "Moved no face" is decided face by face against the new surfaces. A new surface is bounded to the
 extent of the face it was offset from, and a face the move grew reaches past it. An analytic one is

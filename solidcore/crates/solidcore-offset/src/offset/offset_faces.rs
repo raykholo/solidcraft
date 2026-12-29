@@ -88,9 +88,10 @@
 //!   too, the first refusal stands.
 //! - **A flat and its cut fillets moved as one** (not in the fork, solidcraft#38382): where a
 //!   slot or a notch cuts the fillet in an inside corner of a flat face, so that it cannot be
-//!   taken off and put back, the face moved straight out takes the pieces of fillet beside it
-//!   along without changing the topology ([`slide_out_with_fillets`]). Only where every other
-//!   face near the space swept is a plane or cylinder parallel to the move.
+//!   taken off and put back, the face takes the smooth curved patches beside it along without
+//!   changing the topology ([`slide_with_tangent_faces`]), inward or outward. The patches need
+//!   no recovered radius or blend definition (an imported curvature round, solidcraft#43144).
+//!   Only where every other face near the space swept is a plane or cylinder parallel to the move.
 //! - **Cached topology.** After each removal and before [`OffsetFacesExecutive::offset_faces`]
 //!   returns, the port's cached topology fields are refreshed (upstream has none).
 //! - **"Moved no face".** The fork marks the new surfaces and, after the local operation,
@@ -211,7 +212,7 @@ mod through_holes;
 
 pub use crate::error::offset::OffsetFacesRefusal;
 pub use edge_rests::{may_rest_on_edges, rounds_left_on_edges};
-pub use slide::slide_out_with_fillets;
+pub use slide::slide_with_tangent_faces;
 pub use through_holes::close_openings;
 
 const OP: &str = "offset::offset_faces";
