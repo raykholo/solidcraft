@@ -1,0 +1,1 @@
+boolean: keep open surface crossings proved transversal over both domains, including shallow flat splines (#42607)

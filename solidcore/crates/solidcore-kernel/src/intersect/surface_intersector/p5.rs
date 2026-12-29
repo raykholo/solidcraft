@@ -881,6 +881,7 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
         let mut bbox = root1;
         bbox.expand_absolute(tol);
         if bbox.are_disjoint(&root2, 0.0) {
+            eprintln!("DIAG root boxes disjoint");
             return Ok(result);
         }
 
@@ -900,6 +901,7 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
         };
         self.solve_it(&request, &mut solutions)?;
 
+        eprintln!("DIAG box candidates={}", solutions.len());
         // no work - no intersecting leafNode bounding boxes
         let Some(sol) = solutions.get(0) else {
             return Ok(result);
@@ -930,6 +932,7 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
                 // resolve the intersection
                 let (more_work_required, touching) =
                     self.base.grazing_box_process(k, &uv_domain1, &uv_domain2)?;
+                eprintln!("DIAG grazing more={more_work_required} touching={}", touching.is_some());
                 if !more_work_required {
                     if let Some(g) = touching {
                         let [uv1, uv2] = g.uv_curves;
@@ -957,6 +960,7 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
             &mut out,
         )?;
 
+        eprintln!("DIAG boundary planes={boundary_test_result:?} curves={}", out.curves_3d.len());
         // set output with any graze intersections
         if boundary_test_result == BoundaryPlaneTestResult::Graze && !out.curves_3d.is_empty() {
             let n = out.curves_3d.len();

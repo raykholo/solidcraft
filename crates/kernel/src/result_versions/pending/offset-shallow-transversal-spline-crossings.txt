@@ -1,0 +1,1 @@
+offset: keep open surface crossings proved transversal over both domains when mating extended faces (#42607)
