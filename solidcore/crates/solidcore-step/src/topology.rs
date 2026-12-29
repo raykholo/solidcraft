@@ -1373,7 +1373,8 @@ impl<'b, 'a> Builder<'b, 'a> {
     }
 
     /// The curve of EDGE_CURVE `id`, which the file gives none (`$`), from vertex `vs` to `ve`:
-    /// the intersection of the surfaces of the two faces whose loops use it. A two-edge loop
+    /// a natural side established by whole-patch loops, or the intersection of the surfaces
+    /// of the two faces whose loops use it. A two-edge loop
     /// can establish the missing arc of a closed conic. Other intersections are traced by the
     /// kernel from one vertex to the other ([`crate::kernel::intersection_between`], at the solid's
     /// tolerance; the vertices may lie off the surfaces by their own tolerance and by the
@@ -1407,19 +1408,117 @@ impl<'b, 'a> Builder<'b, 'a> {
         let tol = self.asm.tol;
         let reach = self.asm.stated.max(tol).max(self.vertex_tolerance(vs)?).max(self.vertex_tolerance(ve)?);
         let across = |why| format!("edge #{id}: an edge with no curve whose faces do not meet along it (faces #{fa} and #{fb}: {why})");
-        let (curve, interval) = match self.conic_left_by_loops(id, [*fa, *fb], [sa, sb], [ps, pe], reach) {
-            Ok(Some(arc)) => arc,
-            // Not proved: the kernel trace decides, as before.
-            Ok(None) | Err(_) => {
-                crate::kernel::intersection_between(sa, sb, v3(ps), v3(pe), tol, reach).map_err(|m| format!("edge #{id}: {m}"))?.map_err(across)?
-            }
+        // A whole patch already defines each natural side. Recover that supplied geometry
+        // before asking for an intersection: tolerant STEP faces need not intersect at all.
+        let boundary = self.boundary_left_by_loops(id, [*fa, *fb], [sa, sb], [ps, pe]).ok().flatten();
+        if solidcore_ops::cancel::is_cancelled() {
+            return Err("STEP import cancelled".into());
+        }
+        let (curve, interval) = if let Some(boundary) = boundary {
+            self.asm.boundaries_rebuilt += 1;
+            boundary
+        } else {
+            let recovered = match self.conic_left_by_loops(id, [*fa, *fb], [sa, sb], [ps, pe], reach) {
+                Ok(Some(arc)) => arc,
+                // Not proved: the kernel trace decides, as before.
+                Ok(None) | Err(_) => {
+                    crate::kernel::intersection_between(sa, sb, v3(ps), v3(pe), tol, reach).map_err(|m| format!("edge #{id}: {m}"))?.map_err(across)?
+                }
+            };
+            self.asm.curves_rebuilt += 1;
+            recovered
         };
         let eval = CurveEval::new(&curve).map_err(|m| format!("edge #{id}: {m}"))?;
         let start = eval.point(interval[0]).ok_or_else(|| format!("edge #{id}: no point at {}", interval[0]))?;
         // The recovered curve runs from the edge's start or from its end.
         let with_step = start.dist(v3(ps)) <= start.dist(v3(pe));
-        self.asm.curves_rebuilt += 1;
         Ok(Mapped { curve, interval, with_step, sense_mismatch: false })
+    }
+
+    /// The missing natural side of two whole spline patches. Exact corner equality nominates
+    /// a side; the existing whole-boundary proof must then cover both loops, each side once.
+    /// No endpoint projection chooses the curve, and no tolerance is raised here. The ordinary
+    /// assembly pass accounts for any imported edge/surface gap just as for a supplied curve.
+    fn boundary_left_by_loops(&mut self, id: u64, faces: [u64; 2], surfaces: [&BSurface; 2], points: [P3; 2]) -> R<Option<(BCurve, [f64; 2])>> {
+        use solidcore_ops::pcurve::{EdgeUse, SURFACE_GAP_MARGIN, boundary_covers};
+
+        if !surfaces.iter().all(|s| matches!(s, BSurface::Spline { .. })) {
+            return Ok(None);
+        }
+
+        let mut loops = Vec::new();
+        for face in faces {
+            let e = entity(self.ex, face)?;
+            if e.params().get(1).and_then(Param::as_list).is_none_or(|bounds| bounds.len() != 1) {
+                return Ok(None);
+            }
+            let edge_loops = face_edge_loops(self.ex, e);
+            let [edges] = edge_loops.as_slice() else { return Ok(None) };
+            if edges.len() != 4 || edges.iter().filter(|&&edge| edge == id).count() != 1 {
+                return Ok(None);
+            }
+            let mut curves = Vec::new();
+            for &edge in edges {
+                if edge == id {
+                    curves.push(None);
+                    continue;
+                }
+                let e = entity(self.ex, edge)?;
+                if e.name() != "EDGE_CURVE" {
+                    return Ok(None);
+                }
+                let p = e.params();
+                let Some(geometry) = p.get(3).and_then(Param::as_ref_id) else { return Ok(None) };
+                let (start, end) = (rid(p.get(1), "edge start")?, rid(p.get(2), "edge end")?);
+                let point = |id: u64| -> R<P3> {
+                    let vertex = entity(self.ex, id)?;
+                    if vertex.name() != "VERTEX_POINT" {
+                        return Err("not a vertex point".into());
+                    }
+                    self.reader.point(rid(vertex.params().get(1), "vertex point")?)
+                };
+                let (a, b) = (point(start)?, point(end)?);
+                let curve = self.edge_geometry(geometry, 0)?;
+                curves.push(Some(map_edge(&curve, a, b, flag(p.get(4), "edge same_sense")?, start == end, a == b, self.asm.tol)?));
+            }
+            loops.push(curves);
+        }
+        let mut selected: Option<(BCurve, [f64; 2])> = None;
+        for surface in surfaces {
+            for (curve, interval) in crate::kernel::boundaries_between(surface, points) {
+                if solidcore_ops::cancel::is_cancelled() {
+                    return Err("STEP import cancelled".into());
+                }
+                let mut covered = true;
+                for (surface, curves) in surfaces.into_iter().zip(&loops) {
+                    let uses = curves
+                        .iter()
+                        .zip(0_u32..)
+                        .map(|(mapped, edge)| {
+                            let (curve, interval) = mapped.as_ref().map_or((&curve, interval), |m| (&m.curve, m.interval));
+                            EdgeUse { edge, curve, interval, forward: true, tolerance: self.asm.tol, given: None }
+                        })
+                        .collect::<Vec<_>>();
+                    if boundary_covers(surface, &uses, None, SURFACE_GAP_MARGIN, MAX_TOLERANCE).map_err(|e| e.to_string())?.is_none() {
+                        covered = false;
+                        break;
+                    }
+                }
+                if !covered {
+                    continue;
+                }
+                if let Some((previous, on)) = &selected {
+                    if (curve != *previous || interval != *on)
+                        && crate::kernel::curves_within(&curve, interval, previous, *on, self.asm.tol)? != Some(true)
+                    {
+                        return Ok(None);
+                    }
+                } else {
+                    selected = Some((curve, interval));
+                }
+            }
+        }
+        Ok(selected)
     }
 
     /// A plane section of a cone, cylinder or sphere with a two-edge loop can identify the

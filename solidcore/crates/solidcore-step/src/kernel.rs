@@ -54,6 +54,31 @@ fn clamped_exactly(knots: &[f64], count: usize) -> bool {
     ends(knots) && ends(&reversed)
 }
 
+/// Natural sides of a clamped polynomial patch whose corners are exactly `ends` (in either
+/// order). These are copies of control lines, not fits or intersections. The caller must prove
+/// from the remaining loop edges that the faces really use their whole patches.
+pub(crate) fn boundaries_between(surface: &Surface, ends: [[f64; 3]; 2]) -> Vec<(Curve, [f64; 2])> {
+    let Surface::Spline { u_knots, v_knots, points } = surface else { return Vec::new() };
+    let Some(first) = points.first() else { return Vec::new() };
+    if !clamped_exactly(u_knots, points.len()) || !clamped_exactly(v_knots, first.len()) || points.iter().any(|row| row.len() != first.len()) {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let columns = [
+        points.iter().filter_map(|row| row.first().copied()).collect::<Vec<_>>(),
+        points.iter().filter_map(|row| row.last().copied()).collect(),
+    ];
+    let rows = [points.first().cloned().unwrap_or_default(), points.last().cloned().unwrap_or_default()];
+    for (line, knots) in columns.into_iter().map(|line| (line, u_knots)).chain(rows.into_iter().map(|line| (line, v_knots))) {
+        let (Some(&a), Some(&b), Some(&lo), Some(&hi)) = (line.first(), line.last(), knots.first(), knots.last()) else { continue };
+        let [p, q] = ends;
+        if a != b && ((a == p && b == q) || (a == q && b == p)) && lo < hi {
+            found.push((Curve::Spline { knots: knots.clone(), points: line }, [lo, hi]));
+        }
+    }
+    found
+}
+
 /// The kernel's geometric radial order of the faces leaving an edge. Record uses
 /// are returned as a permutation, with their side flags unchanged.
 pub(crate) fn radial_order(curve: &Curve, interval: [f64; 2], faces: &[(&Surface, &Curve2, bool)]) -> Result<Vec<usize>, Error> {

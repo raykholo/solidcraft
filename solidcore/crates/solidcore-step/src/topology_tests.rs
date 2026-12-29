@@ -1185,6 +1185,154 @@ fn an_edge_with_no_curve_is_where_its_two_faces_meet() {
     }
 }
 
+/// The report's 40 by 25 block, top z = 12 + 12 t (1-t) + gap, t = x/40.
+/// The front and back stop at the unraised parabola. Their top curves and the top's
+/// two straight sides are unraised too. `missing` selects the front or back top edge.
+fn parabolic_block(gap: f64, missing: Option<usize>, turned: bool) -> p21::Exchange {
+    let mut w = W::default();
+    // A cyclic rotation keeps handedness and moves the bulge from z to x.
+    let turn = |[x, y, z]: V| if turned { [z, x, y] } else { [x, y, z] };
+    let points = [
+        [0., 0., 0.],
+        [40., 0., 0.],
+        [0., 25., 0.],
+        [40., 25., 0.],
+        [0., 0., 12.],
+        [40., 0., 12.],
+        [0., 25., 12.],
+        [40., 25., 12.],
+    ]
+    .map(turn);
+    let vertices = points.map(|p| w.vertex(p));
+    let mut edges = Vec::new();
+    for (i, [a, b]) in [[0, 2], [2, 3], [1, 3], [0, 1], [4, 5], [5, 7], [6, 7], [4, 6], [1, 5], [0, 4], [2, 6], [3, 7]]
+        .into_iter()
+        .enumerate()
+    {
+        let edge = if missing == Some(i) {
+            w.add(format!("EDGE_CURVE('',#{},#{},$,.T.)", vertices[a], vertices[b]))
+        } else if i == 4 || i == 6 {
+            let y = if i == 4 { 0. } else { 25. };
+            let poles = [[0., y, 12.], [20., y, 18.], [40., y, 12.]].map(|p| w.pt(turn(p)));
+            let curve = w.add(format!("B_SPLINE_CURVE_WITH_KNOTS('',2,({}),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.)", list(&poles)));
+            w.add(format!("EDGE_CURVE('',#{},#{},#{curve},.T.)", vertices[a], vertices[b]))
+        } else {
+            w.line_edge((vertices[a], points[a]), (vertices[b], points[b]), true, 1.)
+        };
+        edges.push(edge);
+    }
+    let mut surfaces = Vec::new();
+    surfaces.push(w.plane(turn([0.; 3]), turn([0., 0., -1.]), turn([1., 0., 0.])));
+    for which in 0..3 {
+        let rows = if which == 2 {
+            vec![vec![[0., 25., 0.], [20., 25., 0.], [40., 25., 0.]], vec![[0., 25., 12.], [20., 25., 18.], [40., 25., 12.]]]
+        } else {
+            [0., 20., 40.]
+                .into_iter()
+                .zip([12., 18., 12.])
+                .map(|(x, z): (f64, f64)| {
+                    if which == 0 { vec![[x, 0., z + gap], [x, 25., z + gap]] } else { vec![[x, 0., 0.], [x, 0., z]] }
+                })
+                .collect()
+        };
+        let net = rows
+            .into_iter()
+            .map(|row| {
+                let poles: Vec<_> = row.into_iter().map(|p| w.pt(turn(p))).collect();
+                format!("({})", list(&poles))
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let (degrees, mults) = if which == 2 { ("1,2", "(2,2),(3,3)") } else { ("2,1", "(3,3),(2,2)") };
+        surfaces.push(w.add(format!(
+            "B_SPLINE_SURFACE_WITH_KNOTS('',{degrees},({net}),.UNSPECIFIED.,.F.,.F.,.F.,{mults},(0.,1.),(0.,1.),.UNSPECIFIED.)"
+        )));
+    }
+    surfaces.push(w.plane(turn([0.; 3]), turn([-1., 0., 0.]), turn([0., -1., 0.])));
+    surfaces.push(w.plane(turn([40., 0., 0.]), turn([1., 0., 0.]), turn([0., 1., 0.])));
+    let loops = [
+        [(0, true), (1, true), (2, false), (3, false)],
+        [(4, true), (5, true), (6, false), (7, false)],
+        [(3, true), (8, true), (4, false), (9, false)],
+        [(10, true), (6, true), (11, false), (1, false)],
+        [(9, true), (7, true), (10, false), (0, false)],
+        [(2, true), (11, true), (5, false), (8, false)],
+    ];
+    let faces: Vec<_> = surfaces
+        .into_iter()
+        .zip(loops)
+        .map(|(surface, lp)| {
+            let uses = lp.map(|(edge, forward)| w.oe(edges[edge], forward));
+            let bound = w.bound(&uses, true, true);
+            w.face(&[bound], surface, true)
+        })
+        .collect();
+    let shell = closed_shell(&mut w, &faces);
+    let solid = w.add(format!("MANIFOLD_SOLID_BREP('parabolic block',#{shell})"));
+    w.file_with_uncertainty(&[solid], 1e-5)
+}
+
+/// The exact parabola is a quadratic Bezier with z poles (12,18,12):
+/// its peak is 15 and its mean height is 12 + (18-12)/3 = 14. Thus the volume of
+/// the closed boundary under the raised top is 40*25*(14+gap), or 14000.2 mm^3 at
+/// gap = 2e-4. The rotated case has the same volume. Keeping the curve explicitly
+/// and setting gap to zero pin the neighbouring constructions that already read correctly.
+#[test]
+fn a_curveless_side_of_whole_spline_patches_keeps_the_top_despite_the_surface_gap() {
+    for turned in [false, true] {
+        for gap in [0., 5e-7, 2e-6, 5e-6, 2e-4] {
+            for missing in [None, Some(4), Some(6)] {
+                let case = format!("gap {gap:e}, missing {missing:?}, turned {turned}");
+                let read = read_solids(&parabolic_block(gap, missing, turned));
+                assert!(read.failures.is_empty(), "{case}: {:?}", read.failures);
+                let [s] = read.solids.as_slice() else { panic!("{case}: {} solids", read.solids.len()) };
+                assert!(!s.sheet, "{case}: {:?}", s.notes);
+                assert_eq!(counts(&s.brep), [2, 1, 6, 12, 8], "{case}");
+                assert!(!s.notes.iter().any(|n| n.contains("not imported") || n.contains("left out")), "{case}: {:?}", s.notes);
+                if missing.is_some() {
+                    assert!(s.notes.iter().any(|n| n == "1 edges with no curve recovered from whole spline patch boundaries"), "{case}: {:?}", s.notes);
+                    let y = if missing == Some(4) { 0. } else { 25. };
+                    let turn = |[x, y, z]: V| if turned { [z, x, y] } else { [x, y, z] };
+                    let (off, _) = edge_off(&s.brep, turn([0., y, 12.]), turn([40., y, 12.]), |p| {
+                        let [x, py, z] = if turned { [p[1], p[2], p[0]] } else { p };
+                        let t = x / 40.;
+                        det::hypot(py - y, z - (12. + 12. * t * (1. - t)))
+                    });
+                    assert!(off < 1e-10, "{case}: edge {off:e} off the exact parabola");
+                }
+                solidcore_ops::record_check::validate(&s.brep).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                let (body, _) = solidcore_ops::Body::from_record(&s.brep, false).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                assert!(body.is_manifold_solid().unwrap_or_else(|e| panic!("{case}: {e:?}")), "{case}");
+                let report = body.check(solidcore_ops::check::CheckLevel::All).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                assert!(report.is_valid(), "{case}: {}", report.text);
+                let volume = body.volume(1e-9).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                let expected = 40. * 25. * (14. + gap);
+                assert!((volume - expected).abs() < 1e-8 * expected, "{case}: {volume}, expected {expected}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_missing_patch_side_requires_exact_corners_and_clamped_knots() {
+    let patch = BSurface::Spline {
+        u_knots: vec![0., 0., 0., 1., 1., 1.],
+        v_knots: vec![0., 0., 1., 1.],
+        points: vec![vec![[0., 0., 0.], [0., 0., 12.]], vec![[20., 0., 0.], [20., 0., 18.]], vec![[40., 0., 0.], [40., 0., 12.]]],
+    };
+    let ends = [[0., 0., 12.], [40., 0., 12.]];
+    let forward = crate::kernel::boundaries_between(&patch, ends);
+    assert_eq!(forward.len(), 1);
+    assert_eq!(crate::kernel::boundaries_between(&patch, [ends[1], ends[0]]), forward);
+    // Being close is insufficient to nominate a side: these are distinct coordinates.
+    assert!(crate::kernel::boundaries_between(&patch, [[0., 0., 12.0000001], ends[1]]).is_empty());
+    // The same corners across a diagonal do not identify a natural boundary.
+    assert!(crate::kernel::boundaries_between(&patch, [[0., 0., 0.], ends[1]]).is_empty());
+    let BSurface::Spline { v_knots, points, .. } = patch else { panic!("a polynomial patch") };
+    let unclamped = BSurface::Spline { u_knots: vec![0., 1., 2., 3., 4., 5.], v_knots, points };
+    assert!(crate::kernel::boundaries_between(&unclamped, ends).is_empty());
+}
+
 fn half_rim_frustum(curveless: &[usize], top_normal: V) -> p21::Exchange {
     let (big, small, h) = (20.0, 10.0, 10.0);
     let mut w = W::default();

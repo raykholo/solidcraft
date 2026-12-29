@@ -1,0 +1,1 @@
+exchange: recover missing STEP edge curves from whole spline patch boundaries even when the adjacent surfaces have an enclosed gap (#26266)
