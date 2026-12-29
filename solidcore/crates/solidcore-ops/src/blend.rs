@@ -1827,13 +1827,21 @@ struct Made {
 /// kept on the same terms.
 ///
 /// Its traces end as the try of the blend it is in asks ([`or_with_trace_ends_closed`]).
+#[allow(clippy::print_stderr)] // temporary branch diagnostics
 fn pass(
     k: &mut Kernel,
     b: &mut Brep,
     p: Pass<'_>,
     stopped: &mut Stopped,
 ) -> solidcore::Result<std::result::Result<Made, Refused>> {
-    as_this_try_asks(k, |k| pass_as_asked(k, b, p, stopped))
+    eprintln!("DIAG pass begin edges={:?} seam_split={}", p.edges, p.seam_split);
+    let result = as_this_try_asks(k, |k| pass_as_asked(k, b, p, stopped));
+    eprintln!(
+        "DIAG pass end outer={:?} inner={:?}",
+        result.as_ref().err(),
+        result.as_ref().ok().and_then(|r| r.as_ref().err()),
+    );
+    result
 }
 
 /// [`pass`], with the kernel's traces set.

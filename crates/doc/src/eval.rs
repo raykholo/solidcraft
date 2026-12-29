@@ -43397,7 +43397,11 @@ fn eval_feature_kind(
                     .iter()
                     .all(|closed| *closed);
                 let beyond = if chain { Ok(Vec::new()) } else { chain_beyond_picks(&mb.body, picked_edges) };
+                #[allow(clippy::print_stderr)] // temporary branch diagnostics
+                eprintln!("DIAG chain begin picks={picked_edges:?} enabled={chain}");
                 let edges = if chain { kernel::tangent_chain(&mb.body, picked_edges)? } else { picked_edges.to_vec() };
+                #[allow(clippy::print_stderr)] // temporary branch diagnostics
+                eprintln!("DIAG chain end edges={edges:?}");
                 let mut note = None;
                 let propagated = edges.len() > picked;
                 // This body's edges' own radii, found by their resolved points.

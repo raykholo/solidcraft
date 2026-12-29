@@ -1791,6 +1791,61 @@ fn an_edge_along_another_bodys_seam_is_picked() {
     assert!((v("Block") - 3995.0).abs() < 0.02 && (v("Rod") - PI * 1000.0).abs() < 1.0, "{} {}", v("Block"), v("Rod"));
 }
 
+/// Diagnostic operand for the boss just wider than the flat between two rounds.
+/// Before the foot round, the volume is L W H - W (1 - pi/4) (q1^2 + q2^2)
+/// + pi R^2 h: two quarter-square spandrels removed, and the boss joined at z = 0.
+/// This probe prints either final outcome; passing it only verifies the operand.
+#[test]
+#[allow(clippy::print_stderr)] // temporary branch diagnostics
+fn diagnose_a_boss_foot_just_past_its_flat() {
+    use solidcraft_kernel::api::record::brep::Surface;
+
+    let mut s = Session::default();
+    for (command, params) in [
+        ("solid.box", json!({"corner": [-1.5207, -3.4695, -1.2046], "length": 2.6766, "width": 6.939, "height": 1.2046, "operation": "new", "body_name": "P"})),
+        ("solid.fillet", json!({"body": "P", "edges": [[1.1559, 0, 0]], "radius": 0.2287})),
+        ("solid.fillet", json!({"body": "P", "edges": [[-1.5207, 0, 0]], "radius": 0.5935})),
+        ("solid.cylinder", json!({"radius": 0.92724, "height": 0.7442, "base": [0, 0, 0], "operation": "join", "targets": ["P"]})),
+        ("solid.move", json!({"bodies": ["P"], "axis": [0, 0, 1], "angle": 90})),
+    ] {
+        eprintln!("DIAG command begin {command} {params}");
+        let started = std::time::Instant::now();
+        let result = s.execute(command, &params);
+        eprintln!("DIAG command end {command} elapsed={:?} error={:?}", started.elapsed(), result.as_ref().err());
+        result.unwrap_or_else(|e| panic!("operand {command} {params}: {e:?}"));
+    }
+    {
+        let state = s.model.state();
+        let body = &state.body("P").unwrap().body;
+        eprintln!("DIAG operand record begin");
+        let record = body.record();
+        eprintln!("DIAG operand tolerance={} vertices={:?}", record.tolerance, record.vertices);
+        for (i, face) in record.faces.iter().enumerate() {
+            let kind = match &face.surface {
+                Surface::Plane { .. } | Surface::PlaneThrough { .. } => "plane",
+                Surface::Cylinder { .. } => "cylinder",
+                Surface::Blend { .. } => "blend",
+                _ => "other",
+            };
+            eprintln!("DIAG face {i} kind={kind} domain={:?}", face.domain);
+        }
+        for (i, edge) in record.edges.iter().enumerate() {
+            eprintln!("DIAG edge {i} vertices={:?} uses={:?} interval={:?} tolerance={}", edge.vertices, edge.uses, edge.interval, edge.tolerance);
+        }
+        eprintln!("DIAG operand record end; measure begin");
+        let measured = solidcraft_kernel::measure(body).unwrap();
+        let expected = 2.6766 * 6.939 * 1.2046
+            - 6.939 * (1.0 - PI / 4.0) * (0.2287 * 0.2287 + 0.5935 * 0.5935)
+            + PI * 0.92724 * 0.92724 * 0.7442;
+        eprintln!("DIAG operand volume={} expected={expected} bbox={:?}", measured.volume, measured.bbox);
+        assert!((measured.volume - expected).abs() < 1e-6, "operand volume {} expected {expected}", measured.volume);
+    }
+    eprintln!("DIAG final begin");
+    let started = std::time::Instant::now();
+    let outcome = s.execute("solid.fillet", &json!({"body": "P", "edges": [[-0.92724, 0, 0]], "radius": 0.1624}));
+    eprintln!("DIAG final end elapsed={:?} outcome={outcome:?}", started.elapsed());
+}
+
 #[test]
 fn fillet_as_wide_as_a_face_rounds_it_off() {
     // #199: 14 x 6 x 10 box, the four vertical edges at r = 3 (half the 6 mm end faces).

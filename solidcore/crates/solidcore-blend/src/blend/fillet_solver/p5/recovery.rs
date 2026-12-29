@@ -1306,6 +1306,7 @@ impl Recovery<'_> {
         walked
     }
 
+    #[allow(clippy::print_stderr)] // temporary branch diagnostics
     fn segments(
         &mut self,
         id: FilletGeomId,
@@ -1376,6 +1377,10 @@ impl Recovery<'_> {
                     CLASSIFIED,
                 )?
                 .clone();
+                eprintln!(
+                    "DIAG side begin geom={current_geom:?} side={which} index={} count={}",
+                    rail.index, rail.count,
+                );
                 let mut hit = ops.find_side(
                     self,
                     SideSearch {
@@ -1424,6 +1429,10 @@ impl Recovery<'_> {
                         ridden.push(side);
                     }
                 }
+                eprintln!(
+                    "DIAG side end geom={current_geom:?} side={which} index={} edge={:?} tangent={} trim={}",
+                    rail.index, hit.edge, hit.tangent, hit.trim,
+                );
                 *get_mut(&mut hits, which)? = hit;
                 let Some(side) = hit.edge else {
                     if rail.index == rail.count - 1 {
@@ -1998,11 +2007,19 @@ impl Recovery<'_> {
                     }
                 }
                 let ends = self.end_sections(current_geom)?;
-                if ends.iter().all(Option::is_none) {
+                eprintln!(
+                    "DIAG recalc begin geom={current_geom:?} analytic={analytic} kind={geom_type:?} first={first} last={last}"
+                );
+                let recalculated = if ends.iter().all(Option::is_none) {
                     ops.recalc(self, current_geom, analytic, direction)
                 } else {
                     ops.recalc_through(self, current_geom, analytic, direction, &ends)
-                }?;
+                };
+                eprintln!(
+                    "DIAG recalc end geom={current_geom:?} error={:?}",
+                    recalculated.as_ref().err(),
+                );
+                recalculated?;
                 for &vertex in &end_vertices {
                     ops.end_vertex(self, vertex, current_geom)?;
                 }

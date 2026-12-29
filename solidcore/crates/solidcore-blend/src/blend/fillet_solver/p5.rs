@@ -345,6 +345,7 @@ impl FilletSolver {
     ///
     /// # Errors
     /// As [`Self::test_roll_over_with_context`], retaining each mutation before failure.
+    #[allow(clippy::print_stderr)] // temporary branch diagnostics
     pub fn test_roll_over_with_ops(
         solver: &mut dyn FilletSolverOps,
         k: &Kernel,
@@ -387,11 +388,26 @@ impl FilletSolver {
                 })?;
                 // Install the classification before calling the fallible operation:
                 // upstream leaves that object attached even when classification fails.
+                eprintln!(
+                    "DIAG classify begin geom={id:?} side={ii} rail={rail:?} face={face:?} interval={interval:?}"
+                );
                 fillets.with_rail_classification(rail, |pseudo, cc| {
-                    context.classify(k, target, pseudo, face, cc)
+                    let result = context.classify(k, target, pseudo, face, cc);
+                    eprintln!(
+                        "DIAG classify end geom={id:?} side={ii} count={} error={:?}",
+                        cc.size(),
+                        result.as_ref().err(),
+                    );
+                    for j in 0..cc.size().min(12) {
+                        if let Ok(row) = cc.at(j) {
+                            eprintln!("DIAG interval {j} {row:?}");
+                        }
+                    }
+                    result
                 })?;
                 join_intervals_on_face(fillets, rail)?;
-                finish_classification(
+                eprintln!("DIAG refine begin geom={id:?} side={ii}");
+                let refined = finish_classification(
                     solver,
                     k,
                     target,
@@ -400,9 +416,15 @@ impl FilletSolver {
                     ii,
                     rail,
                     &mut MissingClassification,
-                )?;
+                );
+                eprintln!(
+                    "DIAG refine end geom={id:?} side={ii} error={:?}",
+                    refined.as_ref().err(),
+                );
+                refined?;
             }
-            context.with_split_corners(&mut |corners| {
+            eprintln!("DIAG recovery begin geom={id:?}");
+            let recovered = context.with_split_corners(&mut |corners| {
                 Self::process_roll_over_with_ops(
                     solver,
                     k,
@@ -413,7 +435,12 @@ impl FilletSolver {
                     adjusted_corners,
                     ownership,
                 )
-            })?;
+            });
+            eprintln!(
+                "DIAG recovery end geom={id:?} error={:?}",
+                recovered.as_ref().err(),
+            );
+            recovered?;
         }
         Ok(())
     }
