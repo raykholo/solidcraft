@@ -873,7 +873,14 @@ impl<'t> Assembly<'t> {
     /// within the tolerance is closed on itself (noted), a side that closes to a point within it is
     /// made an exact pole (noted), and a control net that turns back on itself within it is
     /// unfolded (noted). `origin` names the face.
+    #[allow(clippy::print_stderr)] // temporary diagnostic probe
     pub fn add_face(&mut self, origin: u64, surface: BSurface, bounds: Vec<Bound>, outer: Option<usize>, forward: bool) -> R<u32> {
+        eprintln!(
+            "DIAG add_face origin={origin} tolerance={} domain={:?} boundary_gaps={:?} bounds={bounds:?}",
+            self.tol,
+            SurfaceEval::new(&surface).map(|e| e.domain()),
+            crate::kernel::boundary_gaps(&surface)
+        );
         // A sphere bounded by its poles alone is the whole sphere, with a meridian for its seam.
         let bounds = match &surface {
             BSurface::Sphere { frame, radius } if !bounds.iter().any(|b| matches!(b, Bound::Edges(_))) => {
@@ -2800,8 +2807,16 @@ impl<'t> Assembly<'t> {
     /// outer loop runs clockwise about the natural normal on a surface where that cannot be a
     /// face's outer boundary.
     /// Loops that touch at one vertex are then one loop through it ([`touching::join`]).
+    #[allow(clippy::print_stderr)] // temporary diagnostic probe
     fn face_pcurves(&mut self, fi: usize) -> R<(Vec<Vec<Curve2>>, [[f64; 2]; 2], bool, Option<BSurface>)> {
         let face = self.faces.get(fi).ok_or("face reference")?;
+        let diag_origin = face.origin;
+        eprintln!(
+            "DIAG face_pcurves origin={diag_origin} domain={:?} closed_repair={} bounds={:?}",
+            SurfaceEval::new(&face.surface).map(|e| e.domain()),
+            face.closed,
+            face.loops
+        );
         let label = face.surface.clone();
         let face_given = face.given.clone();
         let edge_loops: Vec<Vec<(u32, bool)>> = face
@@ -2924,6 +2939,7 @@ impl<'t> Assembly<'t> {
                 pcs.iter().zip(es).all(|(pc, &(e, _))| pc.is_some() || self.edges.get(e as usize).is_some_and(|x| t.takes(&label, &x.curve)))
             })
         });
+        eprintln!("DIAG exact origin={diag_origin} missing={missing} exact={exact:?}");
         let made = match trims {
             _ if (uncut_forms || took_given) && !missing => {
                 Some(exact.iter().map(|l| l.iter().cloned().collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>().ok_or("a closed form")?)
@@ -2947,12 +2963,15 @@ impl<'t> Assembly<'t> {
             }
             _ => None,
         };
+        eprintln!("DIAG fitted origin={diag_origin} made={made:?}");
         let mut pcs =
             pcurve::pcurves_within(&surface, &uses_of(&self.edges, &edge_loops, made.as_ref())?, fit, box_on_form).map_err(|e| e.to_string())?;
+        eprintln!("DIAG aligned origin={diag_origin} pcs={pcs:?}");
         // A spline face's trim that lies far off its edge (the kernel's drop settled on another part
         // of the surface) is made again by following the edge along the surface.
         if form.is_none() {
-            tracked::retrack(&surface, &self.edges, &edge_loops, &mut pcs)?;
+            let retracked = tracked::retrack(&surface, &self.edges, &edge_loops, &mut pcs)?;
+            eprintln!("DIAG retracked origin={diag_origin} count={retracked} pcs={pcs:?}");
         }
         // Each loop's uses are moved by whole turns (four form parameters) to run on from one
         // another, on the form that does not close.
@@ -3089,10 +3108,33 @@ impl<'t> Assembly<'t> {
                         // The patch started instead inside the widest gap the face's boundary
                         // leaves round it ([`reseam`]), and the face's pcurves made on that
                         // (once: a face whose loop still jumps is refused).
+                        eprintln!(
+                            "DIAG jump origin={diag_origin} use={k} edge={e} direction={d} start={start:?} previous_end={end:?} range={a:?}..{b:?} reach={reach} local_closed={closed} domain={:?} has_form={} reseamed={} bounds={edge_loops:?} pcs={pcs:?} surface={surface:?} label={label:?}",
+                            poles.as_ref().map(SurfaceEval::domain),
+                            form.is_some(),
+                            self.reseamed.contains(&fi)
+                        );
+                        for &(edge_index, edge_forward) in l {
+                            if let Some(edge) = self.edges.get(edge_index as usize) {
+                                eprintln!(
+                                    "DIAG edge origin={diag_origin} index={edge_index} forward={edge_forward} vertices={:?} points={:?} interval={:?} tolerance={} curve={:?} form={:?}",
+                                    edge.vertices,
+                                    edge.vertices.map(|v| self.vertices.get(v as usize).map(|x| x.point)),
+                                    edge.interval,
+                                    edge.tolerance,
+                                    edge.curve,
+                                    edge.form
+                                );
+                            }
+                        }
                         if closed && form.is_none() && !self.reseamed.contains(&fi) {
                             // Each pcurve's control hull along `d` encloses it there, so the gap
                             // the seam goes in is one no pcurve reaches into.
                             let along: Option<Vec<[f64; 2]>> = pcs.iter().flatten().map(|c| pcurve_span(c, d)).collect();
+                            eprintln!(
+                                "DIAG reseam origin={diag_origin} spans={along:?} middle={:?}",
+                                along.as_ref().and_then(|x| reseam::gap_middle_of(x, [*a, *b]))
+                            );
                             if let Some(moved) =
                                 along.and_then(|along| reseam::gap_middle_of(&along, [*a, *b])).and_then(|at| reseam::reseamed(&surface, d, at))
                             {

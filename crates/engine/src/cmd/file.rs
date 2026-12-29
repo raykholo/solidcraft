@@ -7931,6 +7931,56 @@ mod tests {
     use super::*;
     use cad_geom::det::DetMath;
 
+    /// The reported tapered boss, through the actual commands and STEP writer and reader.
+    /// Its bottom disc remains untouched, so its box is 24.204564 x 24.204564 x 8.454095 mm.
+    /// The sharp frustum has volume pi * h * (R^2 + R*r + r^2) / 3; rounding removes material.
+    /// The reported 3081.463970 mm^3 is a diagnostic cross-check, not an expected value.
+    #[test]
+    #[allow(clippy::print_stderr)] // temporary diagnostic probe
+    fn tapered_boss_variable_round_step_probe() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.lane");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("43032-boss.step");
+        let mut source = Session::default();
+        source
+            .execute(
+                "solid.cone",
+                &json!({"base": [0, 0, 0], "axis": [0, 0, 1], "radius": 12.102282, "top_radius": 9.441588, "height": 8.454095,
+                    "operation": "new", "body_name": "A"}),
+            )
+            .unwrap();
+        source
+            .execute(
+                "solid.fillet",
+                &json!({"body": "A", "edges": [[9.441588, 0.0, 8.454095]], "type": "variable", "radius": 1.612843,
+                    "radius2": 1.612843, "start": [9.441588, 0, 8.454095], "mid": [[0.5, 1.693908]]}),
+            )
+            .unwrap();
+        let before = source.execute("inspect.measure", &json!({})).unwrap();
+        eprintln!("DIAG source measure={before}");
+        assert_eq!(before["bodies"][0]["closed"], true, "{before}");
+        assert_eq!(before["bodies"][0]["faces"], 4, "{before}");
+        let volume = before["bodies"][0]["volume_mm3"].as_f64().unwrap();
+        let sharp = std::f64::consts::PI * 8.454095 * (12.102282 * 12.102282 + 12.102282 * 9.441588 + 9.441588 * 9.441588) / 3.0;
+        assert!(volume > 0.0 && volume < sharp, "{volume} against sharp frustum {sharp}");
+        let bounds = source.model.state().bodies[0].body.exact_bounds().unwrap();
+        let size = bounds.max - bounds.min;
+        assert!((size.x - 24.204564).abs() < 1e-6, "width: {bounds:?}");
+        assert!((size.y - 24.204564).abs() < 1e-6, "depth: {bounds:?}");
+        assert!((size.z - 8.454095).abs() < 1e-6, "height: {bounds:?}");
+        let exported = source.execute("file.export_step", &json!({"path": path})).unwrap();
+        eprintln!("DIAG exported result={exported}");
+        let mut target = Session::default();
+        let inserted = target.execute("file.insert_step", &json!({"path": path})).unwrap();
+        eprintln!("DIAG inserted result={inserted}");
+        let after = target.execute("inspect.measure", &json!({})).unwrap();
+        eprintln!("DIAG imported measure={after}");
+        assert_eq!(after["bodies"].as_array().unwrap().len(), 1, "{after}");
+        assert_eq!(after["bodies"][0]["closed"], true, "{after}");
+        let back = after["bodies"][0]["volume_mm3"].as_f64().unwrap();
+        assert!((back - volume).abs() <= 1e-6 * volume, "volume {volume} came back as {back}");
+    }
+
     #[test]
     fn plain_json_decal_reports_error_without_losing_image() {
         use image::ImageEncoder;
