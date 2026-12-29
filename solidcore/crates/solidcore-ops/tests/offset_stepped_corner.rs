@@ -40,6 +40,56 @@ fn is_right(b: &Body, want: f64) {
     assert!((got - want).abs() < 1e-8 * want, "{got}, not {want}");
 }
 
+/// What is wrong with `b`, which must be sound and have the volume `want` to 1e-5 mm^3.
+fn wrong(b: &Body, want: f64) -> Result<(), String> {
+    let report = b.check(CheckLevel::All).map_err(|e| format!("{e:?}"))?;
+    if !report.is_valid() {
+        return Err(format!("unsound: {}", report.text));
+    }
+    let got = b.volume(1e-10).map_err(|e| format!("{e:?}"))?;
+    if (got - want).abs() < 1e-5 {
+        Ok(())
+    } else {
+        Err(format!("{got} vs {want}, {:e} off", got - want))
+    }
+}
+
+/// Fails with every row of `failed` at once, so that one run shows them all.
+fn none_failed(failed: &[String]) {
+    assert!(
+        failed.is_empty(),
+        "{} rows fail:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+/// The solid `b` under `matrix`, its face at `at` (before the matrix) moved out by `distance`: what
+/// is wrong with the result, which must have the volume `want`.
+fn moved_under(
+    b: &Body,
+    matrix: &[[f64; 4]; 4],
+    at: [f64; 3],
+    distance: f64,
+    want: f64,
+) -> Result<(), String> {
+    b.transform(matrix).map_err(|e| format!("{e:?}"))?;
+    let [_, _, _, shift] = matrix;
+    let mut pick = [shift[0], shift[1], shift[2]];
+    for (row, run) in matrix.iter().zip(at) {
+        for (coordinate, share) in pick.iter_mut().zip(row) {
+            *coordinate += run * share;
+        }
+    }
+    let order = b.to_record().map_err(|e| format!("{e:?}"))?.1;
+    let wall = b
+        .face_at(&order, pick, 1e-6)
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("missing wall")?;
+    offset_faces(b, &order, &[wall], distance).map_err(|e| format!("{e:?}"))?;
+    wrong(b, want)
+}
+
 /// A 30 x 30 x 20 block with a step down to z = 15 over x < 7.5 and a tunnel along x under z = 15
 /// for y from 7.5 to 22.5, so that the step's floor lies level with the tunnel's ceiling. The top
 /// and one piece of the floor are drafted 0.4 degrees up along x about x = 0: each point rises by
@@ -489,6 +539,7 @@ fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
     }
     assert!((folded_roof_volume(false, 20.0, 2.0) - 28_643.074_1).abs() < 1e-4);
     assert!((folded_roof_volume(true, 20.0, 0.5) - 44_038.355_9).abs() < 1e-4);
+    let mut failed = Vec::new();
     for (name, curved_left, corner, distance) in [
         ("A", false, 20.0, 2.0),
         ("A inwards", false, 20.0, -2.0),
@@ -501,45 +552,29 @@ fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
     ] {
         for mirror in [1.0, -1.0] {
             for floor in [false, true] {
-                let row = format!("{name}, mirror {mirror}, floor {floor}");
-                let b = folded_curved_roof(curved_left, corner);
                 let matrix = [
                     [mirror, 0.0, 0.0, 0.0],
                     [0.0, 1.0, 0.0, 0.0],
                     [0.0, 0.0, if floor { -1.0 } else { 1.0 }, 0.0],
                     [0.0, 0.0, if floor { 60.0 } else { 0.0 }, 1.0],
                 ];
-                b.transform(&matrix)
-                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
-                let order = b.to_record().unwrap_or_else(|e| panic!("{row}: {e:?}")).1;
                 let x = (corner + 40.0) / 2.0;
                 let m = if curved_left { 0.5 } else { -0.25 };
-                let z = roof_height(curved_left, x) / 2.0;
-                let at = [
-                    mirror * x,
-                    m * (x - corner),
-                    if floor { 60.0 - z } else { z },
-                ];
-                let face = b
-                    .face_at(&order, at, 1e-6)
-                    .unwrap_or_else(|e| panic!("{row}: {e:?}"))
-                    .unwrap_or_else(|| panic!("{row}: missing wall"));
-                offset_faces(&b, &order, &[face], distance)
-                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
-                let report = b
-                    .check(CheckLevel::All)
-                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
-                assert!(report.is_valid(), "{row}: {}", report.text);
+                let at = [x, m * (x - corner), roof_height(curved_left, x) / 2.0];
+                let b = folded_curved_roof(curved_left, corner);
                 let want = folded_roof_volume(curved_left, corner, distance);
-                let got = b.volume(1e-10).unwrap_or_else(|e| panic!("{row}: {e:?}"));
-                assert!((got - want).abs() < 1e-5, "{row}: {got} vs {want}");
+                if let Err(e) = moved_under(&b, &matrix, at, distance, want) {
+                    failed.push(format!("{name}, mirror {mirror}, floor {floor}: {e}"));
+                }
             }
         }
     }
+    none_failed(&failed);
 }
 
-/// The wall `y = m (x - 20)` of both roofs moved each way, 0.25 to 4 mm, upright and tilted, against
-/// the volumes of `folded_roof_volume` (tangency-labs/solidcraft#41949).
+/// The wall `y = m (x - 20)` of both roofs moved each way, 0.25 to 4 mm, upright, tilted and
+/// mirrored, which keeps every volume, against those of `folded_roof_volume`
+/// (tangency-labs/solidcraft#41949).
 ///
 /// The wall meets `y = 0` at `c = 20 + q / m`, `q = d sqrt(1 + m^2)`. On which side of the crease at
 /// x = 20 that is says which roof the corner is on:
@@ -604,6 +639,16 @@ fn a_wall_moves_either_way_past_a_fold_of_its_roof() {
         [s2 * s1, -c2 * s1, c1, 0.0],
         [7.0, -11.0, 3.0, 1.0],
     ];
+    // the part turned over (z to 60 - z), its mirror image in x, and the tilted one turned over: a
+    // mirrored part's cylinder is a cone of angle 0
+    let mut floor = upright;
+    floor[2][2] = -1.0;
+    floor[3][2] = 60.0;
+    let mut mirrored = upright;
+    mirrored[0][0] = -1.0;
+    let mut tilted_floor = tilted;
+    tilted_floor[2] = tilted[2].map(|x| -x);
+    let mut failed = Vec::new();
     for (name, curved_left) in [("A", false), ("B", true)] {
         for (distance, by_hand) in moves.into_iter().zip(volumes(curved_left)) {
             let want = folded_roof_volume(curved_left, 20.0, distance);
@@ -611,33 +656,23 @@ fn a_wall_moves_either_way_past_a_fold_of_its_roof() {
                 (want - by_hand).abs() < 2e-6,
                 "{name} by {distance}: {want}, not {by_hand}"
             );
-            for (how, matrix) in [("upright", upright), ("tilted", tilted)] {
-                let row = format!("{name} by {distance}, {how}");
-                let b = folded_curved_roof(curved_left, 20.0);
-                b.transform(&matrix)
-                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            for (how, matrix) in [
+                ("upright", upright),
+                ("tilted", tilted),
+                ("a floor", floor),
+                ("mirrored", mirrored),
+                ("a floor, tilted", tilted_floor),
+            ] {
                 let m = if curved_left { 0.5 } else { -0.25 };
                 let at = [30.0, 10.0 * m, roof_height(curved_left, 30.0) / 2.0];
-                let [turned_x, turned_y, turned_z, shift] = matrix;
-                let pick = std::array::from_fn(|i| {
-                    at[0] * turned_x[i] + at[1] * turned_y[i] + at[2] * turned_z[i] + shift[i]
-                });
-                let order = b.to_record().unwrap_or_else(|e| panic!("{row}: {e:?}")).1;
-                let wall = b
-                    .face_at(&order, pick, 1e-6)
-                    .unwrap_or_else(|e| panic!("{row}: {e:?}"))
-                    .unwrap_or_else(|| panic!("{row}: missing wall"));
-                offset_faces(&b, &order, &[wall], distance)
-                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
-                let report = b
-                    .check(CheckLevel::All)
-                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
-                assert!(report.is_valid(), "{row}: {}", report.text);
-                let got = b.volume(1e-10).unwrap_or_else(|e| panic!("{row}: {e:?}"));
-                assert!((got - want).abs() < 1e-5, "{row}: {got} vs {want}");
+                let b = folded_curved_roof(curved_left, 20.0);
+                if let Err(e) = moved_under(&b, &matrix, at, distance, want) {
+                    failed.push(format!("{name} by {distance}, {how}: {e}"));
+                }
             }
         }
     }
+    none_failed(&failed);
 }
 
 /// Draft and Transform Face must respect the same stationary folds as Offset Face.
@@ -666,6 +701,7 @@ fn drafts_and_transforms_keep_stationary_roof_and_floor_folds() {
         solidcore::kernel::UpstreamFixes::NAMES.iter().copied(),
     )
     .unwrap();
+    let mut failed = Vec::new();
     for curved_left in [false, true] {
         let m: f64 = if curved_left { 0.5 } else { -0.25 };
         let n: f64 = if curved_left { 0.55 } else { -0.2 };
@@ -701,6 +737,7 @@ fn drafts_and_transforms_keep_stationary_roof_and_floor_folds() {
                         .expect("the moved wall");
                     let pivot = [40.0 * mirror, 20.0 * m, z];
                     let angle = n.atan() - m.atan();
+                    let mut did_move = true;
                     let (result, want) = match operation {
                         "slide" => {
                             // Outward unit normal of y=m(x-20) is (m,-1,0)/sqrt(1+m^2).
@@ -715,7 +752,7 @@ fn drafts_and_transforms_keep_stationary_roof_and_floor_folds() {
                                     [0.0, 0.0, 1.0],
                                     0.0,
                                 )
-                                .map(|moved| assert!(moved, "{row}: no move")),
+                                .map(|moved| did_move = moved),
                                 folded_roof_volume(curved_left, 20.0, distance),
                             )
                         }
@@ -729,7 +766,7 @@ fn drafts_and_transforms_keep_stationary_roof_and_floor_folds() {
                                 [0.0, 0.0, mirror],
                                 angle,
                             )
-                            .map(|moved| assert!(moved, "{row}: no move")),
+                            .map(|moved| did_move = moved),
                             turned_volume,
                         ),
                         _ => (
@@ -746,31 +783,28 @@ fn drafts_and_transforms_keep_stationary_roof_and_floor_folds() {
                         ),
                     };
                     if let Err(e) = result {
-                        assert!(
-                            !matches!(
-                                e,
-                                solidcore_ops::Error::Internal(_)
-                                    | solidcore_ops::Error::Cancelled
-                                    | solidcore_ops::Error::OutOfFuel { .. }
-                                    | solidcore_ops::Error::Argument
-                            ),
-                            "{row}: {e:?}"
-                        );
-                        assert_eq!(
-                            before,
-                            b.to_record().unwrap().0,
-                            "{row}: changed on refusal"
-                        );
-                    } else {
-                        let report = b.check(CheckLevel::All).unwrap();
-                        assert!(report.is_valid(), "{row}: {}", report.text);
-                        let got = b.volume(1e-10).unwrap();
-                        assert!((got - want).abs() < 1e-5, "{row}: {got} vs {want}");
+                        if matches!(
+                            e,
+                            solidcore_ops::Error::Internal(_)
+                                | solidcore_ops::Error::Cancelled
+                                | solidcore_ops::Error::OutOfFuel { .. }
+                                | solidcore_ops::Error::Argument
+                        ) {
+                            failed.push(format!("{row}: {e:?}"));
+                        }
+                        if before != b.to_record().unwrap().0 {
+                            failed.push(format!("{row}: changed on refusal"));
+                        }
+                    } else if !did_move {
+                        failed.push(format!("{row}: no move"));
+                    } else if let Err(e) = wrong(&b, want) {
+                        failed.push(format!("{row}: {e}"));
                     }
                 }
             }
         }
     }
+    none_failed(&failed);
 }
 
 /// The volume under z = 60 over the polygon `plan` and above a floor that folds along the line
