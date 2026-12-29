@@ -17426,7 +17426,10 @@ fn divided_where_refused_as_one<T>(
             | Error::Internal(_)
             | Error::Argument),
         ) => return Err(e),
-        Err(e) if let_by.any() => e,
+        Err(e) if let_by.any() => {
+            eprintln!("P42 first refused: {e:?}");
+            e
+        }
         made => return made,
     };
     match crate::body::expecting_unchanged(body, edits, || attempt(true, &let_by)) {

@@ -53008,3 +53008,34 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn probe_42139_paths() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    all_fixes();
+    for (radius, at) in [(27.0_f64, 0.37), (27.1, 0.37), (27.1, 0.3), (27.1, 0.4), (27.2, 0.37)] {
+        let points = [(0.0, 1.88), (at, 4.02), (1.0, 2.67)];
+        let slopes: Vec<f64> = (0..3usize)
+            .map(|i| {
+                let (a, b) = (points[i.saturating_sub(1)], points[(i + 1).min(2)]);
+                (b.1 - a.1) / (b.0 - a.0)
+            })
+            .collect();
+        let mut knots = vec![0.0; 4];
+        let mut radii = vec![points[0].1];
+        for i in 0..2usize {
+            let (a, b) = (points[i], points[i + 1]);
+            let h = b.0 - a.0;
+            radii.extend([a.1 + slopes[i] * h / 3.0, b.1 - slopes[i + 1] * h / 3.0, b.1]);
+            knots.extend(std::iter::repeat_n(b.0, if i == 1 { 4 } else { 3 }));
+        }
+        let cylinder = make_cylinder([0.0; 3], radius, 15.0).unwrap();
+        let tool = make_box([-99.0, -99.0, -1.0], [198.0, 99.0, 17.0]).unwrap();
+        let body = boolean(cylinder, tool, BooleanOp::Subtract).unwrap().unwrap();
+        let rim = edge_at(&body, [0.0, radius, 15.0]);
+        eprintln!("P42 == R {radius} at {at}");
+        let made = fillet_variable_from(&body, rim, [radius, 0.0, 15.0], 3, &knots, &radii);
+        eprintln!("P42 made {:?} volume {}", made.is_ok(), volume(&body));
+    }
+    panic!("probe");
+}

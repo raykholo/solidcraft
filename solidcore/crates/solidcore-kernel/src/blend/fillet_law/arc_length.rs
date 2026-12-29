@@ -496,9 +496,11 @@ impl FilletLaw {
         // each side's law on past its corner as the side's end span, which a piece of the
         // fitted law (a short quintic) does not continue as the side's own law does
         if !self.corner_parameters(interval, reverse)?.is_empty() {
+            eprintln!("P42 corners {:?}", self.corner_parameters(interval, reverse)?);
             return Ok(None);
         }
         let Some(map) = ArcLengthMap::for_edge(k, curve, interval, run_on)? else {
+            eprintln!("P42 no map");
             return Ok(None);
         };
         let closed = curve.is_closed(k, interval, CLOSED_GAP)?;
@@ -625,12 +627,14 @@ impl FilletLaw {
             let end = at(b, true)?;
             joint = Some(end.s);
             if !fit_piece(&mut at, start, end, 0, &mut pieces, &mut knots)? {
+                eprintln!("P42 no fit {a}..{b} divides {}", self.divides_at_rounding);
                 return Ok(None);
             }
         }
         let (Some(&first), Some(last)) = (cuts.first(), pieces.last()) else {
             return Ok(None);
         };
+        eprintln!("P42 fitted {} pieces, law knots {law_knots:?}", pieces.len());
         // one B-spline of degree 5: each piece's Bezier points, the joints shared
         let mut cps = Vec::new();
         for piece in &pieces {
@@ -706,6 +710,7 @@ fn fit_piece(
     // (a NaN is not within it either)
     if worst.is_nan() || worst > tol {
         if halvings >= MAX_HALVINGS {
+            eprintln!("P42 piece {}..{} worst {worst:e} tol {tol:e}", start.t, end.t);
             // not held after the last halving: no law is made
             return Ok(false);
         }
