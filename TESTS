@@ -1,0 +1,3 @@
+solidcore-ops planar_g1_separated_parabolic_rims_keep_four_walls_and_sew
+solidcore-ops planar_g1_parabolic_rims_that_touch_or_cross_are_refused
+solidcore-sweep chord_partition_keeps_parabolic_run_controls_forward
