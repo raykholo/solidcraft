@@ -1105,6 +1105,11 @@ impl<O: ClassObject> CurveClassification<O> {
                     })
                 };
                 if source.disjoint(k, source_zone, &target, edge_zone) || foreign() {
+                    eprintln!(
+                        "DIAG cci-native-separated source={:?} target={:?}",
+                        self.interval(),
+                        edge.interval
+                    );
                     return Ok((Vec::new(), tolerance));
                 }
             }
@@ -1228,6 +1233,17 @@ impl<O: ClassObject> CurveClassification<O> {
             let found = find(tolerance)?;
             for s in found.as_slice() {
                 let mut s = *s;
+                eprintln!(
+                    "DIAG cci seam={} tolerance={tolerance:e} type={:?} source={:?},{:?} target={:?},{:?} points={:?},{:?}",
+                    edge.seam.is_some(),
+                    s.solution_type,
+                    s.start.param(0),
+                    s.end.param(0),
+                    s.start.param(1),
+                    s.end.param(1),
+                    working.evaluate_point(k, s.start.param(0)?),
+                    target.evaluate_point(k, s.start.param(1)?),
+                );
                 crossing_of_a_short_line(
                     k,
                     working,

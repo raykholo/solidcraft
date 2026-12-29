@@ -1393,6 +1393,12 @@ impl<O: ClassObject> CurveClassification<O> {
         let index = found.index;
         let mut position = found.position;
         let end_dist_3d = found.end_dist_3d;
+        eprintln!(
+            "DIAG insert-contact param={curve_param:e} gap={end_dist_3d:e} type={pt_class_type:?} index={index} start={} end={} interval={:?}",
+            position == IntervalPosition::Start,
+            position == IntervalPosition::End,
+            self.at(index)?.interval,
+        );
 
         // for this CurveInterval
         let ivl = *self.at(index)?;

@@ -6316,6 +6316,11 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 continue;
             }
             if this_dist < min_dist && compatible(id)? {
+                eprintln!(
+                    "DIAG proto-capture id={id:?} position={position:?} existing={:?} distance={this_dist:e} apart={apart} tolerances={:e},{tolerance:e}",
+                    pv.position,
+                    pv.tolerance(k),
+                );
                 ret_val = Some(id);
                 min_dist = this_dist;
             }

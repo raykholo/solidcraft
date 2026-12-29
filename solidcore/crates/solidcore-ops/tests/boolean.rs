@@ -15142,6 +15142,182 @@ fn a_circular_pocket_near_a_fixed_spline_seam_leaves_one_valid_solid() {
     );
 }
 
+/// #19257: the eight fixed cubics, extruded from z = 0 to 1, less the circle
+/// centred at (499.75998, 0), radius 0.24, from z = 0.5 down to 0.
+/// The vertex (500, 0) is OUTSIDE the circle by 0.00002, and both crossings
+/// lie on the first cubic. If A is the outline's Green integral and L the
+/// circle segment outside it, the remaining volume is A - (pi r^2 - L)/2.
+/// L = r^2 (phi1 - phi0)/2 - integral(B cross B')/2 between those crossings.
+/// Three-point Gauss-Legendre integrates the cubic's quintic integrand exactly.
+/// Root brackets below contain the two roots of the sextic |B-c|^2-r^2;
+/// no geometry output supplies the expected volume.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn a_blind_circular_cut_beside_eight_fixed_cubics_keeps_the_remaining_solid() {
+    all_fixes();
+    let points: [[f64; 2]; 25] = [
+        [500.0, 0.0],
+        [462.7794889339035, 34.96334405876282],
+        [422.5936990212232, 60.30711524422364],
+        [379.0, 75.7],
+        [263.1594932058932, 116.6031491056613],
+        [123.25533885366453, 87.24191723514902],
+        [1.4210854715202004e-14, 90.0],
+        [-123.2553388536645, 92.758082764851],
+        [-229.86186220876485, 127.63548016506525],
+        [-379.0, 75.7],
+        [-435.12443584188094, 56.155371324793414],
+        [-497.27222603550126, 24.316247582745884],
+        [-500.00000000000006, 3.552713678800501e-15],
+        [-503.500996826363, -31.209002917472993],
+        [-409.12075863218587, -50.02574383118467],
+        [-329.0, -65.69999999999999],
+        [-183.80622657625142, -94.10467860780511],
+        [-85.44087844042252, -112.18937243250109],
+        [1.4210854715202004e-14, -110.0],
+        [85.44087844042255, -107.8106275674989],
+        [157.95728718543873, -85.34718887780073],
+        [328.99999999999994, -65.70000000000002],
+        [423.38470800820323, -54.85829762695761],
+        [547.7711470282894, -44.87415679665991],
+        [500.0, 0.0],
+    ];
+    let pieces: Vec<[Vec2; 4]> = (0..8)
+        .map(|i: usize| {
+            std::array::from_fn(|j: usize| {
+                let [x, y] = points[3 * i + j];
+                Vec2::new(x, y)
+            })
+        })
+        .collect();
+    // These are eight separate sketch splines, not eight spans of one spline.
+    let outline: Vec<Curve> = pieces
+        .iter()
+        .map(|b| Curve::Nurbs {
+            degree: 3,
+            points: b.iter().map(|p| [p.x, p.y, 0.0, 1.0]).collect(),
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        })
+        .collect();
+    let area = bezier_loop_area(&pieces);
+    let radius = 0.24;
+    let mut failures = Vec::new();
+    for (name, cx, turned) in [
+        ("issue", 499.75998, false),
+        ("half turn about y at z=0.5", 499.75998, true),
+        ("axis 0.001 further in", 499.75898, false),
+    ] {
+        let first = pieces[0].map(|p| Vec2::new(p.x - cx, p.y));
+        let residual = |t: f64| {
+            let ([x, y], _) = bezier_at(&first, t);
+            x * x + y * y - radius * radius
+        };
+        let roots = [(0.0, 0.001), (0.001, 0.01)].map(|(mut lo, mut hi)| {
+            let positive_at_lo = residual(lo) > 0.0;
+            assert_ne!(positive_at_lo, residual(hi) > 0.0, "{name}: root bracket");
+            for _ in 0..64 {
+                let mid = 0.5 * (lo + hi);
+                if (residual(mid) > 0.0) == positive_at_lo {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            0.5 * (lo + hi)
+        });
+        let angle = |t: f64| {
+            let ([x, y], _) = bezier_at(&first, t);
+            det::atan2(y, x)
+        };
+        let lens = 0.5 * radius * radius * (angle(roots[1]) - angle(roots[0]))
+            - bezier_green(&first, roots[0], roots[1]);
+        let expected = area - 0.5 * (PI * radius * radius - lens);
+        let stock = extrude(
+            &outline,
+            [0.0, 0.0, 1.0],
+            1.0,
+            0.0,
+            DraftCorner::Curvature,
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{name}: stock: {e}"));
+        let circle = Curve::Arc {
+            // The app sorts the local levels, builds in the sketch's XY frame,
+            // then places the whole tool by the custom plane's transform.
+            center: [0.0, 0.0, -0.5],
+            axis: [0.0, 0.0, 1.0],
+            reference: [1.0, 0.0, 0.0],
+            radius,
+            start: 0.6131,
+            end: 0.6131 + TAU,
+        };
+        let tool = extrude(
+            &[circle],
+            [0.0, 0.0, 1.0],
+            0.5,
+            0.0,
+            DraftCorner::Curvature,
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{name}: tool: {e}"));
+        tool.transform(&[
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [cx, 0.0, 0.5, 1.0],
+        ])
+        .unwrap_or_else(|e| panic!("{name}: custom plane transform: {e}"));
+        if turned {
+            let matrix = [
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 0.0, 1.0, 1.0],
+            ];
+            stock
+                .transform(&matrix)
+                .unwrap_or_else(|e| panic!("{name}: stock transform: {e}"));
+            tool.transform(&matrix)
+                .unwrap_or_else(|e| panic!("{name}: tool transform: {e}"));
+        }
+        eprintln!("DIAG case={name} roots={roots:?} area={area:.15} lens={lens:.15} expected={expected:.15}");
+        eprintln!(
+            "DIAG case={name} stock={:?} tool={:?}",
+            stock.counts(),
+            tool.counts()
+        );
+        match boolean(stock, tool, BooleanOp::Subtract) {
+            Ok(Some(cut)) => {
+                let report = cut
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{name}: check: {e}"));
+                let measured = cut
+                    .volume(1e-11)
+                    .unwrap_or_else(|e| panic!("{name}: volume: {e}"));
+                let solids = cut
+                    .solid_count()
+                    .unwrap_or_else(|e| panic!("{name}: solid count: {e}"));
+                eprintln!(
+                    "DIAG case={name} volume={measured:.15} solids={solids} check={}",
+                    report.text
+                );
+                // Four times the relative quadrature request covers the integral and
+                // rounding of the closed form at this outline's area scale.
+                if !report.is_valid() || solids != 1 || (measured - expected).abs() > 4e-11 * area
+                {
+                    failures.push(format!(
+                        "{name}: volume {measured}, expected {expected}: {}",
+                        report.text
+                    ));
+                }
+            }
+            Ok(None) => failures.push(format!("{name}: empty cut")),
+            Err(e) => failures.push(format!("{name}: {e}: {:?}", session::take_failure_detail())),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// Regression for #30084: cutting a small torus (R=0.2, r=0.056) in half by a plane through
 /// its centre that touches it at two points (normal (0.28, 0, 0.96), intersection = two
 /// crossing Villarceau circles) must build a valid closed solid of volume pi^2 * R * r^2,

@@ -1059,6 +1059,7 @@ impl<O: ClassObject> CurveClassification<O> {
         // to existing knots; the status is ignored)
         let mut curve_3d = self.curve_geometry(a.geometry())?.copy(a.kernel())?;
         let mut interval = self.at(index)?.interval;
+        let before_trim = interval;
         ignore_status(curve_3d.trim(a.kernel(), &mut interval, TrimMode::default()))?;
         self.at_mut(index)?.interval = interval;
 
@@ -1083,6 +1084,12 @@ impl<O: ClassObject> CurveClassification<O> {
 
         // locals
         let face_zone_tol_3d = object_zone_tol_3d(a.kernel(), a.geometry(), Some(face))?;
+        eprintln!(
+            "DIAG face-imprint index={index} interval={before_trim:?}->{interval:?} uv={:?} ends={:?},{:?}",
+            uv_curve.as_ref().map(Curve::natural_interval),
+            curve_3d.evaluate_point(a.kernel(), interval.min()),
+            curve_3d.evaluate_point(a.kernel(), interval.max()),
+        );
         let brep_zone_tol_3d = face_brep_tolerance(a.geometry(), face)?;
         let face_src_curve_xsect_tol_3d =
             xsect_tol_3d_from_zones(a.kernel(), face_zone_tol_3d, src_zone_tol_3d);

@@ -486,6 +486,10 @@ pub fn find_edge_proved_along(
             }
         }
         balls = Some(ends);
+        eprintln!(
+            "DIAG edge-reuse face={face:?} edge={e:?} seam={seam} together={together} tolerance={tol:e} source={:?} target={edge_ivl:?}",
+            query.interval,
+        );
         if together {
             return Ok(Some(ii));
         }

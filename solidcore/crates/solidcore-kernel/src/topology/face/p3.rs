@@ -3913,6 +3913,10 @@ pub fn face_intersect_breps_cached(
             .copied()
             .ok_or_else(|| null("FaceIntersect: fewer curve types than curves"))?;
         if curve_type == TsectCurveType::Touching {
+            eprintln!(
+                "DIAG ssi-touch faces={f:?},{other:?} interval={:?}",
+                curve.natural_interval(),
+            );
             let Some(points) = out.points_3d.as_mut() else {
                 continue;
             };
@@ -3943,6 +3947,13 @@ pub fn face_intersect_breps_cached(
             .and_then(Option::as_ref)
             .map(|_| IntersectObject::UvCurve(ii, true));
         let ivl = curve.natural_interval();
+        eprintln!(
+            "DIAG ssi faces={f:?},{other:?} type={curve_type:?} interval={ivl:?} uv={},{} ends={:?},{:?}",
+            uv1.is_some(),
+            uv2.is_some(),
+            curve.evaluate_point(k, ivl.min()),
+            curve.evaluate_point(k, ivl.max()),
+        );
         let mut cc1 = curve_classification(k, IntersectObject::Curve(ii), &ivl, uv1, zone_tol)?;
         let mut cc2 = curve_classification(k, IntersectObject::Curve(ii), &ivl, uv2, zone_tol)?;
         // (not upstream, #13645) a tolerant edge copied from one face lies off the other

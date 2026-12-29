@@ -659,6 +659,7 @@ pub(crate) fn assert_test_face34(k: &Kernel, b: &Brep, f: FaceId) -> Result<bool
                 let t2 = b.edge(e2)?.tolerance;
                 let t = if t1 > t2 { t1 } else { t2 };
                 if partially_coincident(k, c1, &i1, c2, &i2, t)? {
+                    eprintln!("DIAG face34 face={f:?} edges={e1:?},{e2:?} intervals={i1:?},{i2:?} tolerance={t:e}");
                     return Ok(false);
                 }
             }
@@ -677,6 +678,7 @@ pub(crate) fn assert_test_face34(k: &Kernel, b: &Brep, f: FaceId) -> Result<bool
                 let t2 = b.edge(e2)?.tolerance;
                 let t = if t1 > t2 { t1 } else { t2 };
                 if partially_coincident(k, c1, &i1, c2, &i2, t)? {
+                    eprintln!("DIAG face34 face={f:?} edges={e1:?},{e2:?} intervals={i1:?},{i2:?} tolerance={t:e}");
                     return Ok(false);
                 }
             }

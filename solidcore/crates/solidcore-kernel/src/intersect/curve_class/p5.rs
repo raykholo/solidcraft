@@ -1275,6 +1275,11 @@ impl<O: ClassObject> CurveClassification<O> {
                 }
                 let mut pc = PointClassification::new(source_zone);
                 pc.set_class_object(PointClassType::Vertex, Some(vertex));
+                eprintln!(
+                    "DIAG vertex-contact point={point:?} pole={pole} tolerance={tolerance:e} param={:e} gap={:e}",
+                    solution.start.param(0)?,
+                    solution.start.solution_value,
+                );
                 pc.set_gap_3d(solution.start.solution_value);
                 pc.set_src_zone_tol_3d(source_zone);
                 pc.set_pre_snap_param(solution.start.param(0)?);
@@ -2251,6 +2256,9 @@ fn edge_end_vertex_snap<O: ClassObject>(
             }
 
             // Insert a Vertex classification.
+            eprintln!(
+                "DIAG edge-end-snap point={vertex_point:?} pole={pole} gap={snap_dist:e} tolerance={cc_vtx_xsect_tol:e} source_param={s0:e} target_param={param:e}"
+            );
             let mut pc = PointClassification::new(source_zone);
             pc.set_class_object(PointClassType::Vertex, Some(vtx));
             pc.set_gap_3d(sol.start.solution_value);
