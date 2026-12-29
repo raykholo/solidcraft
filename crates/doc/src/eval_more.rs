@@ -1400,14 +1400,15 @@ fn rib_tool(
                     h = 0.0;
                 }
             }
-            // A run-on end meets the wall it reaches between two samples, where the run across the
+            // A line entering a wall meets it between two samples, where the run across the
             // plane jumps (from the far side to straight into that wall): find the jump closely, so
             // the outline does not cut a wedge off the corner there. Looked for wherever the run
             // changes more steeply than 45° between samples, whatever the thickness: samples are
             // about a quarter of the thickness apart, so a jump of under `t` is still a corner.
-            if extend
-                && let Some(&(q0, h0)) = wall.last()
+            // This also applies to a line drawn into the wall without Extend ends.
+            if let Some(&(q0, h0)) = wall.last()
                 && (h - h0).abs() > q0.dist(*q).max(tol)
+                && (extend || inside(q0, 0.0)? || inside(*q, 0.0)?)
             {
                 let (mut lo, mut hi, mut h_lo, mut h_hi) = (0.0, 1.0, h0, h);
                 for _ in 0..12 {
@@ -1488,7 +1489,7 @@ fn rib_tool(
         let into = entry(p, dir, 2.0 * h, 0.0)?.is_some_and(|(from, out)| from <= run.len() && run.len() <= out);
         Ok(into && rib_faces_inside(&probes, ss, t, p + run))
     };
-    let end_fill = |tip: Vec2, h: f64, dir: Vec2, run: Option<Vec2>| -> Result<Vec<Vec2>> {
+    let end_fill = |tip: Vec2, h: f64, dir: Vec2, run: Option<Vec2>, n: Vec2| -> Result<Vec<Vec2>> {
         // A curve often ends exactly on the wall's top edge, where a ray can slip past, so ask a
         // hair down the end's edge. The rays meet the body's exact faces.
         let beside = tip + n * nudge.max(tol);
@@ -1536,12 +1537,15 @@ fn rib_tool(
     let ends = |wall: &[(Vec2, f64)]| -> Result<(Vec<Vec2>, Vec<Vec2>)> {
         let (Some(&(q0, h0)), Some(&(q1, h1))) = (wall.first(), wall.last()) else { return Ok((Vec::new(), Vec::new())) };
         let (dir0, dir1) = cad_geom::vec_geom::end_directions(&along, chord);
-        Ok((end_fill(q0, h0, dir0, runs.0)?, end_fill(q1, h1, dir1, runs.1)?))
+        Ok((end_fill(q0, h0, dir0, runs.0, n)?, end_fill(q1, h1, dir1, runs.1, n)?))
     };
     if let Some(back) = back {
-        // Both sides reach a body: one band about the curves, its ends square. An end drawn on a
-        // curved wall goes on into it, where the whole of its edge can.
-        let side = |w: Result<Vec<(Vec2, f64)>>, n: Vec2| -> Result<Vec<Vec2>> { Ok(w?.iter().map(|(q, h)| *q + n * *h).collect()) };
+        // Both sides reach a body: one band about the curves, with internal contacts
+        // completed on each side. An end drawn on a curved wall goes on into it,
+        // where the whole of its edge can.
+        let side = |w: Result<Vec<(Vec2, f64)>>, n: Vec2| -> Result<Vec<Vec2>> {
+            cad_geom::plane_geom::filled_run_outline(&w?, n, |tip: Vec2, h: f64, dir: Vec2| end_fill(tip, h, dir, None, n))
+        };
         let (ahead, behind) = (side(wall, n)?, side(back, n * -1.0)?);
         let (dir0, dir1) = cad_geom::vec_geom::end_directions(&along, chord);
         let run_on = |a: Option<&Vec2>, b: Option<&Vec2>, dir: Vec2, run: Option<Vec2>| -> Result<Vec<Vec2>> {
@@ -1573,9 +1577,12 @@ fn rib_tool(
     let wall = wall?;
     let mut along: Vec<Vec2> = wall.iter().map(|(q, _)| *q).collect();
     along.dedup_by(|b, a| b.dist(*a) <= tol);
-    let far: Vec<Vec2> = wall.iter().map(|(q, h)| *q + n * *h).collect();
+    // A wall contact inside the path is an end of the open span too. Complete its
+    // jump with the same wall-facing outline as a drawn endpoint, rather than a
+    // square cut that leaves a wedge when the line slopes into the wall.
+    let far = cad_geom::plane_geom::filled_run_outline(&wall, n, |tip: Vec2, h: f64, dir: Vec2| end_fill(tip, h, dir, None, n))?;
     let fills = ends(&wall)?;
-    if whole_curves && let Some(exact) = exact_rib_outline(ss, ids, drawn, &pts, &wall, n, tol, &fills) {
+    if whole_curves && let Some(exact) = exact_rib_outline(ss, ids, drawn, &pts, (&wall, &far), n, tol, &fills) {
         let (region, owners) = exact;
         // Spans of one free-form curve are one wall; lines and arcs join as Extrude's do.
         let one_curve = |s: &Seg2, t: &Seg2| {
@@ -1608,10 +1615,10 @@ fn rib_tool(
 /// A rib wall's outline with its side along the curves exact (#28220 audit, item 3): the
 /// curves' own pieces (a line's, an arc's, a spline's or an ellipse's spans, see
 /// `Sketch::exact_segs`) from end to end, with the straight run-ons `extend` added at `pts`'
-/// ends; then across to the far side `wall` reached, back along it, and across again. Where
+/// ends; then across to the completed far side in `reached`, back along it, and across again. Where
 /// every sample reached the same distance (a depth the body did not cut short, a flat floor)
 /// the far side is the curves' pieces moved by it; otherwise it is the reached points joined by
-/// lines, as before. With each piece the index of the curve it comes from, so the spans of one
+/// lines with their wall contacts filled. With each piece the index of the curve it comes from, so the spans of one
 /// curve are swept as one wall. None when the pieces do not run from `drawn`'s start to its end
 /// (the sampled outline is kept then).
 fn exact_rib_outline(
@@ -1619,11 +1626,12 @@ fn exact_rib_outline(
     ids: &[String],
     drawn: Option<(Vec2, Vec2)>,
     pts: &[Vec2],
-    wall: &[(Vec2, f64)],
+    reached: (&[(Vec2, f64)], &[Vec2]),
     n: Vec2,
     tol: f64,
     fills: &(Vec<Vec2>, Vec<Vec2>),
 ) -> Option<(Region2, Vec<(Seg2, usize)>)> {
+    let (wall, far) = reached;
     let (start, end) = drawn?;
     let (tip0, tip1) = (*pts.first()?, *pts.last()?);
     let (&(_, h0), &(_, h1)) = (wall.first()?, wall.last()?);
@@ -1695,7 +1703,7 @@ fn exact_rib_outline(
         let d = n * h0;
         outline.extend(near.iter().rev().map(|(seg, k)| (shift(seg, d).reversed(), spare + 1 + k)));
     } else {
-        let mut back: Vec<Vec2> = wall.iter().rev().map(|(q, h)| *q + n * *h).collect();
+        let mut back: Vec<Vec2> = far.iter().rev().copied().collect();
         back.dedup_by(|b, a| b.dist(*a) <= tol);
         outline.extend(back.windows(2).map(|w| (Seg2::Line { a: w[0], b: w[1] }, spare)));
     }

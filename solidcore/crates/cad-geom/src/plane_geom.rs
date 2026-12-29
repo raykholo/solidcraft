@@ -111,6 +111,53 @@ pub struct WallPlanes {
     pub planes: [(WallFace, [Vec3; 2]); 6],
 }
 
+/// The far outline of a band swept across a planar path. Two consecutive runs from the
+/// same path point describe a jump in the reached surface. Complete that corner with
+/// `fill`, which returns the end outline from the path towards the longer run, facing
+/// along the path into the shorter run. An empty fill retains the square corner.
+/// A filled corner replaces the shorter run's vertex: retaining that vertex as
+/// well would fold the outline back towards the path inside the supporting wall.
+///
+/// This only connects supplied runs and end outlines; it introduces no sample positions.
+/// Errors from the caller's surface queries, including cancellation, propagate unchanged.
+pub fn filled_run_outline<E>(
+    runs: &[(Vec2, f64)],
+    across: Vec2,
+    mut fill: impl FnMut(Vec2, f64, Vec2) -> Result<Vec<Vec2>, E>,
+) -> Result<Vec<Vec2>, E> {
+    let mut outline = Vec::new();
+    let mut previous: Option<(Vec2, f64)> = None;
+    let mut before = None;
+    for &(point, reach) in runs {
+        let mut keep_run = true;
+        if let Some((last, last_reach)) = previous {
+            if point == last && reach != last_reach {
+                if let Some(direction) = before.and_then(|p: Vec2| (point - p).normalized()) {
+                    let forward = last_reach > reach;
+                    let direction = if forward { direction } else { -direction };
+                    let corner = fill(point, reach.max(last_reach), direction)?;
+                    if !corner.is_empty() {
+                        if forward {
+                            outline.extend(corner.into_iter().rev());
+                            keep_run = false;
+                        } else {
+                            let _ = outline.pop();
+                            outline.extend(corner);
+                        }
+                    }
+                }
+            } else if point != last {
+                before = Some(last);
+            }
+        }
+        if keep_run {
+            outline.push(point + across * reach);
+        }
+        previous = Some((point, reach));
+    }
+    Ok(outline)
+}
+
 /// The geometry of a sketch plane ([`Plane`]): made from directions, and mapping points to and
 /// from it.
 // `new` makes a plane, or none from degenerate axes.
@@ -1622,6 +1669,69 @@ mod gap_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_jump_uses_the_wall_outline_in_either_path_direction() {
+        // The line (40,60)--(80,26) meets the wall x=80. Its square end
+        // reaches z=8 at x=64.7; the omitted triangle is 15.3*18/2=137.7.
+        // The supplied wall outline bends that end through (80,8) instead.
+        let tip = Vec2::new(80.0, 26.0);
+        let chord = Vec2::new(40.0, -34.0).normalized().unwrap();
+        let across = -chord.perp();
+        let long = 18.0 / -across.y;
+        let runs = [
+            (Vec2::new(40.0, 60.0), long),
+            (tip, long),
+            (tip, 0.0),
+            (Vec2::new(90.0, 17.5), 0.0),
+        ];
+        let edge = [tip, Vec2::new(80.0, 8.0)];
+        let mut calls = 0;
+        let mut fill = |point: Vec2, reach: f64, direction: Vec2| -> Result<Vec<Vec2>, ()> {
+            calls += 1;
+            assert_eq!(point, tip);
+            assert_eq!(reach, long);
+            assert!((direction - chord).len() < 1e-12);
+            Ok(edge.to_vec())
+        };
+        let forward = filled_run_outline(&runs, across, &mut fill).unwrap();
+        let reverse: Vec<_> = runs.iter().rev().copied().collect();
+        let backward = filled_run_outline(&reverse, across, &mut fill).unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(forward, backward.into_iter().rev().collect::<Vec<_>>());
+        assert!(
+            forward.contains(&edge[1]),
+            "the wall's foot replaces the square cut"
+        );
+        let expected = vec![
+            runs[0].0 + across * long,
+            tip + across * long,
+            edge[1],
+            edge[0],
+            runs[3].0,
+        ];
+        assert_eq!(forward, expected);
+    }
+
+    #[test]
+    fn smooth_runs_and_unfilled_jumps_keep_their_outline_and_query_errors_propagate() {
+        let smooth = [(Vec2::ZERO, 2.0), (Vec2::X, 3.0)];
+        let unchanged = filled_run_outline(&smooth, Vec2::Y, |_, _, _| -> Result<Vec<Vec2>, ()> {
+            panic!("a smooth run has no corner to fill")
+        })
+        .unwrap();
+        assert_eq!(unchanged, vec![Vec2::new(0.0, 2.0), Vec2::new(1.0, 3.0)]);
+        let jump = [(Vec2::ZERO, 2.0), (Vec2::X, 2.0), (Vec2::X, 0.0)];
+        let square = filled_run_outline(&jump, Vec2::Y, |_, _, _| Ok::<_, ()>(Vec::new())).unwrap();
+        assert_eq!(
+            square,
+            vec![Vec2::new(0.0, 2.0), Vec2::new(1.0, 2.0), Vec2::X]
+        );
+        assert_eq!(
+            filled_run_outline(&jump, Vec2::Y, |_, _, _| Err("stopped")),
+            Err("stopped")
+        );
+    }
 
     #[test]
     fn normal_towards_keeps_either_side_at_the_grazing_limit() {

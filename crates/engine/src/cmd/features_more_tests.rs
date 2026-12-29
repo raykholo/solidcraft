@@ -2498,6 +2498,62 @@ fn a_rib_ending_on_a_slanted_wall_fills_out_to_it() {
     assert!(in_body(&s, "Body1", [80.01, 0.99, 18.0]) && in_body(&s, "Body1", [80.01, -0.99, 18.0]));
 }
 
+/// The same part with the line stopped short or drawn into the boss: the wall
+/// contact is inside the extended/drawn path, rather than at its endpoint.
+#[test]
+fn a_rib_entering_a_wall_fills_its_internal_end_in_either_direction() {
+    for (mirror, reverse) in [(1.0, false), (-1.0, true)] {
+        for (end_x, extend, start_z, whole_curves) in [
+            (70.0, true, 60.0, true),
+            (70.0, true, 60.0, false),
+            (80.0, false, 60.0, true),
+            (81.0, false, 60.0, true),
+            (82.0, true, 60.0, true),
+            (90.0, true, 60.0, true),
+            (90.0, false, 60.0, true),
+            (70.0, true, 26.0, true),
+        ] {
+            let case = format!("end x={end_x}, extend={extend}, start z={start_z}, mirror={mirror}, reverse={reverse}, whole={whole_curves}");
+            let mut s = Session::default();
+            let corner_x = if mirror > 0.0 { -50.0 } else { -130.0 };
+            run(&mut s, "solid.box", json!({"length": 180, "width": 60, "height": 8, "corner": [corner_x, -30, 0], "body_name": "Body1"}));
+            run(&mut s, "solid.cylinder", json!({"radius": 40, "height": 60, "base": [0, 0, 0], "operation": "join"}));
+            run(&mut s, "solid.cylinder", json!({"radius": 25, "height": 26, "base": [105.0 * mirror, 0, 0], "operation": "join"}));
+            let before = volume(&mut s);
+            run(&mut s, "sketch.create", json!({"plane": "XZ", "flip": "x"}));
+            let end_z = start_z + (26.0 - start_z) * (end_x - 40.0) / 40.0;
+            let (from, to) = ([40.0 * mirror, start_z], [end_x * mirror, end_z]);
+            let points = if reverse { [to, from] } else { [from, to] };
+            run(&mut s, "sketch.line", json!({"points": points}));
+            run(&mut s, "sketch.finish", json!({}));
+            s.execute("solid.rib", &json!({"thickness": 2, "curves": ["l1"], "extend": extend, "whole_curves": whole_curves}))
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            // At y=0, area=(52+18)*40/2=1400 for the slope, or 18*40=720
+            // for the horizontal neighbour. Thickness 2 gives 2800 or 1440 mm3.
+            // Across |y|<=1 the round walls retreat by at most
+            // 40-sqrt(1599)<0.01251 and 25-sqrt(624)<0.02001 mm.
+            // Thus the extra volume is bounded by
+            // 2*(52*0.01251+18*0.02001)<2.1 (or 1.2 for the level line).
+            // The slope's leading correction integrates 1.01*y^2: 0.6733 mm3.
+            let (want, bound) = if start_z > 26.0 { (2800.0, 2.1) } else { (1440.0, 1.2) };
+            let added = volume(&mut s) - before;
+            assert!((added - want).abs() < bound, "{case}: added {added}, expected {want} plus round-wall strips");
+            assert_eq!(measure(&mut s)["body_count"], 1, "{case}");
+            let state = s.model.state();
+            let body = &state.body("Body1").unwrap_or_else(|| panic!("{case}: missing Body1")).body;
+            let inside = |[x, y, z]: [f64; 3]| {
+                body.classify_point(Vec3::new(x, y, z)).unwrap_or_else(|e| panic!("{case}: classify [{x}, {y}, {z}]: {e:?}"))
+                    == solidcraft_kernel::PointClass::Inside
+            };
+            for [x, y, z] in [[79.0, 0.0, 9.0], [79.0, 0.99, 18.0], [79.0, -0.99, 18.0], [80.01, 0.99, 18.0]] {
+                let point = [x * mirror, y, z];
+                assert!(inside(point), "{case}: missing wall contact at {point:?}");
+            }
+            assert!(!inside([75.0 * mirror, 1.1, 18.0]), "{case}: stays within its thickness");
+        }
+    }
+}
+
 #[test]
 fn emboss_and_deboss_on_a_face() {
     let mut s = Session::default();
