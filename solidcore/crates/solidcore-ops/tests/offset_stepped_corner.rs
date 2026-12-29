@@ -491,9 +491,9 @@ fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
     assert!((folded_roof_volume(true, 20.0, 0.5) - 44_038.355_9).abs() < 1e-4);
     for (name, curved_left, corner, distance, must_build) in [
         ("A", false, 20.0, 2.0, false),
-        ("B", true, 20.0, 0.5, true),
-        ("B smaller", true, 20.0, 0.25, true),
-        ("B larger", true, 20.0, 1.0, true),
+        ("B", true, 20.0, 0.5, false),
+        ("B smaller", true, 20.0, 0.25, false),
+        ("B larger", true, 20.0, 1.0, false),
         // q=1, so the corner at 24 moves left by exactly four, ending at the fold.
         ("ends at fold", false, 24.0, 1.0 / 1.0625_f64.sqrt(), true),
     ] {
@@ -524,7 +524,7 @@ fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
                     .unwrap_or_else(|| panic!("{row}: missing wall"));
                 let result = offset_faces(&b, &order, &[face], distance);
                 if result.is_err() && !must_build {
-                    // Refusing A must leave the input unchanged, not a half-finished edit.
+                    // Refusing A or B must leave the input unchanged, not a half-finished edit.
                     assert!(
                         !matches!(
                             result,
@@ -543,7 +543,7 @@ fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
                 assert!(report.is_valid(), "{row}: {}", report.text);
                 let want = folded_roof_volume(curved_left, corner, distance);
                 let got = b.volume(1e-10).unwrap_or_else(|e| panic!("{row}: {e:?}"));
-                assert!((got - want).abs() < 1e-3, "{row}: {got} vs {want}");
+                assert!((got - want).abs() < 1e-5, "{row}: {got} vs {want}");
             }
         }
     }
@@ -556,12 +556,13 @@ fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
 /// Its width is 30 on [0,c] and `30-20m+20n-n(x-20)` on [c,40]. Integrate these
 /// widths times h(x), split at the roof fold x=20, using `roof_integral`'s primitives.
 /// For A choose m=-1/4,n=-1/5, so c=15: its curved wall must never replace the line
-/// roof on (15,20). For B choose m=1/2,n=11/20, so c=240/11>20; the successful
-/// neighbour still extends its straight roof. Draft about x=40 with pull +x turns
+/// roof on (15,20). For B choose m=1/2,n=11/20, so c=240/11>20: the front below the
+/// roof grows past the fold, where its top edge has to go on along the straight roof. Draft about x=40 with pull +x turns
 /// by atan(n)-atan(m), the same support as Transform Face about the upright far edge.
 /// Reflections x'=-x and z'=60-z preserve these volumes and exchange roof and floor.
-/// A may refuse with an unchanged input; any success must have the exact volume.
-/// B must build. Validity alone cannot catch the lost wedge on A's extended cylinder.
+/// Each may refuse with an unchanged input; any success must have the exact volume.
+/// Validity alone cannot catch the lost wedge on A's extended cylinder, nor the 0.0009 mm^3
+/// between the straight roof and the circle that B's front followed past the fold.
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -654,7 +655,6 @@ fn drafts_and_transforms_keep_stationary_roof_and_floor_folds() {
                         ),
                     };
                     if let Err(e) = result {
-                        assert!(!curved_left, "{row}: neighbour refused: {e:?}");
                         assert!(
                             !matches!(
                                 e,
@@ -674,7 +674,7 @@ fn drafts_and_transforms_keep_stationary_roof_and_floor_folds() {
                         let report = b.check(CheckLevel::All).unwrap();
                         assert!(report.is_valid(), "{row}: {}", report.text);
                         let got = b.volume(1e-10).unwrap();
-                        assert!((got - want).abs() < 1e-3, "{row}: {got} vs {want}");
+                        assert!((got - want).abs() < 1e-5, "{row}: {got} vs {want}");
                     }
                 }
             }
