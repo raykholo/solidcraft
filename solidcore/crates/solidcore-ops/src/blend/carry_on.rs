@@ -813,6 +813,7 @@ pub fn carry_on<O: CarryOnOps>(
     let filled = RefCell::new(None::<FilledBehind<O::Body>>);
     // `Err(None)`: the face does not apply.
     let carry = |c: &CarriedFace| -> Result<_, Option<StepFailure<O::Error>>> {
+        eprintln!("DIAG carry_on trying face={c:?}");
         let plane = Plane {
             origin: v(c.origin),
             x: v(c.along),
@@ -978,6 +979,7 @@ pub fn carry_on<O: CarryOnOps>(
         }
         let what = "measuring the result";
         if ops.volume(&joined).map_err(failed(what))? > ops.volume(body).map_err(failed(what))? {
+            eprintln!("DIAG carry_on accepted face={:?}, contact={:?}", c.face, c.contact);
             Ok(Carried {
                 body: joined,
                 history,

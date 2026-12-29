@@ -1598,11 +1598,13 @@ impl FilletSession<'_> {
             // the round is trimmed round it in place and sewn in instead of merged.
             // (not with an open G1 setback corner: the fork's ef57570)
             let open_setback = session.has_open_setback();
+            eprintln!("DIAG before keep_features cliff={}, sectioned={}, open_setback={open_setback}", session.executive.cliff_overflow, session.executive.open_ends.iter().any(|end| end.section));
             if !session.executive.cliff_overflow
                 && !session.executive.open_ends.iter().any(|end| end.section)
                 && !open_setback
             {
                 let kept = session.keep_features_in_bands(k);
+                eprintln!("DIAG keep_features result={kept:?}");
                 if !matches!(kept, Ok(false)) {
                     session.objects.target.set_editing_enabled(editing);
                     if let Some(output) = error_out {

@@ -557,6 +557,10 @@ fn rounds_overlap(body: &Body, edges: &[Vec3], radius: f64) -> bool {
 /// of a single edge or of a closed loop carried on past its flat face.
 fn fillet_carrying(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTurn) -> Result<(Body, Vec<Vec3>)> {
     let first = attempts::run("app.fillet.smlib", || crate::blend_smlib::fillet_removing(body, edges, radius, turn));
+    match &first {
+        Ok(_) => eprintln!("DIAG native built, radius={radius}, picks={edges:?}"),
+        Err(error) => eprintln!("DIAG native refused, radius={radius}, picks={edges:?}: {error}"),
+    }
     let one = |b: &Body| crate::blend_smlib::fillet(b, edges, radius, turn);
     let straight = |b: &Body, made: Body| straight_over_mouths(b, made, edges, (Reaches::Round(radius), Beside::Read), &one);
     match first {
@@ -4095,6 +4099,35 @@ mod tests {
     use cad_geom::det::DetMath;
     use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
     use std::f64::consts::PI;
+
+    /// #42637: the circle passes through (1, 0) and touches z = -0.9x.
+    /// Its centre is (2.0402442712, 4.8905921794) and its added section
+    /// is 0.2926842197 mm². The prism is 4208 + 40 times that area;
+    /// the boss above the round adds 0.0027189 mm³, giving 4219.7101 mm³.
+    /// The floor-tangent circle clipped at x = 1 instead gives 4224.2894 mm³.
+    #[test]
+    fn a_round_on_a_narrow_floor_with_a_low_boss_reaches_the_front_edge() {
+        let plane = Plane { origin: Vec3::new(0.0, 20.0, 0.0), x: Vec3::X, y: Vec3::Z };
+        let outline = [
+            Vec2::new(-15.0, -5.0),
+            Vec2::new(1.0, -5.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::ZERO,
+            Vec2::new(-2.0, 1.8),
+            Vec2::new(-15.0, 1.8),
+        ];
+        let region = Region2 { outer: Loop2::polygon(&outline), holes: vec![] };
+        let body = crate::extrude(&plane, &[region], 0.0, 40.0).unwrap().pop().unwrap();
+        let boss = crate::cylinder(Vec3::new(0.6, 0.0, -1.0), Vec3::Z, 0.25, 1.1).unwrap();
+        let body = crate::boolean(&body, &boss, crate::BoolOp::Union).unwrap().unwrap();
+        let (out, gone) = fillet_removing(&body, &[Vec3::new(0.0, 17.0, 0.0)], 5.0, FilletTurn::Mitre)
+            .unwrap_or_else(|error| panic!("narrow floor with a low boss: {error}"));
+        let volume = crate::measure(&out).unwrap().volume;
+        eprintln!("DIAG result volume={volume:.10}, dropped={gone:?}");
+        crate::check_kept(&out).unwrap();
+        assert!(gone.is_empty(), "the sole picked edge was dropped");
+        assert!((volume - 4219.7101).abs() < 0.00005, "narrow floor with a low boss: {volume}");
+    }
 
     /// #39712: how loose an edge has to be before a blend's failure is put down to it. On the parts
     /// measured in a file accurate to 1e-6 mm every blend built at a gap of 3e-5 mm (an edge

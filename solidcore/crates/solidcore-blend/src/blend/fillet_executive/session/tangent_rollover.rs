@@ -423,6 +423,10 @@ impl FilletSession<'_> {
                 }
                 && sharp_far_edge(k, &*self.objects.target, inputs, &mut tangency)?;
             let onto_edge_only = sharp && closed.is_some();
+            eprintln!(
+                "DIAG pretrace plan edge={:?}, faces={:?}, offsets={:?}, closed={closed:?}, sharp={sharp}, onto_edge_only={onto_edge_only}",
+                inputs.edge, inputs.faces, inputs.offsets
+            );
             let mut rollovers = if let Some(rollovers) = closed.filter(|_| !sharp) {
                 // the section is every section only on a face beyond that is prismatic
                 // along the edge too; elsewhere the rolled rails are proved after the trace
@@ -525,6 +529,10 @@ impl FilletSession<'_> {
             }
 
             for (rail, rollover) in rollovers.into_iter().enumerate() {
+                eprintln!(
+                    "DIAG pretrace chosen edge={:?}, rail={rail}, rollover={rollover:?}",
+                    inputs.edge
+                );
                 if let Some(rollover) = rollover {
                     self.roll_rail_over(k, id, rail, rollover)?;
                 }
@@ -893,9 +901,13 @@ fn sections(
             )?
         };
         let Some(section) = solved else {
+            eprintln!("DIAG rolled section missing t={t}");
             return Ok(None);
         };
         if !is_ball_at(k, target, solver, offsets, past_domain, curve, t, &section)? {
+            eprintln!(
+                "DIAG rolled section is not the ball t={t}, past_domain={past_domain:?}"
+            );
             return Ok(None);
         }
         out.push(section);
@@ -1062,6 +1074,7 @@ pub(super) fn is_ball_at(
         let radius = offsets.get(rail).map_or(f64::NAN, |o| o.abs());
         let miss = ((*centre - contact).length() - radius).abs();
         if miss.is_nan() || miss > tol {
+            eprintln!("DIAG ball radius miss rail={rail}, centre={centre:?}, contact={contact:?}, radius={radius}, miss={miss}, tolerance={tol}");
             return Ok(false);
         }
     }
@@ -1263,7 +1276,10 @@ fn probe<T>(result: Result<T>) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(e) if e.is_unported_or_cancelled() => Err(e),
-        Err(_) => Ok(None),
+        Err(error) => {
+            eprintln!("DIAG rollover probe suppressed: {error}");
+            Ok(None)
+        }
     }
 }
 
@@ -1583,8 +1599,16 @@ fn rails_wholly_past(
     ));
     *solver.base_mut() = saved.clone();
     let Some(Some(mut sides)) = probed? else {
+        eprintln!(
+            "DIAG pretrace no wholly-off side edge={:?}",
+            inputs.edge
+        );
         return Ok((none, false));
     };
+    eprintln!(
+        "DIAG pretrace wholly_off={:?}, candidates={:?}",
+        sides.wholly_off, sides.candidates
+    );
     for (rail, (off_face, found)) in sides
         .wholly_off
         .iter_mut()
@@ -2179,6 +2203,7 @@ fn sides_wholly_off(
                 }
             }
             if !may_reach {
+                eprintln!("DIAG original section missing or not a ball edge={:?}, index={index}, t={t}, past={past:?}", inputs.edge);
                 return Ok(None);
             }
             may_reach = false;
@@ -2193,6 +2218,7 @@ fn sides_wholly_off(
                     &mut *target
                 };
                 let cl = classify(k, on, face, section.uv_pos(side_of(rail)), tolerance)?;
+                eprintln!("DIAG original contact index={index}, rail={rail}, face={face:?}, uv={:?}, class={cl:?}", section.uv_pos(side_of(rail)));
                 // an end's contact on the face's edge onto a face beyond: the edge split where
                 // the contact crosses a tangent seam ([`crate::blend::contact_crossings`])
                 let at_end = index == 0 || index == last;
@@ -2420,6 +2446,10 @@ fn carried(
     solver.base_mut().set_offsets_data(&saved)?;
     solver.base_mut().rolled_faces = saved_rolled;
     solver.base_mut().rolled_edges = saved_edges;
+    eprintln!(
+        "DIAG pretrace trial edge={:?}, rollovers={rollovers:?}, result={trial:?}",
+        inputs.edge
+    );
     Ok(trial?.unwrap_or(false))
 }
 
@@ -2756,6 +2786,7 @@ fn carried_rolled(
                 };
                 let centre =
                     crate::blend::fillet_solver::p2::eval_offset(k, solver.base_mut(), rail, uv)?;
+                eprintln!("DIAG edge contact index={index}, rail={rail}, edge={:?}, centre={centre:?}, contact={contact:?}, normals={n0:?}/{n1:?}, margin={fan_margin}", rollover.edge);
                 if !in_fan(centre - contact, n0, n1, fan_margin)? {
                     return Ok(false);
                 }
@@ -3504,6 +3535,10 @@ impl SessionObjects<'_> {
                     ),
                 };
                 if probe(within)? != Some(true) {
+                    eprintln!(
+                        "DIAG rolled rail proof failed solver={id:?}, rail={which}, rolled_edge={:?}",
+                        rolled_edges.get(which)
+                    );
                     return Ok(false);
                 }
             }
