@@ -64,6 +64,47 @@ fn measure(s: &Session, body: &str) -> solidcraft_kernel::BodyMeasure {
     solidcraft_kernel::measure(&s.world_state().unwrap().body(body).unwrap().body).unwrap()
 }
 
+/// The issue's exact small part: 40 by 5 rectangles at 60 degrees, sharing the Z edge.
+/// Without a rail V = 5 * 40^2 * sin(60 degrees) / 2 = 2000 sqrt(3) mm^3.
+/// With the outer arc V = 5 * pi * 40^2 / 6 = 4000 pi/3 mm^3. Reflecting in XZ
+/// changes neither volume nor the fixed edge. Both rail fits must keep the height at 5.
+#[test]
+fn a_single_rail_leaves_a_shared_profile_edge_in_place() {
+    let sine = 3.0_f64.sqrt() * 0.5;
+    for sense in [1.0, -1.0] {
+        let mut s = crate::session();
+        for (name, x_dir) in [("A", [1.0, 0.0, 0.0]), ("B", [0.5, sense * sine, 0.0])] {
+            run(&mut s, "sketch.create", json!({"name": name, "plane": {"origin": [0, 0, 0], "x_dir": x_dir, "y_dir": [0, 0, 1]}}));
+            run(&mut s, "sketch.line", json!({"points": [[0, 0], [40, 0], [40, 5], [0, 5]], "closed": true}));
+            run(&mut s, "sketch.finish", json!({}));
+        }
+        run(&mut s, "sketch.create", json!({"name": "R", "plane": "XY"}));
+        run(&mut s, "sketch.arc.center_point", json!({"id": "a1", "center": [0, 0], "start": [40, 0], "sweep": sense * 60.0}));
+        run(&mut s, "sketch.finish", json!({}));
+        let sections = json!([{"sketch": "A"}, {"sketch": "B"}]);
+        run(&mut s, "solid.loft", json!({"sections": sections, "operation": "new", "body_name": "Plain"}));
+        let plain = measure(&s, "Plain");
+        let wedge = 2000.0 * 3.0_f64.sqrt();
+        assert!((plain.volume - wedge).abs() < 1e-6 * wedge, "mirror {sense}, no rail: {}", plain.volume);
+        for fit in ["scale", "stretch"] {
+            run(
+                &mut s,
+                "solid.loft",
+                json!({"sections": sections, "operation": "new", "body_name": fit,
+                    "rail_fit": fit, "rails": [{"sketch": "R", "curves": ["a1"]}]}),
+            );
+            let m = measure(&s, fit);
+            let want = 4000.0 * PI / 3.0;
+            // Rail chords (0.01 mm) plus the skin's size-relative error are below 0.02 mm.
+            // A radial strip of that width bounds the volume error by h theta (2 R d + d^2).
+            let bound = 5.0 * (PI / 3.0) * (80.0 * 0.02 + 0.02 * 0.02);
+            assert!((m.volume - want).abs() < bound, "mirror {sense}, {fit}: {} vs {want}", m.volume);
+            assert!(m.bbox.min.x >= -1e-5, "mirror {sense}, {fit}: {:?}", m.bbox);
+            assert!(m.bbox.min.z.abs() < 1e-5 && (m.bbox.max.z - 5.0).abs() < 1e-5, "mirror {sense}, {fit}: {:?}", m.bbox);
+        }
+    }
+}
+
 fn loft(s: &mut Session, body: &str, extra: Value) -> Result<Value, String> {
     let mut p = json!({"sections": [{"sketch": "Base"}, {"sketch": "Top"}], "operation": "new", "body_name": body});
     p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());

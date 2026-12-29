@@ -373,6 +373,42 @@ pub fn loft_side_planes(
         .collect()
 }
 
+/// A straight edge shared exactly by all paired sections, kept by a single guide rail.
+/// Geometry and the station move belong to the kernel's
+/// [`solidcore::sweep::loft_rails::SharedRailEdge`].
+#[derive(Clone, Debug)]
+pub struct SharedRailEdge(solidcore::sweep::loft_rails::SharedRailEdge);
+
+impl SharedRailEdge {
+    /// Find an unchanged straight edge in `columns[k][s]`, without closing a gap or fitting
+    /// a line. Multiple unchanged edges must lie on the same line.
+    #[must_use]
+    pub fn of(columns: &[Vec<super::LoftCurve>]) -> Option<Self> {
+        solidcore::sweep::loft_rails::SharedRailEdge::of(columns).map(Self)
+    }
+
+    /// Move `station` to its single rail while fixing the shared edge pointwise.
+    ///
+    /// # Errors
+    /// The kernel's refusals, in its words, for an invalid curve or a collapsed station.
+    pub fn move_station(
+        &self,
+        station: &[super::LoftCurve],
+        pair: ([f64; 3], [f64; 3]),
+        fit: RailFit,
+        size: f64,
+    ) -> Result<Vec<super::LoftCurve>> {
+        let v = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
+        let fit = match fit {
+            RailFit::Scale => KernelRailFit::Scale,
+            RailFit::Stretch => KernelRailFit::Stretch,
+        };
+        self.0
+            .move_station(station, (v(pair.0), v(pair.1)), fit, size)
+            .map_err(refused)
+    }
+}
+
 /// A loft station's curves moved so that the points one or two guide rails guide land on them,
 /// as the kernel's railed loft moves its own stations
 /// ([`solidcore::sweep::loft_rails::move_rail_station`]): `pairs` holds each guided point with

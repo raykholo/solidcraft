@@ -67,6 +67,79 @@ fn a_stretched_straight_rail_lofts_the_same_frustum() {
     assert!(body.is_ok(), "{body:?}");
 }
 
+/// Two 40 by 5 rectangles, 60 degrees apart, share their short edge. The outer corner's
+/// circular rail gives a sector prism: V = 5 * 40^2 * (pi/3) / 2 = 4000 pi/3 mm^3.
+/// Its mirror has the same volume. A straight rail must keep the triangular prism that
+/// already builds: V = 5 * 40^2 * sin(pi/3) / 2 = 2000 sqrt(3) mm^3.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn a_single_rail_keeps_the_rectangles_shared_edge() {
+    use solidcore_ops::sweep::railed::arc_nurbs;
+    use std::f64::consts::PI;
+
+    let sine = 3.0_f64.sqrt() * 0.5;
+    let tolerance = 1e-4;
+    // A radial error delta sweeps at most a strip of area theta*(2 R delta+delta^2).
+    let volume_bound = 5.0 * (PI / 3.0) * (80.0 * tolerance + tolerance * tolerance);
+    for sense in [1.0, -1.0] {
+        let section_at = |x: f64, y: f64| {
+            let p = [
+                [0.0; 3],
+                [40.0 * x, 40.0 * y, 0.0],
+                [40.0 * x, 40.0 * y, 5.0],
+                [0.0, 0.0, 5.0],
+            ];
+            RailSection {
+                origin: [0.0; 3],
+                normal: [y, -x, 0.0],
+                curves: vec![
+                    line(p[0], p[1]),
+                    line(p[1], p[2]),
+                    line(p[2], p[3]),
+                    line(p[3], p[0]),
+                ],
+            }
+        };
+        let sections = [section_at(1.0, 0.0), section_at(0.5, sense * sine)];
+        let (knots, ctrl) = arc_nurbs(
+            [40.0, 0.0, 0.0],
+            [0.0; 3],
+            [0.0, 0.0, 1.0],
+            sense * PI / 3.0,
+        )
+        .unwrap_or_else(|e| panic!("mirror {sense} arc: {e}"));
+        let arc = Curve::Nurbs {
+            degree: 2,
+            knots,
+            points: ctrl
+                .iter()
+                .map(|h| [h[0] / h[3], h[1] / h[3], h[2] / h[3], h[3]])
+                .collect(),
+        };
+        let straight = line([40.0, 0.0, 0.0], [20.0, sense * 40.0 * sine, 0.0]);
+        for fit in [RailFit::Scale, RailFit::Stretch] {
+            for (kind, rail, want, bound) in [
+                ("arc", &arc, 4000.0 * PI / 3.0, volume_bound),
+                ("straight", &straight, 2000.0 * 3.0_f64.sqrt(), 1e-6),
+            ] {
+                let how = RailLoft {
+                    fit,
+                    ..RailLoft::new(tolerance)
+                };
+                let body = loft_rails(&sections, std::slice::from_ref(rail), &how)
+                    .unwrap_or_else(|e| panic!("mirror {sense}, {fit:?}, {kind}: {e}"));
+                let volume = body
+                    .volume(1e-10)
+                    .unwrap_or_else(|e| panic!("mirror {sense}, {fit:?}, {kind} measure: {e}"));
+                assert!(
+                    (volume - want).abs() <= bound,
+                    "mirror {sense}, {fit:?}, {kind}: {volume} vs {want}"
+                );
+            }
+        }
+    }
+}
+
 /// Four straight rails through the corners of the square frustum (three or more rails warp the
 /// stations; straight rails along the frustum's wall leave every station the frustum's square):
 /// the solid is the same frustum, `h / 3 (A_0 + A_1 + sqrt(A_0 A_1))`.

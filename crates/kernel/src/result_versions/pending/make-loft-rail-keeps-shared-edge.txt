@@ -1,0 +1,1 @@
+make: a loft with one guide rail keeps an exactly shared straight profile edge fixed instead of moving it and changing the section height

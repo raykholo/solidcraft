@@ -42,7 +42,9 @@
 //! its lean are taken over the chord's own measure of its part across the loft's direction, so
 //! the guided points land within the rounding of the move (`turn_map`). One rail that guides
 //! every section at its middle has nothing to turn or size about, so each station only moves
-//! with it. The loft's
+//! with it. One-rail stations instead turn and size about an exactly shared straight edge when the
+//! sections have one ([`SharedRailEdge`]): every point of that edge stays fixed, including
+//! the section's extent along it. No extra rail or fitted constraint is needed. The loft's
 //! direction at a station is the central difference of the plain loft's middles over `1e-4`
 //! of the loft parameter, SolidCraft's convention. A side of the loft whose edge lies in one
 //! plane in every section, a plane one of its one or two rails lies in, keeps it: the station is
@@ -958,6 +960,135 @@ pub fn loft_side_planes(
     side_planes(&points, rails, size)
 }
 
+/// An exactly unchanged straight edge of the paired sections, kept by a single-rail loft.
+///
+/// The station turns and sizes across this line, rather than about its centroid. Along the
+/// line it keeps its size. This is the existing two-anchor rail map with a fixed anchor on
+/// the line and the line as its axis; it fixes every point of the shared edge. On a planar
+/// station containing the line both rail fits give the same move.
+#[derive(Clone, Debug)]
+pub struct SharedRailEdge {
+    origin: Point3,
+    axis: Vec3,
+}
+
+impl SharedRailEdge {
+    /// Find a straight edge whose paired NURBS representation is exactly identical in every
+    /// section (`columns[k][s]`). No proximity test promotes a gap to a shared edge. Multiple
+    /// unchanged edges must lie on the same line; otherwise there is no single hinge.
+    #[must_use]
+    pub fn of(columns: &[Vec<SectionCurve>]) -> Option<Self> {
+        let mut found: Option<Self> = None;
+        for column in columns {
+            let first = column.first()?;
+            if column.len() < 2 || !column.iter().all(|c| c == first) {
+                continue;
+            }
+            let plain = plain_of(first).ok()?;
+            let origin = *plain.points.first()?;
+            let end = *plain.points.last()?;
+            let chord = end - origin;
+            if chord == Vec3::ZERO
+                || !plain
+                    .points
+                    .iter()
+                    .all(|p| (*p - origin).cross(chord) == Vec3::ZERO)
+            {
+                // An unchanged curved edge is not an axis of an affine station move.
+                return None;
+            }
+            if let Some(edge) = &found {
+                if (origin - edge.origin).cross(edge.axis) != Vec3::ZERO
+                    || chord.cross(edge.axis) != Vec3::ZERO
+                {
+                    return None;
+                }
+            } else {
+                found = Some(Self {
+                    origin,
+                    axis: chord.length_and_unit()?.1,
+                });
+            }
+        }
+        found
+    }
+
+    fn map(&self, pair: (Point3, Point3), fit: RailFit) -> Result<Affine> {
+        let (from, to) = pair;
+        if from == to {
+            return Ok(Affine {
+                from: self.origin,
+                to: self.origin,
+                m: [Vec3::X, Vec3::Y, Vec3::Z],
+            });
+        }
+        let (a, r) = (from - self.origin, to - self.origin);
+        let flat = |v: Vec3| v - self.axis * v.dot(self.axis);
+        let (_, u0) = flat(a)
+            .length_and_unit()
+            .ok_or_else(|| invalid("the guide point lies on the loft's shared edge"))?;
+        let (length, u1) = flat(r)
+            .length_and_unit()
+            .ok_or_else(|| invalid("the guide rail collapses the loft onto its shared edge"))?;
+        let across = a.dot(u0);
+        if across <= 0.0 || !across.is_finite() {
+            return Err(invalid(
+                "the guide point has no distance across the shared edge",
+            ));
+        }
+        // The same rail frame as the two-anchor turn, with the hinge as its axis. A nonzero
+        // distance from the hinge is sufficient: there is no centroid-sized cutoff here.
+        let mut m = rail_frame(self.axis, u0, self.axis, u1, length / across, fit);
+        let lean = (r - a).dot(self.axis) / across;
+        for (col, e) in m.iter_mut().zip([Vec3::X, Vec3::Y, Vec3::Z]) {
+            *col += self.axis * (lean * e.dot(u0));
+        }
+        if m.iter()
+            .any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite())
+        {
+            return Err(invalid("a loft's shared-edge rail move is not finite"));
+        }
+        Ok(Affine {
+            from: self.origin,
+            to: self.origin,
+            m,
+        })
+    }
+
+    /// Move a single-rail station while fixing the shared edge pointwise. Curves retain their
+    /// degrees, knots and weights. With two or more rails the caller uses their own anchors.
+    ///
+    /// # Errors
+    ///
+    /// Invalid input for non-finite guide points, a non-positive or non-finite size, a guide
+    /// point or target on the hinge (a collapsed station), or an invalid station curve.
+    pub fn move_station(
+        &self,
+        station: &[SectionCurve],
+        pair: (Point3, Point3),
+        fit: RailFit,
+        size: f64,
+    ) -> Result<Vec<SectionCurve>> {
+        if !size.is_finite()
+            || size <= 0.0
+            || [pair.0, pair.1]
+                .iter()
+                .any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite())
+        {
+            return Err(invalid("a loft station held on an edge: a value not finite"));
+        }
+        let map = self.map(pair, fit)?;
+        station
+            .iter()
+            .map(|c| {
+                let plain = plain_of(c)?;
+                let moved = plain.with(plain.points.iter().map(|p| map.apply(*p)).collect());
+                Ok(section_curve(&moved))
+            })
+            .collect()
+    }
+}
+
 /// A station's curves moved so that its points guided by one or two rails land on them, as
 /// [`loft_rails`] moves its stations (module docs): `pairs` holds each guided point with its
 /// rail's point, `middle` is the station's middle (its curves' centroid by length), `dir` the
@@ -1342,6 +1473,8 @@ struct Loft<'a> {
     anchors: Vec<Vec<Anchor>>,
     /// The planes its stations keep ([`side_planes()`]).
     planes: Vec<SidePlane>,
+    /// An exactly shared straight edge, fixed instead of sizing about the middle.
+    shared_edge: Option<SharedRailEdge>,
     size: f64,
     /// One rail, guiding each section at its middle: the stations move with it (module docs).
     centred: bool,
@@ -1528,6 +1661,20 @@ impl<'a> Loft<'a> {
         } else {
             Vec::new()
         };
+        let shared_edge = if rails.len() == 1 {
+            let columns: Vec<Vec<SectionCurve>> = (0..n)
+                .map(|k| {
+                    sections
+                        .iter()
+                        .filter_map(|s| s.get(k))
+                        .map(|(p, _)| section_curve(p))
+                        .collect()
+                })
+                .collect();
+            SharedRailEdge::of(&columns)
+        } else {
+            None
+        };
         let mut loft = Self {
             sections,
             sources,
@@ -1539,6 +1686,7 @@ impl<'a> Loft<'a> {
             normals: Vec::new(),
             anchors: Vec::new(),
             planes,
+            shared_edge,
             size,
             centred: false,
             tolerance,
@@ -1720,9 +1868,10 @@ impl<'a> Loft<'a> {
                 self.opts.leaning_warp,
             )?
         } else {
-            let map = match pairs.as_slice() {
+            let map = match (pairs.as_slice(), self.shared_edge.as_ref()) {
+                (&[pair], Some(edge)) => edge.map(pair, self.opts.fit)?,
                 // nothing to turn or size about: the station moves with the rail
-                &[(from, to)] if self.centred => Affine {
+                (&[(from, to)], _) if self.centred => Affine {
                     from,
                     to,
                     m: [Vec3::X, Vec3::Y, Vec3::Z],
@@ -2758,6 +2907,47 @@ mod tests {
         }
         .curve()
         .unwrap()
+    }
+
+    #[test]
+    fn a_shared_edge_is_exact_and_fixes_the_whole_hinge() {
+        let edge_curve = |offset: f64| SectionCurve {
+            degree: 1,
+            knots: vec![0.0, 0.0, 1.0, 1.0],
+            points: vec![[offset, 0.0, 0.0, 1.0], [offset, 0.0, 5.0, 1.0]],
+        };
+        let edge = edge_curve(0.0);
+        let hinge = SharedRailEdge::of(&[vec![edge.clone(), edge.clone()]])
+            .unwrap_or_else(|| panic!("identical edges must form a hinge"));
+        assert!(SharedRailEdge::of(&[vec![edge.clone(), edge_curve(1e-12)]]).is_none());
+        // Two distinct unchanged lines cannot both be the axis of this station move.
+        assert!(SharedRailEdge::of(&[
+            vec![edge.clone(), edge],
+            vec![edge_curve(1.0), edge_curve(1.0)],
+        ])
+        .is_none());
+        let radial = Vec3::new(3.0_f64.sqrt() * 0.5, 0.5, 0.0);
+        let anchor = radial * (20.0 * 3.0_f64.sqrt());
+        let target = radial * 40.0;
+        for fit in [RailFit::Scale, RailFit::Stretch] {
+            let map = hinge
+                .map((anchor, target), fit)
+                .unwrap_or_else(|e| panic!("{fit:?}: {e}"));
+            for z in [0.0, 2.5, 5.0] {
+                let p = Point3::new(0.0, 0.0, z);
+                assert!(map.apply(p).distance(p) < 1e-12, "{fit:?}, z={z}");
+                let got = map.apply(anchor + Vec3::Z * z);
+                let want = target + Vec3::Z * z;
+                assert!(got.distance(want) < 1e-12, "{fit:?}, z={z}: {got:?}");
+            }
+            // A guide arbitrarily near, but distinct from, the hinge still has a defined map.
+            let near = Point3::new(1e-10, 0.0, 0.0);
+            let target = Point3::new(2e-10, 0.0, 0.0);
+            let map = hinge
+                .map((near, target), fit)
+                .unwrap_or_else(|e| panic!("{fit:?}, near hinge: {e}"));
+            assert!(map.apply(near).distance(target) < 1e-22, "{fit:?}");
+        }
     }
 
     #[test]

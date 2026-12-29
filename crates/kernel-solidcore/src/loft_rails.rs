@@ -5,8 +5,10 @@
 //! there and grows or shrinks about its middle (stretches across to the rail, with
 //! [`RailFit::Stretch`]), shifted along the loft as far as the rail leads or lags; with two it
 //! moves with the first rail, turns with the line between the rails and sizes with their distance
-//! (stretches along that line), leaning to follow the second. A side whose edge lies in one plane
-//! in every section (a half body's face on its symmetry plane) stays in it when a rail lies in
+//! (stretches along that line), leaning to follow the second. A straight edge shared exactly by
+//! the sections is instead held as a hinge by one rail (solidcore's `SharedRailEdge`), keeping
+//! its entire length fixed. A side whose edge lies in one plane in every section (a half body's
+//! face on its symmetry plane) stays in it when a rail lies in
 //! that plane: the station is sized along and across the plane instead of turned, where the
 //! sizes the rails ask keep every such plane (decided from the geometry; else it turns:
 //! solidcore's `loft_side_planes` and `move_rail_station`, #7746). Between two sections in
@@ -492,6 +494,7 @@ fn railed_ending(
         Ok((middle_at(v)?, d))
     };
     let planes = if many { Vec::new() } else { side_planes(sections, rails, size) };
+    let shared_edge = if rails.len() == 1 { shared_edge(sections) } else { None };
     let count = sections.len();
     let names = Names { count, reversed, to_point };
     let mut rails: Vec<Rail> = rails.iter().enumerate().map(|(k, r)| rail(r, sections, tol, k + 1, &names)).collect::<Result<_>>()?;
@@ -590,7 +593,7 @@ fn railed_ending(
                     .iter()
                     .map(|(v, g)| {
                         let (mid, dir) = middle(*v)?;
-                        moved(&g.station, &g.pairs, (mid, about.unwrap_or(dir)), fit, size, &planes)
+                        moved(&g.station, &g.pairs, (mid, about.unwrap_or(dir)), fit, size, &planes, shared_edge.as_ref())
                     })
                     .collect()
             };
@@ -693,6 +696,15 @@ fn side_planes(sections: &[Section], rails: &[Vec<Vec3>], size: f64) -> Vec<soli
     solidcore_ops::sweep::railed::loft_side_planes(&columns, &rails, size)
 }
 
+/// The kernel's exact shared-edge constraint, from the paired section curves. The adapter
+/// passes the curves through; only solidcore decides whether an edge is shared and straight.
+fn shared_edge(sections: &[Section]) -> Option<solidcore_ops::sweep::railed::SharedRailEdge> {
+    let n = sections.first()?.curves.len();
+    let columns: Vec<Vec<solidcore_ops::sweep::LoftCurve>> =
+        (0..n).map(|k| sections.iter().map(|s| s.curves.get(k).map(loft_curve)).collect::<Option<Vec<_>>>()).collect::<Option<_>>()?;
+    solidcore_ops::sweep::railed::SharedRailEdge::of(&columns)
+}
+
 /// `station` moved so that its points guided by one or two rails (`pairs`) land on the rails, by
 /// solidcore (`move_rail_station`), as its own loft along rails moves its stations: turned about
 /// the loft's direction `dir` and sized about the station's middle `middle`, or sized along and
@@ -704,6 +716,7 @@ fn moved(
     fit: RailFit,
     size: f64,
     planes: &[solidcore_ops::sweep::railed::SidePlane],
+    shared_edge: Option<&solidcore_ops::sweep::railed::SharedRailEdge>,
 ) -> Result<Vec<CurveN<4>>> {
     let curves: Vec<solidcore_ops::sweep::LoftCurve> = station.iter().map(loft_curve).collect();
     let pairs: Vec<([f64; 3], [f64; 3])> = pairs.iter().map(|(p, q)| ([p.x, p.y, p.z], [q.x, q.y, q.z])).collect();
@@ -711,9 +724,12 @@ fn moved(
         RailFit::Scale | RailFit::LeaningWarp => solidcore_ops::sweep::railed::RailFit::Scale,
         RailFit::Stretch => solidcore_ops::sweep::railed::RailFit::Stretch,
     };
-    let moved =
+    let moved = if let (&[pair], Some(edge)) = (pairs.as_slice(), shared_edge) {
+        edge.move_station(&curves, pair, fit, size)
+    } else {
         solidcore_ops::sweep::railed::move_rail_station(&curves, &pairs, [middle.x, middle.y, middle.z], [dir.x, dir.y, dir.z], fit, size, planes)
-            .map_err(|e| KernelError::Invalid(format!("loft along guide rails: {e}")))?;
+    }
+    .map_err(|e| KernelError::Invalid(format!("loft along guide rails: {e}")))?;
     Ok(moved.into_iter().map(curve_n).collect())
 }
 
