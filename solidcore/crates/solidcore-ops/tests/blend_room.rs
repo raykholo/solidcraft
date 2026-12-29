@@ -5676,42 +5676,98 @@ fn strip_edges_at_different_heights_are_each_chamfered_over_their_own_length() {
 }
 
 /// Two strips side by side, 2.231 and 2.584 wide, the edge between them and the far edge of the wider
-/// one chamfered 4.136 (tangency-labs/solidcraft#36478, found in review). The first chamfer runs past the end of the
-/// narrower strip, over an edge not picked, which is not built. Taking the wider strip out gives one
-/// flat on the corner of the faces beside it, 7807.838703, where the two chamfers asked leave
-/// 7807.841838 (the section clipped by both): that is refused, the part as it was.
+/// one chamfered 4.136 (SolidCraft #37478). The first chamfer runs past the unpicked edge at
+/// (3, 0). For A = (3, 0), B = the last outline point, C = (0, 3.216), u = unit(A-B),
+/// v = unit(C-B), its plane joins B + d*u to B + d*v. The other's joins C - d*v to
+/// C + (0, d). At d = 4.136 they cross at M = (0.728072252100225, 3.382885425197208),
+/// meet y = 0 at X = (4.097989517748419, 0), and meet x = 0 at Y = (0, 7.352).
+/// The kept section is X, (20, 0), (20, 20), (0, 20), Y, M. Its shoelace area times
+/// 20 is 7807.841837903571, rather than 7807.838703 for one flat replacing both chamfers.
+/// The rounded B printed in the report gives a different volume, also derived from those
+/// two lines. At d = 2 the first contact still lies on AB: the kept section is A,
+/// (20, 0), (20, 20), (0, 20), (0, 5.216), M, B + 2*u, giving 7905.094626270267.
+/// Exchanging x and y preserves these volumes and checks the opposite orientation.
 #[test]
 fn chamfers_past_a_second_strip_are_not_made_one_flat() {
     all_fixes();
-    let block = [
-        (3.0, 0.0),
-        (20.0, 0.0),
-        (20.0, 20.0),
-        (0.0, 20.0),
-        (0.0, 3.216),
-        (0.9172712183041608, 0.7998594619294236),
-    ];
-    let b = prism(&block, 20.0);
-    let before = b.volume(1e-12).unwrap();
-    let edges = [
-        edge_at(&b, [block[5].0, block[5].1, 10.0]),
-        edge_at(&b, [0.0, 3.216, 10.0]),
-    ];
-    let made = blend(
-        &b,
-        Blend::Chamfer,
-        &edges,
-        &[4.136; 2],
-        &[],
-        Corners::Filled,
-    );
-    let left = b.volume(1e-12).unwrap();
-    let want = if made.is_ok() {
-        7_807.841_837_903_571
-    } else {
-        before
-    };
-    assert!((left - want).abs() < 1e-6, "{left} vs {want}: {made:?}");
+    let precise = (0.917_271_218_304_160_8, 0.799_859_461_929_423_6);
+    for (name, corner, distance, want, crease) in [
+        (
+            "precise outline",
+            precise,
+            4.136,
+            7_807.841_837_903_571,
+            (0.728_072_252_100_225, 3.382_885_425_197_208),
+        ),
+        (
+            "rounded outline in report",
+            (0.917, 0.800),
+            4.136,
+            7_807.847_571_521_736,
+            (0.727_836_053_733_365_5, 3.383_291_748_148_570_5),
+        ),
+        (
+            "contact still on adjacent face",
+            precise,
+            2.0,
+            7_905.094_626_270_267,
+            (0.525_696_334_440_667_8, 2.350_145_715_717_2),
+        ),
+    ] {
+        for mirror in [false, true] {
+            let label = format!("{name}, distance {distance}, mirror {mirror}");
+            let point = |(x, y)| if mirror { (y, x) } else { (x, y) };
+            let mut block: Vec<_> = [
+                (3.0, 0.0),
+                (20.0, 0.0),
+                (20.0, 20.0),
+                (0.0, 20.0),
+                (0.0, 3.216),
+                corner,
+            ]
+            .into_iter()
+            .map(point)
+            .collect();
+            if mirror {
+                block.reverse();
+            }
+            let b = prism(&block, 20.0);
+            let mut edges = [corner, (0.0, 3.216)].map(|p| {
+                let (x, y) = point(p);
+                edge_at(&b, [x, y, 10.0])
+            });
+            if mirror {
+                edges.reverse();
+            }
+            let made = blend(
+                &b,
+                Blend::Chamfer,
+                &edges,
+                &[distance; 2],
+                &[],
+                Corners::Filled,
+            )
+            .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            assert_eq!(made.made.len(), 2, "{label}: one flat per picked edge");
+            let left = b
+                .volume(1e-12)
+                .unwrap_or_else(|e| panic!("{label}: volume: {e:?}"));
+            assert!((left - want).abs() < 1e-6, "{label}: {left} vs {want}");
+            let (record, _) = b
+                .to_record()
+                .unwrap_or_else(|e| panic!("{label}: record: {e:?}"));
+            let (x, y) = point(crease);
+            for z in [0.0, 20.0] {
+                assert!(
+                    record.vertices.iter().any(|v| {
+                        (v.point[0] - x).abs() + (v.point[1] - y).abs() + (v.point[2] - z).abs()
+                            < 1e-7
+                    }),
+                    "{label}: missing chamfers' crossing at ({x}, {y}, {z})"
+                );
+            }
+        }
+    }
 }
 
 /// The cylinder of radius `r` about the z axis from height `z` along `up` for `h`, its seam

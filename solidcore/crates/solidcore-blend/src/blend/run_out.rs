@@ -887,7 +887,8 @@ pub fn plan_past_narrow_ends(
 ///
 /// A plan is made only where that construction is the Mitre's: every edge is straight between
 /// flat faces and convex, with only convex edges at its ends ([`straight_wedge`]); its band lies on
-/// its own two faces but a swallowed strip ([`band_on_its_faces`]); no vertex has all its edges picked (a corner the
+/// its own two faces but a swallowed strip ([`band_on_its_faces`]), or a strip's chamfer cuts a
+/// part convex wherever its prism reaches ([`convex_within`]); no vertex has all its edges picked (a corner the
 /// blend closes with a ball or a setback, not a mitre), and no face either (a polygon the bands
 /// can take whole, which the executives size); and two edges whose lines come within
 /// their sections' reaches of each other are joined through picked edges meeting at vertices
@@ -964,12 +965,22 @@ fn plan_swallowed(
     for (i, (w, p)) in wedges.iter().zip(&plans).enumerate() {
         // a strip the band shares with a parallel neighbour's is the neighbour's too: the band
         // need not end on it
-        let skip: Vec<FaceId> = strips
+        let mut skip: Vec<FaceId> = strips
             .iter()
             .filter(|&&(a, c, _)| a == i || c == i)
             .map(|&(_, _, f)| f)
             .collect();
+        // A chamfer's plane continues past a second narrow face's unpicked far edge.
+        // Where the prism touches only convex planar material, its intersection with the
+        // part is exactly what that plane cuts off, even with no contact on the original
+        // face. Keep each picked edge's own plane; removing the strip first would move it.
+        // Rounds still need their contacts: two rounds may roll onto the faces beyond.
+        if kind == RunOutKind::Chamfer && !skip.is_empty() && convex_within(k, b, p, tolerance)? {
+            eprintln!("DIAG strip convex continuation: kind={kind:?} edge={:?} reach={}", w.edge, p.reach);
+            skip.extend(w.faces);
+        }
         if !band_on_its_faces(k, b, w, p.reach, tolerance, &skip)? {
+            eprintln!("DIAG strip contact/end rejected: kind={kind:?} edge={:?} skip={skip:?}", w.edge);
             return Ok(None);
         }
         for v in w.vertices {
@@ -1077,6 +1088,7 @@ pub fn plan_past_overlapping_strips(
             pick_end(k, b, (f0, w.start, -w.along), tolerance)?,
             pick_end(k, b, (f1, w.end, w.along), tolerance)?,
         ) else {
+            eprintln!("DIAG strip pick-end rejected: edge={:?}", w.edge);
             return Ok(None);
         };
         found.push(PickOnLine {
@@ -1565,6 +1577,7 @@ pub fn plan_past_swallowed_strip(
         let inset = reach.min(length * 0.5);
         let along = [inset, length - inset];
         if !holds_contact_line(k, b, w, face, into, along, reach, tolerance)? {
+            eprintln!("DIAG measured strip contact rejected: edge={:?} face={face:?} reach={reach}", w.edge);
             return Ok(None);
         }
         let Some((at, into)) = section.wedge(i) else {

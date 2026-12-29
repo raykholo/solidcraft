@@ -13632,6 +13632,7 @@ fn blend_swallowed_strips(
             strips_then_the_rest(body, asked, kind, options)
         }
     });
+    eprintln!("DIAG measured strip result: {measured:?}");
     let made = match measured {
         Ok(None) | Err(_) if !stopped(&measured) => {
             crate::attempts::run_opt("ops.blend.running_out_strips_side_by_side", || {
@@ -13649,6 +13650,7 @@ fn blend_swallowed_strips(
         }
         measured => measured,
     };
+    eprintln!("DIAG final strip result: {made:?}");
     match made {
         Ok(Some(made)) => Ok(Some(Blended {
             dropped: vec![false; asked.edges.len()],
