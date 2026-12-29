@@ -1,0 +1,1 @@
+offset: Delete Face refuses flat neighbour extensions that cross the part and blind-hole cones whose containment check fails (#29147)
