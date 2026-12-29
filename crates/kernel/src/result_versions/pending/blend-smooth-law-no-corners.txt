@@ -1,0 +1,1 @@
+blend: a smooth variable radius fitted along an open edge gets no corners from rounding or from the edge's knots, and a round refused for its run-on past the edge is tried once more with a shorter one (#42139)
