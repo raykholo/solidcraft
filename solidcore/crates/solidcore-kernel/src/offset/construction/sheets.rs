@@ -1762,8 +1762,9 @@ pub struct CertifiedOffset {
 /// of multiplicity `m` in the base's degree `deg` taken `3 - min(deg - m - 1, 2)` times,
 /// so `G` keeps the normal's continuity) and the inserted `extra` knots (simple). An
 /// interior breakpoint of multiplicity `deg` (the net only `C0` in its parameter) is a
-/// crease unless `smooth` says its joint was proved tangent continuous ([`joint_meets`]):
-/// then the normal is `C0` there and `G` takes it `3` times.
+/// crease unless `smooth` says its joint was proved tangent continuous ([`joint_meets`]), or its
+/// two sides' offsets near enough to meet half way ([`joint_meeting`]): then the normal is `C0`
+/// there, or as good as, and `G` takes it `3` times.
 fn offset_knots(
     breaks: &[f64],
     mults: &[usize],
@@ -1803,6 +1804,111 @@ fn offset_knots(
     }
     k.extend(core::iter::repeat_n(hi, DEGREE + 1));
     Ok(k)
+}
+
+/// How the offsets of the two sides of one of the base's interior breakpoints meet there, `tol`
+/// being the offset's tolerance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Meeting {
+    /// Within `tol / 2` as [`joint_meets`] proves it: the net takes the offset of the side its
+    /// point falls on.
+    Met,
+    /// Not proved so, but within `tol`: the net takes the point half way between the two sides'
+    /// offsets ([`halfway_offset`]), at most `tol / 2` from each.
+    Halfway,
+    /// Farther apart, not proved, or not asked (a knot of another multiplicity than the degree).
+    Apart,
+}
+
+/// How the joint of `ps` at the interior breakpoint `at` meets, its arguments [`joint_meets`]'s.
+///
+/// The one net is certified against the offsets of both sides, so their gap at the joint is an
+/// error it cannot fit away. Where the net takes one side's offset there, the other side has the
+/// whole gap, and [`joint_meets`] holds that to `tol / 2` so that as much is left for the fit.
+/// Where it takes the middle, each side has half the gap, so the gap may be `tol` with as much
+/// left (solidcraft#41656: a fitted patch turns very slightly across one of its own knot lines).
+///
+/// The gap at the angle `theta` between the normals is `2 |d| sin(theta / 2)`: at most `tol`
+/// exactly where `sin(theta / 2) <= h = tol / (2 |d|)`, which for `theta` below a right angle is
+/// `sin theta <= 2 h sqrt(1 - h^2)`. [`joint_meets`] proves `sin theta <= t / (2 sqrt 2 |d|)` for
+/// the tolerance `t` it is given (it bounds the gap for every angle below a right one, so at a
+/// small one it asks `sqrt 2` more than its `t / 2` needs), so it is asked for
+/// `t = 2 sqrt 2 tol sqrt(1 - h^2)`.
+///
+/// # Errors
+///
+/// Those of [`joint_meets`].
+fn joint_meeting(
+    ps: &[Vec<Patch>],
+    along_u: bool,
+    at: usize,
+    d: f64,
+    tol: f64,
+    b: &Binomials,
+) -> Result<Meeting> {
+    if joint_meets(ps, along_u, at, d, tol, b)? {
+        return Ok(Meeting::Met);
+    }
+    let h = 0.5 * tol / d.abs();
+    // (past a right angle, a tolerance wider than the offset is far, the sine says nothing)
+    if !(h.is_finite() && h * h < 0.5) {
+        return Ok(Meeting::Apart);
+    }
+    let asked = 2.0 * core::f64::consts::SQRT_2 * tol * (1.0 - h * h).sqrt();
+    Ok(if joint_meets(ps, along_u, at, d, asked, b)? {
+        Meeting::Halfway
+    } else {
+        Meeting::Apart
+    })
+}
+
+/// For each of the `n` Greville points of the net's knots `k`, the index of the base's span that
+/// starts there, where the point lies on a joint met [`Meeting::Halfway`] (its [`DEGREE`] knots are
+/// all that joint's); `None` for every other point. `joints[i]` is the meeting at `breaks[i + 1]`.
+fn halfway_points(k: &[f64], n: usize, breaks: &[f64], joints: &[Meeting]) -> Vec<Option<usize>> {
+    let span_after = |i: usize| {
+        let knots = k.get(i + 1..=i + DEGREE)?;
+        let x = *knots.first()?;
+        if knots.iter().any(|&y| y != x) {
+            return None;
+        }
+        let at = breaks.iter().position(|&t| t == x)?;
+        let joint = joints.get(at.checked_sub(1)?)?;
+        (*joint == Meeting::Halfway).then_some(at)
+    };
+    (0..n).map(span_after).collect()
+}
+
+/// The point half way between the offsets by `d` of the sides that meet at `(u, v)`: the two spans
+/// either side of the joint in each direction whose `after` names one ([`halfway_points`]), the
+/// span holding the parameter in the other.
+///
+/// # Errors
+///
+/// Those of [`PatchEval::point_and_normal`].
+fn halfway_offset(
+    [ub, vb]: [&[f64]; 2],
+    evals: &[Vec<PatchEval>],
+    [u, v]: [f64; 2],
+    after: [Option<usize>; 2],
+    d: f64,
+) -> Result<Vec3> {
+    let spans = |breaks: &[f64], x: f64, after: Option<usize>| match after {
+        Some(at) => [at.saturating_sub(1), at],
+        None => [span_of(breaks, x); 2],
+    };
+    let mut middle = Vec3::default();
+    for iu in spans(ub, u, after[0]) {
+        for iv in spans(vb, v, after[1]) {
+            let (point, n) = evals
+                .get(iu)
+                .and_then(|r| r.get(iv))
+                .ok_or_else(|| invalid("no patch beside a joint"))?
+                .point_and_normal(u, v)?;
+            middle += (point + n * d) * 0.25;
+        }
+    }
+    Ok(middle)
 }
 
 /// The most pieces [`joint_meets`] splits one joint's edge into.
@@ -3748,14 +3854,17 @@ pub fn sampled_offset(k: &Kernel, s: &Nurb, d: f64, tol: f64) -> Result<(Certifi
 /// Whether the offset of `s` by `d`, sampled to `tol` ([`sampled_offset`]'s net), needs more
 /// knots than its budget ([`RELAX_AFTER_PER_SPAN`]): a runaway fit, which an offset gives a
 /// coarser tolerance before it builds anything ([`certified_offset_within`]). `false` where the
-/// net cannot be made (the offset's own construction then says why).
+/// net cannot be made (the offset's own construction then says why), and for a base with a joint
+/// whose two sides' offsets only meet half way ([`Meeting::Halfway`], #41656): an offset that keeps
+/// that face's exact surface keeps the body's tolerance, as it did while such a net was refused.
 ///
 /// # Errors
 ///
 /// A cancel or an empty fuel tank.
 pub fn offset_fit_runs_away(k: &Kernel, s: &Nurb, d: f64, tol: f64) -> Result<bool> {
     match remembered_sampled_net(k, s, d, tol) {
-        Ok(made) => Ok(made.is_none()),
+        Ok(Some(_)) => Ok(false),
+        Ok(None) => c0_joints_meet(s, d, tol),
         Err(e) if e.is_cancelled() || e.is_out_of_fuel() => Err(e),
         Err(_) => Ok(false),
     }
@@ -4117,21 +4226,23 @@ fn offset_net(
     let (ub, vb, ps) = patches(s)?;
     let evals = patch_evals(&ps);
     // the joints at multiplicity p (q) proved tangent continuous (an exact extension's)
-    let smooth = |mults: &[usize], deg: usize, along_u: bool| -> Result<Vec<bool>> {
+    let meetings = |mults: &[usize], deg: usize, along_u: bool| -> Result<Vec<Meeting>> {
         mults
             .iter()
             .zip(1..)
             .map(|(&m, at)| {
                 if m == deg {
-                    joint_meets(&ps, along_u, at, d, tol, &b)
+                    joint_meeting(&ps, along_u, at, d, tol, &b)
                 } else {
-                    Ok(false)
+                    Ok(Meeting::Apart)
                 }
             })
             .collect()
     };
-    let smooth_u = smooth(&sub_mults, p, true)?;
-    let smooth_v = smooth(&svb_mults, q, false)?;
+    let joints_u = meetings(&sub_mults, p, true)?;
+    let joints_v = meetings(&svb_mults, q, false)?;
+    let smooth_u: Vec<bool> = joints_u.iter().map(|&j| j != Meeting::Apart).collect();
+    let smooth_v: Vec<bool> = joints_v.iter().map(|&j| j != Meeting::Apart).collect();
     // a base closed on itself tangent continuously: its offset is closed so too
     let seams = [seam_meets(s, true, d, tol)?, seam_meets(s, false, d, tol)?];
     // On a smooth order-1 polar cap boundary, the exact offset is one constant point
@@ -4164,6 +4275,8 @@ fn offset_net(
         let gu = greville(&ku);
         let gv = greville(&kv);
         let (nu_g, nv_g) = (gu.len(), gv.len());
+        let halfway_u = halfway_points(&ku, nu_g, &ub, &joints_u);
+        let halfway_v = halfway_points(&kv, nv_g, &vb, &joints_v);
         // the exact offset at the net's Greville points, a row of them per item
         let grid_row = |wk: &Kernel, i: usize| -> Result<Vec<Vec3>> {
             wk.check_cancelled(OP)?;
@@ -4181,8 +4294,14 @@ fn offset_net(
                     };
                     on.then_some(q)
                 });
+                let after = [
+                    halfway_u.get(i).copied().flatten(),
+                    halfway_v.get(j).copied().flatten(),
+                ];
                 let pt = if let Some(q) = clamped {
                     q
+                } else if after != [None, None] {
+                    halfway_offset([&ub, &vb], &evals, [u, v], after, d)?
                 } else {
                     let (point, n) = point_and_normal_in(&ub, &vb, &evals, u, v)?;
                     point + n * d
@@ -7237,6 +7356,89 @@ mod tests {
         .unwrap();
         let made = certified_offset(&Kernel::default(), &s, 2.0, 1e-7).unwrap();
         assert!(made.bound <= 1e-7);
+    }
+
+    /// solidcraft#41656: two quadratic spans meeting at `(0, 10)` at multiplicity 2, the second
+    /// turned by the small angle `e` there, so that the offsets of the two sides by `d` end
+    /// `2 |d| sin(e / 2)` apart (`|d| e` to 1e-11 here). Up to `1 / (2 sqrt 2) = 0.354` of the
+    /// tolerance [`joint_meets`] proves the joint and the net takes one side's end. From there to
+    /// the whole tolerance the net passes half way between the two ends, half the gap from each,
+    /// and is certified against both sides. Past the tolerance the joint is a crease.
+    #[test]
+    fn a_joint_whose_offsets_meet_within_the_tolerance_is_no_crease() {
+        let (d, tol) = (10.0, 1e-3);
+        // the leg after the joint, 5 long, turned down by the angle whose gap is `gap`
+        let turned = |gap: f64, across: bool| {
+            let e = gap / d;
+            let pts = [
+                (-10.0, 0.0),
+                (-5.0, 10.0),
+                (0.0, 10.0),
+                (5.0 * det::cos(e), 10.0 - 5.0 * det::sin(e)),
+                (10.0, 0.0),
+            ];
+            let bent = vec![0., 0., 0., 0.5, 0.5, 1., 1., 1.];
+            let straight = vec![0., 0., 1., 1.];
+            let at = |(x, y): (f64, f64), z: f64| CPoint::new(x, y, z, NOW);
+            if across {
+                let net = [20.0, 0.0]
+                    .iter()
+                    .map(|&z| pts.iter().map(|&p| at(p, z)).collect())
+                    .collect();
+                Nurb::new(net, 1, 2, straight, bent).unwrap()
+            } else {
+                let net = pts
+                    .iter()
+                    .map(|&p| vec![at(p, 0.0), at(p, 20.0)])
+                    .collect();
+                Nurb::new(net, 2, 1, bent, straight).unwrap()
+            }
+        };
+        let k = Kernel::default();
+        for across in [false, true] {
+            for side in [d, -d] {
+                for share in [0.3, 0.5, 0.95] {
+                    let what = format!("across {across}, side {side}, {share} of the tolerance");
+                    let s = turned(share * tol, across);
+                    let met = share < 0.35;
+                    assert_eq!(c0_joints_meet(&s, side, tol).unwrap(), met, "{what}");
+                    let made = certified_offset(&k, &s, side, tol).unwrap();
+                    assert!(made.bound <= tol, "{what}: bound {}", made.bound);
+                    let err = sampled_error(&s, &made.surface, side);
+                    assert!(err <= made.bound * 1.000_001 + 1e-12, "{what}: {err}");
+                    if met {
+                        continue;
+                    }
+                    // at the joint the net is half the gap from each side's own end
+                    let (_, _, ps) = patches(&s).unwrap();
+                    let (gub, gvb, gp) = patches(&made.surface).unwrap();
+                    let (at, ends) = if across {
+                        ([0.3, 0.5], [(0, 0), (0, 1)])
+                    } else {
+                        ([0.5, 0.3], [(0, 0), (1, 0)])
+                    };
+                    let patch = &gp[span_of(&gub, at[0])][span_of(&gvb, at[1])];
+                    let (a, b) = local(patch.range, at[0], at[1]);
+                    let on_net = net_point(patch, a, b);
+                    for (iu, iv) in ends {
+                        let (p, n) = PatchEval::of(&ps[iu][iv])
+                            .point_and_normal(at[0], at[1])
+                            .unwrap();
+                        let off = (on_net - (p + n * side)).length();
+                        assert!(
+                            (off - 0.5 * share * tol).abs() <= 1e-9,
+                            "{what}: {off} from a side"
+                        );
+                    }
+                }
+                let s = turned(1.05 * tol, across);
+                let err = certified_offset(&k, &s, side, tol).unwrap_err();
+                assert!(
+                    matches!(err, SolidError::InvalidInput { reason, .. } if reason.starts_with("a crease")),
+                    "across {across}, side {side}: {err:?}"
+                );
+            }
+        }
     }
 
     #[test]
