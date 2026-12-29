@@ -1940,6 +1940,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                     _ => {}
                 }
                 if collapses {
+                    eprintln!(
+                        "DIAG overlap-below-split pe1={pe1:?} pe2={pe2:?} overlap1=[{t11:e},{t12:e}] overlap2=[{t21:e},{t22:e}] edge1={:?} edge2={:?} tolerance={:e}",
+                        self.proto_edge(pe1).map(|e| (e.xsect_interval(), e.raw_tolerance())),
+                        self.proto_edge(pe2).map(|e| (e.xsect_interval(), e.raw_tolerance())),
+                        self.raw_tolerance(),
+                    );
                     return Err(SolidError::topology(
                         OP_SPLIT_INT,
                         TopologyFailure::OverlapBelowSplitResolution,

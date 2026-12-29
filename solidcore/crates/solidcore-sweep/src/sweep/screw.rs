@@ -2569,6 +2569,86 @@ mod tests {
     }
 
     #[test]
+    fn a_screw_wall_touches_a_cylindrical_sector_along_one_helix_per_turn() {
+        use crate::kernel::{ContactReading, ContactReadings};
+        use crate::surface::surface::p2::TsectCurveType;
+
+        let mut k = Kernel::default();
+        // The issue's x=2.5 side swept from z=2, touching r=2.5 at y=0:
+        // C(t)=(2.5 cos(t), 2.5 sin(t), 2+2t/pi). The sector 90..270 degrees
+        // contains one piece per turn, with midpoints (-2.5,0,4) and (-2.5,0,8).
+        let tolerance = 4e-4;
+        let profile = Curve::from(
+            Line::create_line_segment(
+                3,
+                Point3::new(2.5, -0.5, 2.0),
+                Point3::new(2.5, 0.5, 2.0),
+                None,
+            )
+            .unwrap(),
+        );
+        let m = screw_of(Point3::ZERO, Vec3::Z, 4.0, 2.0, tolerance).unwrap();
+        let stations = Stations::new(0.0, 2.0 * TAU, 64);
+        let motion = ScrewMotion::new(Point3::ZERO, Vec3::Z, 4.0, None).unwrap();
+        let definition = ProceduralSweep::create(
+            &bspline_of(&profile).unwrap(),
+            motion,
+            &stations.t,
+            &vec![stations.half; stations.spans()],
+        )
+        .unwrap();
+        let net = screw_wall(&m, &nurbs_of(&profile).unwrap(), &[stations]).unwrap();
+        let mut wall = Surface::from(net);
+        wall.set_sweep_definition(definition);
+        let domain = wall.natural_uv_domain_with_nurb(&k).unwrap();
+        let cylinder = Surface::from(Cone::new_cylinder_bounded(
+            Point3::ZERO,
+            Vec3::X,
+            Vec3::Y,
+            2.5,
+            0.0,
+            360.0,
+            12.0,
+            false,
+            false,
+            false,
+        ));
+        let mut sector = cylinder.natural_uv_domain_with_nurb(&k).unwrap();
+        let span = sector.max.x - sector.min.x;
+        sector.max.x = sector.min.x + 0.75 * span;
+        sector.min.x += 0.25 * span;
+        for wall_first in [true, false] {
+            k.set_contact_readings(ContactReadings::by(ContactReading::Exact));
+            let (a, ad, b, bd) = if wall_first {
+                (&wall, &domain, &cylinder, &sector)
+            } else {
+                (&cylinder, &sector, &wall, &domain)
+            };
+            let section = a
+                .global_surface_intersect(&k, ad, b, bd, [true; 2], Some(tolerance), None)
+                .unwrap_or_else(|e| panic!("wall first {wall_first}: {e:?}"));
+            assert!(k.contact_readings().gave_exact(), "wall first {wall_first}");
+            assert_eq!(section.curves_3d.len(), 2, "wall first {wall_first}");
+            assert!(section.curve_types.iter().all(|t| *t == TsectCurveType::Tangent));
+            let mut heights = Vec::new();
+            for curve in &section.curves_3d {
+                let p = curve
+                    .evaluate_point(&k, curve.natural_interval().evaluate(0.5))
+                    .unwrap_or_else(|e| panic!("wall first {wall_first}: {e:?}"));
+                assert!((p.x + 2.5).abs() < 1e-10 && p.y.abs() < 1e-10, "{p:?}");
+                heights.push(p.z);
+            }
+            heights.sort_by(f64::total_cmp);
+            for (height, expected) in heights.iter().zip([4.0, 8.0]) {
+                assert!(
+                    (height - expected).abs() < 1e-10,
+                    "wall first {wall_first}: {heights:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn screw_section_follows_the_cylinder_extension_in_both_orders() {
         use crate::math::Point2;
         use crate::surface::cone::Cone;

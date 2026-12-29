@@ -12,13 +12,15 @@
 //!
 //! The cases taken: a screw sweep (live, or its label) longer than a half-turn piece with no radial
 //! law (a law moves the profile off its radius as it turns), a cylinder whose axis is the
-//! screw's within a thousandth of `tolerance` over the wall's reach, whose face and surface go
+//! screw's within a thousandth of `tolerance` over the wall's reach, whose surface goes
 //! round the whole turn, and a profile that either crosses the radius inside its spans, each
 //! crossing simple and at an angle (straight spans in closed form, curved ones isolated in
 //! Bernstein form, [`curve_crossings`]), or stays strictly away from it (certified on the net's
 //! own control grid, not on the label's profile). Where that fails, and on a shorter wall, a
 //! profile that only touches the radius ([`touch`]): the contact is the one iso curve at its
-//! farthest or nearest point, a tangent curve. Anything else is `None`, and the general
+//! farthest or nearest point, a tangent curve. Such a contact also takes a cylindrical face
+//! covering only an angular sector: the same iso curve, cut at both sector bounds. Ordinary
+//! crossings keep the full-turn face requirement. Anything else is `None`, and the general
 //! intersection runs as before.
 //!
 //! Deviations: none (no upstream counterpart). No recursion; the work is bounded: the roots in
@@ -318,15 +320,19 @@ pub(crate) fn intersect(
     let (h_lo, h_hi, sector) =
         if let Some((lo, hi)) = face_heights(k, other, other_domain, c_origin, c_axis, cylinder)? {
             (lo, hi, None)
-        } else if normal {
+        } else {
             let Some((heights, sector)) =
                 partial_cylinder_face(k, other, other_domain, c_origin, c_axis, cylinder)?
             else {
                 return Ok(None);
             };
+            if !normal {
+                eprintln!(
+                    "DIAG screw-sector candidate radius={radius:e} exact={} wall={domain:?} cylinder={other_domain:?} heights={heights:?}",
+                    k.contact_readings().takes_exact(),
+                );
+            }
             (heights.0, heights.1, Some(sector))
-        } else {
-            return Ok(None);
         };
     // Which of the face's parameters is the profile's: (w, t) is (u, v), or (v, u) swapped.
     let (a, b, swapped) = sweep.definition_map();
@@ -353,6 +359,9 @@ pub(crate) fn intersect(
     } else {
         curve_crossings(profile, o, k_axis, radius, w_lo, w_hi, tolerance)?
     };
+    if sector.is_some() && !normal {
+        eprintln!("DIAG screw-sector roots radius={radius:e} profile=[{w_lo:e},{w_hi:e}] crossings={ws:?}");
+    }
     let (ws, touches) = match ws {
         Some(ws) => (ws, false),
         None if normal || !k.contact_readings().takes_exact() => return Ok(None),
@@ -364,6 +373,16 @@ pub(crate) fn intersect(
             None => return Ok(None),
         },
     };
+    if sector.is_some() && !normal {
+        eprintln!("DIAG screw-sector contact radius={radius:e} tangent={touches} parameters={ws:?}");
+    }
+    // A screw's cylindrical walls are trimmed to half-turn faces, though their support is a
+    // full cylinder. A tangent iso curve is the same contact on each such face; the sector
+    // bounds below clip it before curve-on-face classification trims it to the helical rails.
+    // Keep ordinary crossings on partial faces on their existing general-intersection path.
+    if sector.is_some() && !normal && !touches {
+        return Ok(None);
+    }
     let roots: Vec<f64> = ws.iter().map(|&w| (w - a[0]) / b[0]).collect();
     // No crossing found: certify directly on the NURBS net's control grid that every point of the
     // wall over `p_ivl` stays strictly away from the cylinder's radius, and return empty without
@@ -599,6 +618,12 @@ pub(crate) fn intersect(
                 };
                 uv = Some(trim);
                 deviation = deviation.max(physical);
+            }
+            if sector.is_some() && !normal && touches {
+                eprintln!(
+                    "DIAG screw-sector rail radius={radius:e} profile={p0:e} turn=[{qa:e},{qb:e}] curve={:?} deviation={deviation:e}",
+                    curve_3d.natural_interval(),
+                );
             }
             result.curves_3d.push(curve_3d);
             result.curve_types.push(if touches {

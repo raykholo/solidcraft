@@ -1329,6 +1329,113 @@ fn screw_prisms_sharing_their_walls_are_cut_not_refused() {
     }
 }
 
+/// The seven tools in the sequential screw-box construction: both end boxes, the two
+/// horizontal face sweeps, then the sections through y=0 and the outer vertical corners.
+/// Reflecting y also reverses the screw axis and pitch, keeping its rise along +z.
+fn cut_screw_box_tunnel(scale: f64, hand: f64) -> Body {
+    use solidcore_ops::boolean::BooleanOp;
+
+    let case = format!("scale {scale}, hand {hand}");
+    let sweep = |points: &[[f64; 3]]| {
+        let points: Vec<[f64; 3]> = points
+            .iter()
+            .map(|&[x, y, z]| [scale * x, hand * scale * y, scale * z])
+            .collect();
+        screw_sweep(
+            &polygon(&points),
+            [0.0; 3],
+            [0.0, 0.0, hand],
+            hand * 4.0 * scale,
+            2.0,
+            None,
+            (4e-4 * scale).clamp(1e-6, 1e-2),
+        )
+        .unwrap_or_else(|e| panic!("{case}: screw {points:?}: {e:?}"))
+    };
+    let mut tools = Vec::new();
+    for z in [2.0, 10.0] {
+        tools.push(
+            make_box([2.5 * scale, -0.5 * scale, z * scale], [scale; 3])
+                .unwrap_or_else(|e| panic!("{case}: box at z={z}: {e:?}")),
+        );
+    }
+    for z in [2.0, 3.0] {
+        tools.push(sweep(&[
+            [2.5, -0.5, z],
+            [3.5, -0.5, z],
+            [3.5, 0.5, z],
+            [2.5, 0.5, z],
+        ]));
+    }
+    // The +/- corner rays are y=+/-x/7. Their radial intervals are exactly
+    // [(5/7)*sqrt(12.5), sqrt(12.5)], as in the report's rotated section planes.
+    for slope in [0.0, -1.0 / 7.0, 1.0 / 7.0] {
+        tools.push(sweep(&[
+            [2.5, 2.5 * slope, 2.0],
+            [3.5, 3.5 * slope, 2.0],
+            [3.5, 3.5 * slope, 3.0],
+            [2.5, 2.5 * slope, 3.0],
+        ]));
+    }
+    let mut rod = solidcore_ops::make_cylinder([0.0; 3], 5.0 * scale, 20.0 * scale)
+        .unwrap_or_else(|e| panic!("{case}: rod: {e:?}"));
+    for (i, tool) in tools.into_iter().enumerate() {
+        eprintln!("DIAG tunnel {case} cut={i}");
+        rod = settled(&rod, &tool, BooleanOp::Subtract)
+            .unwrap_or_else(|e| panic!("{case}: cut {i}: {e:?}"))
+            .unwrap_or_else(|| panic!("{case}: cut {i} removed the rod"));
+    }
+    rod
+}
+
+/// #23538: the seven sequential cuts must leave the same sealed tunnel at every scale.
+/// The x=2.5 and x=3.5 sides of the horizontal sweeps touch the radial sweep's cylinders
+/// along helices; these are tangent contacts, not coincident helicoid faces.
+#[test]
+fn a_screw_box_tunnel_cut_in_seven_steps_scales_and_reflects() {
+    rig_fixes();
+    // In cylindrical coordinates the box covers [-beta,beta] for 2.5<=r<=3.5,
+    // split into [-beta,-alpha] and [alpha,beta] for 3.5<r<=c=sqrt(12.5).
+    // beta=acos(2.5/r) up to sqrt(6.5), then asin(0.5/r); alpha=acos(3.5/r).
+    // The screw (4*pi radians, rise 8) gives angular-height area
+    // A(r)=18*beta+4*pi, less 8*alpha^2/pi beyond r=3.5 (both end wedges).
+    // Thus V_removed=9*G+12.5*pi-8*J/pi, with
+    // G=2*integral(r*beta dr)=12.5*atan(1/7)-0.75,
+    // J=integral_3.5^c(r*alpha^2 dr)
+    //  =6.25*atan(1/7)^2-1.75*atan(1/7)-12.25*ln(3.5/c).
+    // The remaining volume is 500*pi-V_removed = 1522.316218922409, times scale^3.
+    let angle = det::atan(1.0 / 7.0);
+    let g = 12.5 * angle - 0.75;
+    let j = 6.25 * angle * angle - 1.75 * angle - 12.25 * det::ln(3.5 / 12.5_f64.sqrt());
+    let expected = 500.0 * PI - (9.0 * g + 12.5 * PI - 8.0 * j / PI);
+    for (scale, hand) in [
+        (0.5, 1.0),
+        (1.0, 1.0),
+        (2.0, 1.0),
+        (5.0, 1.0),
+        (10.0, 1.0),
+        (100.0, 1.0), // The neighbouring case reported to build already.
+        (1.0, -1.0),
+    ] {
+        let case = format!("scale {scale}, hand {hand}");
+        let rod = cut_screw_box_tunnel(scale, hand);
+        let volume = rod.volume(1e-10).unwrap_or_else(|e| panic!("{case}: volume: {e:?}"));
+        let normalized = volume / (scale * scale * scale);
+        assert!(
+            rel(normalized, expected) < 1e-6,
+            "{case}: volume/scale^3 {normalized}, expected {expected}"
+        );
+        let report = rod
+            .check(CheckLevel::Geometry)
+            .unwrap_or_else(|e| panic!("{case}: check: {e:?}"));
+        assert!(report.is_valid(), "{case}: {report}");
+        let (mut k, brep) = common::kernel_copy(&rod);
+        let shells = solidcore::topology::brep::p1::shells(&mut k, &brep, None)
+            .unwrap_or_else(|e| panic!("{case}: shells: {e:?}"));
+        assert_eq!(shells.len(), 2, "{case}: the rod and its sealed cavity");
+    }
+}
+
 /// #22577: a thread's V along a whole rod, pitch 1.25 at SolidCraft's tolerance (a
 /// ten-thousandth of the pitch). 1000 turns are within the turns' bound but take more spans
 /// than the kernel allows (eight a half turn at this tolerance), and the refusal is the
