@@ -5531,6 +5531,167 @@ fn check_cut_across_closed_groove(vertical: bool, reflected: bool, bottom: f64, 
     }
 }
 
+/// #39221: a slice over 0.5 < y < 4 contains the groove's first tip end.
+/// The 10 * 6 * 3 blank loses S * 4, where S = (0.4 + 0.4) * 3² / 2
+/// = 3.6 mm². The slice removes 10 * 3 * 3.5 - S * 3 = 94.2 mm³,
+/// leaving 165.6 - 94.2 = 71.4 mm³ in two solids. Intersection keeps
+/// 94.2 mm³; reverse subtraction keeps S * 3 = 10.8 mm³ of the V.
+/// A 1-mm-wide bar fills area integral(min(0.8 z, 1), z = 0..3)
+/// = 0.8 * 1.25² / 2 + 1 * 1.75 = 2.375 mm² per mm of overlap.
+/// A deeper slice is a preservation control with the same cut volume. Moving
+/// the slice edge to y = 1 also checks contact exactly at the groove's end.
+/// At exact bottom contact the tip imprint is a slit in the bottom face while
+/// the first closed end lies inside the slice; both sides must keep their uses.
+#[test]
+fn a_slice_containing_one_closed_groove_end_keeps_every_face_use() {
+    all_fixes();
+    for (turned, reflected) in [(false, false), (true, true)] {
+        for start in [0.5, 1.0] {
+            check_slice_over_closed_groove([start, 4.0], turned, reflected);
+        }
+    }
+}
+
+/// #39221: the slice over 0.5 < y < 5.5 removes the whole four-mm groove.
+/// S = (0.4 + 0.4) * 3² / 2 = 3.6 mm² and V = 180 - 4 S = 165.6 mm³.
+/// It takes 10 * 3 * 5 - 4 S = 135.6 mm³, leaving two plain half-mm
+/// blocks, 15 mm³ each. Intersection keeps 135.6 and reverse subtraction
+/// keeps 4 S = 14.4 mm³. A one-mm bar fills 2.375 * 4 = 9.5 mm³
+/// (the integral in the preceding test), giving a union of 175.1 mm³.
+/// Reflection and turning preserve each volume. The deeper slice already
+/// worked; [1, 5] checks both slice edges exactly at the groove ends.
+/// With both ends inside the slice, the bottom holds the whole tip imprint as
+/// an interior slit; retaining its uses must not remove either end wall.
+#[test]
+fn a_slice_containing_both_closed_groove_ends_leaves_plain_blocks() {
+    all_fixes();
+    for (turned, reflected) in [(false, false), (true, true)] {
+        for span in [[0.5, 5.5], [1.0, 5.0]] {
+            check_slice_over_closed_groove(span, turned, reflected);
+        }
+    }
+}
+
+fn check_slice_over_closed_groove([start, end]: [f64; 2], turned: bool, reflected: bool) {
+    let at = |[x, y, z]: [f64; 3]| {
+        let y = if reflected { -y } else { y };
+        if turned {
+            [x + 7.0, -z + 11.0, y - 2.0]
+        } else {
+            [x, y, z]
+        }
+    };
+    let sized = |[x, y, z]: [f64; 3], [dx, dy, dz]: [f64; 3]| {
+        let corner = at([x, if reflected { y + dy } else { y }, z]);
+        if turned {
+            make_box([corner[0], corner[1] - dz, corner[2]], [dx, dz, dy]).unwrap()
+        } else {
+            make_box(corner, [dx, dy, dz]).unwrap()
+        }
+    };
+    let corners = [[0.0, 1.0, 0.0], [2.0, 1.0, 5.0], [-2.0, 1.0, 5.0]];
+    let outline = [(0, 1), (1, 2), (2, 0)].map(|(a, b)| Curve::Line {
+        start: at(corners[a]),
+        end: at(corners[b]),
+    });
+    // Transform a direction separately: the points above include a translation.
+    let y_direction = if reflected { -1.0 } else { 1.0 };
+    let direction = if turned {
+        [0.0, 0.0, y_direction]
+    } else {
+        [0.0, y_direction, 0.0]
+    };
+    let vee = extrude(
+        &outline,
+        direction,
+        4.0,
+        0.0,
+        DraftCorner::Curvature,
+        true,
+    )
+    .unwrap();
+    let grooved = boolean(
+        sized([-5.0, 0.0, 0.0], [10.0, 6.0, 3.0]),
+        vee,
+        BooleanOp::Subtract,
+    )
+    .unwrap()
+    .unwrap();
+    let area = (0.4_f64 + 0.4) * 3.0 * 3.0 / 2.0;
+    let initial = 10.0 * 6.0 * 3.0 - area * 4.0;
+    let overlap = end.min(5.0) - start.max(1.0);
+    let removed = 10.0 * 3.0 * (end - start) - area * overlap;
+    let grade = |what: &str, body: &Body, solids, want| {
+        let case = format!("{what}: span={start}..{end} turned={turned} reflected={reflected}");
+        let report = body.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{case}:\n{}", report.text);
+        assert_eq!(body.solid_count().unwrap(), solids, "{case}");
+        assert!(near(volume(body), want), "{case}: {} vs {want}", volume(body));
+    };
+    grade("grooved", &grooved, 1, initial);
+    for tripped in [false, true] {
+        let operand = if tripped {
+            round_tripped(&grooved)
+        } else {
+            grooved.copy().unwrap()
+        };
+        let case =
+            format!("span={start}..{end} turned={turned} reflected={reflected} record={tripped}");
+        eprintln!("ROW {case}");
+        let slice = |bottom: f64| sized([-5.0, start, bottom], [10.0, end - start, 3.0 - bottom]);
+        // Preservation control first: running below the bottom removes the same material.
+        for bottom in [-1.0, 0.0] {
+            eprintln!("ROW {case} subtract bottom={bottom}");
+            let cut = boolean(operand.copy().unwrap(), slice(bottom), BooleanOp::Subtract)
+                .unwrap_or_else(|error| panic!("{case} subtract bottom={bottom}: {error:?}"))
+                .unwrap();
+            grade("cut", &cut, 2, initial - removed);
+            grade("cut as record", &round_tripped(&cut), 2, initial - removed);
+        }
+        let common_solids = if start >= 1.0 && end <= 5.0 { 2 } else { 1 };
+        for swapped in [false, true] {
+            let (primary, other) = if swapped {
+                (slice(0.0), operand.copy().unwrap())
+            } else {
+                (operand.copy().unwrap(), slice(0.0))
+            };
+            eprintln!("ROW {case} intersect swapped={swapped}");
+            let common = boolean(primary, other, BooleanOp::Intersect)
+                .unwrap_or_else(|error| panic!("{case} intersect swapped={swapped}: {error:?}"))
+                .unwrap();
+            grade("intersect", &common, common_solids, removed);
+            grade(
+                "intersect as record",
+                &round_tripped(&common),
+                common_solids,
+                removed,
+            );
+        }
+        eprintln!("ROW {case} reverse subtract");
+        let reverse = boolean(slice(0.0), operand.copy().unwrap(), BooleanOp::Subtract)
+            .unwrap_or_else(|error| panic!("{case} reverse subtract: {error:?}"))
+            .unwrap();
+        grade("reverse cut", &reverse, 1, area * overlap);
+        grade("reverse as record", &round_tripped(&reverse), 1, area * overlap);
+        for swapped in [false, true] {
+            let bar = sized([-0.5, start, 0.0], [1.0, end - start, 3.0]);
+            let (primary, other) = if swapped {
+                (bar, operand.copy().unwrap())
+            } else {
+                (operand.copy().unwrap(), bar)
+            };
+            eprintln!("ROW {case} union swapped={swapped}");
+            let joined = boolean(primary, other, BooleanOp::Union)
+                .unwrap_or_else(|error| panic!("{case} union swapped={swapped}: {error:?}"))
+                .unwrap();
+            let filled_area = 0.8 * 1.25 * 1.25 / 2.0 + 1.75;
+            let want = initial + filled_area * overlap;
+            grade("bar union", &joined, 1, want);
+            grade("union as record", &round_tripped(&joined), 1, want);
+        }
+    }
+}
+
 /// #39221, filling a closed groove from below. At height z the triangular cutter
 /// is (4.6843241 + 6.1666894) z / 2.9685467 wide. Up to the block's height
 /// h = 2.1203905 its area is A = (4.6843241 + 6.1666894) h² / (2 * 2.9685467).

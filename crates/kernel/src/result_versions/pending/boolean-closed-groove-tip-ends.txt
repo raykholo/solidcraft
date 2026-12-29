@@ -1,0 +1,1 @@
+boolean: contact-edge transfers retain both sides of a certified planar slit when a cut contains a closed groove tip end, preserving the wall and bottom incidences (#39221)

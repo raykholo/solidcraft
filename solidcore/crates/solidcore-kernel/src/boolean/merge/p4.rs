@@ -1932,6 +1932,78 @@ fn material_side(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<Option<(bool, Ve
     Ok((first != second).then_some((!first, normal)))
 }
 
+// Temporary native diagnostics. Only immutable arena reads; no cached topology walks.
+macro_rules! groove_probe {
+    ($($arg:tt)*) => {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(), $($arg)*);
+        }
+    };
+}
+
+fn groove_probe_faces(
+    stage: &str,
+    operation: BooleanOperation,
+    primary: &Brep,
+    other: &Brep,
+    faces: &Faces,
+) {
+    #[cfg(target_arch = "wasm32")]
+    let _ = (stage, operation, primary, other, faces);
+    #[cfg(not(target_arch = "wasm32"))]
+    for (side, b, keep, delete) in [
+        ("primary", primary, &faces.keep, &faces.delete),
+        ("other", other, &faces.other_keep, &faces.other_delete),
+    ] {
+        groove_probe!("GROOVE stage={stage} op={operation:?} side={side} keep={keep:?} delete={delete:?}");
+        for (id, f) in b.faces().iter() {
+            groove_probe!(
+                "FACE {id:?} listed={} keep={} delete={} fu={:?} kind={:?} zone={}",
+                b.face_list().contains(&id), keep.contains(&id), delete.contains(&id),
+                f.faceuse, f.surface.as_ref().map(|s| std::mem::discriminant(s.kind())),
+                f.tolerance,
+            );
+        }
+        for (id, fu) in b.faceuses().iter() {
+            groove_probe!("FU {id:?} {fu:?}");
+            if let Some(shell) = fu.shell {
+                groove_probe!("SHELL {shell:?} {:?}", b.shell(shell));
+            }
+        }
+        for (id, loop_record) in b.loops().iter() {
+            groove_probe!("LOOP {id:?} {loop_record:?}");
+        }
+        for (id, lu) in b.loopuses().iter() {
+            groove_probe!("LU {id:?} {lu:?}");
+        }
+        for (id, e) in b.edges().iter() {
+            groove_probe!(
+                "EDGE {id:?} listed={} ends={:?} uses={:?} interval={:?} zone={}",
+                b.edge_list().contains(&id), edge::start_end_vertices(b, id),
+                e.edgeuses, e.interval, e.tolerance,
+            );
+        }
+        for (id, e) in b.edgeuses().iter() {
+            groove_probe!(
+                "EU {id:?} edge={:?} owner={:?} cw={:?} ccw={:?} vu={:?} orientation={:?} mate={:?} radial={:?}",
+                e.edge, e.owner, e.cw, e.ccw, e.vertexuse, e.orientation,
+                eu::mate(b, id), eu::radial(b, id),
+            );
+        }
+        for (id, v) in b.vertices().iter() {
+            groove_probe!("VERTEX {id:?} {v:?}");
+        }
+        for (id, vu) in b.vertexuses().iter() {
+            groove_probe!("VU {id:?} {vu:?}");
+        }
+        for (id, region) in b.regions().iter() {
+            groove_probe!("REGION {id:?} {region:?}");
+        }
+    }
+}
+
 // One direction of the common-edge face classification. Coincidence is always
 // recorded primary-to-other, including when reached from an other edge use.
 fn classify_edge_faces(
@@ -1969,6 +2041,7 @@ fn classify_edge_faces(
              uses lie outside a face",
         )?;
         let source_marked = source_marks.is_marked(source_k, Entity::Face(source_face), mark);
+        groove_probe!("VISIT reverse={reverse} face={source_face:?} eu={edgeuse:?} marked={source_marked}");
         if source_marked
             && (operation != BooleanOperation::Difference || state.intersection_loop_closed)
         {
@@ -2077,6 +2150,9 @@ fn classify_edge_faces(
                 None,
             ))?
         };
+        groove_probe!(
+            "SECTOR reverse={reverse} edge={edge_id:?} other={other_edge:?} eu={edgeuse:?} face={source_face:?} marked={source_marked} sector={sector:?}"
+        );
         let Some(sector) = sector else {
             // A missing sector alone does not prove that a union or a closed cut
             // is invalid. Only an open difference needs this early cut refusal.
@@ -2361,6 +2437,7 @@ fn classify_edge_faces(
             if modified {
                 return Ok(false);
             }
+            groove_probe!("COINCIDENT primary={pf:?} other={of:?} same_side={same_side} non_solid={non_solid} keep={keep:?} compatible={compatible:?}/{other_compatible:?} modified={modified}");
             let source_paired = if reverse {
                 other_compatible.contains(&of)
             } else {
@@ -2533,6 +2610,7 @@ fn classify_edge_faces(
                         state.against.unproved.push(set);
                     }
                 }
+                groove_probe!("FLOOD reverse={reverse} seed={source_face:?} found={found:?} region={r:?} keep={keep} collected={collected:?}");
                 match (reverse, keep) {
                     (false, true) => faces.keep.extend(collected),
                     (false, false) => faces.delete.extend(collected),
@@ -3857,6 +3935,7 @@ fn classify_remaining(
                     crate::math::EFF_ZERO,
                     true,
                 ))?;
+                groove_probe!("POINT reverse={reverse} face={f:?} edge={edge_id:?} point={point:?} class={located:?}");
                 let Some(classification) = located else {
                     continue;
                 };
@@ -4702,6 +4781,7 @@ fn make_other_faces(
         } else {
             MadeFaceuse::default()
         };
+        groove_probe!("COPY other={f:?} original={original:?} made={:?} old_region={:?} new_region={:?}", made.faces, made.old_region, made.new_region);
         if !preclassified.is_empty() && !all_opaque {
             copied_faces.extend(made.faces.iter().copied());
             let regions_after = bp::regions(primary, None)?.len();
@@ -5218,6 +5298,7 @@ fn editing_stages(
     let primary_adjacent_solids = adjacent_solid_regions(primary, false, intersector)?;
     let other_adjacent_solids = adjacent_solid_regions(other, true, intersector)?;
     let marks = (lock.mark_type1(), lock.mark_type2());
+    groove_probe_faces("intersected", operation, primary, other, faces);
     let mut settled = false;
     for _ in 0..10 {
         for &f in faces.keep.iter().chain(&faces.delete) {
@@ -5255,6 +5336,8 @@ fn editing_stages(
             }
         }
         refresh_common(intersector, primary, other, state)?;
+        groove_probe!("COMMON closed={} primary={:?} other={:?}", state.intersection_loop_closed, state.edges, state.other_edges);
+        groove_probe_faces("common", operation, primary, other, faces);
         if matches!(
             operation,
             BooleanOperation::Union | BooleanOperation::Difference | BooleanOperation::Intersection
@@ -5330,17 +5413,21 @@ fn editing_stages(
     } else {
         proofs.first().map(|p| p.conflict)
     };
+    groove_probe_faces("edge-classes", operation, primary, other, faces);
     resolve_tangent_patches(kernels, state, faces, marks);
     let candidates = classify_remaining(kernels, primary, other, state, operation, marks, faces)?;
+    groove_probe_faces("remaining", operation, primary, other, faces);
     if ((solid_operands && manifold) || touching_operands)
         && !options.cookie_cutter
         && !options.imprint_and_classify_faces
     {
         decide_live_faces(kernels, primary, other, operation, faces, &candidates)?;
     }
+    groove_probe_faces("live", operation, primary, other, faces);
     if operation != BooleanOperation::ExtractSeparate {
         repair_lists(primary, other, operation, faces)?;
     }
+    groove_probe_faces("selected", operation, primary, other, faces);
     if operation == BooleanOperation::ImprintClassify || options.imprint_and_classify_faces {
         label_classification(state, intersector, faces, attributes)?;
         return Ok(true);
@@ -5415,6 +5502,7 @@ fn editing_stages(
             faces,
         )?;
     }
+    groove_probe_faces("copied", operation, primary, other, faces);
     let infinite_current = update_infinite(primary, intersector, attributes)?;
     if operation == BooleanOperation::Intersection {
         let (edges, _) = intersector.common_edges(primary, other)?;
@@ -5443,6 +5531,7 @@ fn editing_stages(
         &faces.delete,
         Some(&keep_wires),
     )?;
+    groove_probe_faces("deleted", operation, primary, other, faces);
     for r in bp::regions(primary, None)? {
         if let Some(data) = merge_data(
             attributes,
@@ -5555,6 +5644,7 @@ fn editing_stages(
     {
         intersector.post_process(kernels, primary, attributes, state, false)?;
     }
+    groove_probe_faces("finished", operation, primary, other, faces);
     for leak in &leaks {
         if !leak_stays_solid(primary, leak)? {
             return Err(Failure::new(
