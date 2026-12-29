@@ -1,0 +1,3 @@
+solidcraft-engine a_single_rail_leaves_a_shared_profile_edge_in_place
+solidcore-ops a_single_rail_keeps_the_rectangles_shared_edge
+solidcore-sweep a_shared_edge_is_exact_and_fixes_the_whole_hinge
