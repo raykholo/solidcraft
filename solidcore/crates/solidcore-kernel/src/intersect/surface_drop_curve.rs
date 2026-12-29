@@ -81,6 +81,9 @@
 //!   leaves the surface there and the start is skipped, as an empty step-off drop of
 //!   a several-solution start is; upstream's global solve ignores the bound, so it
 //!   always had a candidate. An empty drop not proved so stays the error.
+//! - **On-surface interval middle.** Its midpoint must intersect the surface within
+//!   the approximation tolerance. A normal foot alone (`Normalize`) can be on the
+//!   opposite side of the surface, arbitrarily far from the curve.
 //! - **Breaks of a curve near the surface (#36885).** Upstream takes the 1 % of the
 //!   curve length within which it searches for projected boundary crossings as their
 //!   accuracy, too, so a curve running along a boundary nearer than that breaks where
@@ -1520,13 +1523,20 @@ impl<'s> SurfaceDropCurve<'s> {
             // this interval
             let ivl = Extent1d::from_min_max(t0, t1);
 
-            // Find interval midPoint projection to Surface
+            // Test the interval midpoint.
             let mid = curve.evaluate_point(k, ivl.evaluate(0.5))?;
+            // An on-surface drop needs a point of the surface here, not merely a
+            // normal through the midpoint: Normalize does not bound its distance.
+            let mid_op = if self.curve_is_on_surface {
+                SolverOperation::Intersect
+            } else {
+                SolverOperation::Normalize
+            };
             let mid_sols = surface_global_point_solve(
                 k,
                 surface,
                 &uv_domain,
-                SolverOperation::Normalize,
+                mid_op,
                 mid,
                 approx_tol,
                 max_drop_dist,
@@ -2789,6 +2799,119 @@ mod tests {
         let middle = (point + across) * 0.5;
         assert_eq!(feet(middle, vec![far]), vec![far]);
         assert_eq!(feet(point, Vec::new()), Vec::new());
+    }
+
+    /// The near bend of the reported sweep: a unit circle about (2, 0, 0), cut by
+    /// y = 0.6 and turned 80 degrees about (2, 0.6, 0). Its lower face has generator
+    /// (2, -cos(a), -sin(a)), 0 <= a <= alpha = acos(-0.6), ending at (2, 0.6, -0.8).
+    /// The complementary arc has length 2 pi - alpha and chord sqrt(3.2). Its angular
+    /// midpoint is (2, 1/sqrt(5), 2/sqrt(5)); its antipode is a normal foot 2 away on
+    /// the lower face, but no point of that face lies on this arc's interior.
+    ///
+    /// The old gate and the later singular-start skip both output nothing: check
+    /// that the midpoint gate itself rejects the interval, before working on its
+    /// start. Rotating the part half a turn about the y axis checks the upper face too.
+    #[test]
+    fn an_on_surface_interval_needs_a_midpoint_on_the_surface() {
+        use crate::curve::ellipse::Ellipse;
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::intersect::surface_tracer::tracer_surface_cache;
+        use crate::surface::torus::{Torus, TorusOptions};
+
+        let k = &Kernel::default();
+        let tol = 5e-6;
+        let alpha = crate::math::det::acos(-0.6).to_degrees();
+        for sign in [1.0, -1.0] {
+            let face = Surface::from(
+                Torus::create_canonical(
+                    k,
+                    &Axis2Placement::new(Point3::new(2.0, 0.6, 0.0), -Vec3::Y, sign * Vec3::X),
+                    0.6,
+                    1.0,
+                    TorusOptions::default(),
+                    Some(&Extent2d::from_bounds(0.0, -alpha, 80.0, 0.0)),
+                )
+                .unwrap_or_else(|e| panic!("orientation {sign}: face: {e:?}")),
+            );
+            let domain = face
+                .natural_uv_domain_with_nurb(k)
+                .unwrap_or_else(|e| panic!("orientation {sign}: domain: {e:?}"));
+            let placement =
+                Axis2Placement::new(Point3::new(2.0, 0.0, 0.0), -Vec3::Y, -sign * Vec3::Z);
+            // The complementary arc is off the face; its neighbour is the exact
+            // generator on it, of length alpha and the same chord sqrt(3.2).
+            for (off_face, angles) in [
+                (true, Extent1d::from_min_max(alpha, 360.0)),
+                (false, Extent1d::from_min_max(0.0, alpha)),
+            ] {
+                let case = format!("orientation {sign}, off face {off_face}");
+                let arc = Curve::from(
+                    Ellipse::create_canonical_circle(k, &placement, 1.0, Some(&angles), None)
+                        .unwrap_or_else(|e| panic!("{case}: arc: {e:?}")),
+                );
+                let interval = arc.natural_interval();
+                let start = arc
+                    .evaluate_point(k, interval.min())
+                    .unwrap_or_else(|e| panic!("{case}: start: {e:?}"));
+                let end = arc
+                    .evaluate_point(k, interval.max())
+                    .unwrap_or_else(|e| panic!("{case}: end: {e:?}"));
+                assert!((start.distance(end) - 3.2_f64.sqrt()).abs() < 1e-12, "{case}");
+                let mut drop = SurfaceDropCurve::new(k, &face, &domain, &arc, &interval)
+                    .unwrap_or_else(|e| panic!("{case}: drop: {e:?}"));
+                drop.set_curve_is_on_surface(true);
+                drop.base.approx_tol_3d = tol;
+                let mut cache = tracer_surface_cache::<NoObject>(k, &drop.base)
+                    .unwrap_or_else(|e| panic!("{case}: cache: {e:?}"));
+                let mut out = TraceOutput::default();
+                drop.boundary_start_points(k, &mut cache, &mut out)
+                    .unwrap_or_else(|e| panic!("{case}: boundary: {e:?}"));
+                if off_face {
+                    let mid = arc
+                        .evaluate_point(k, interval.evaluate(0.5))
+                        .unwrap_or_else(|e| panic!("{case}: midpoint: {e:?}"));
+                    assert!(sign * mid.z > 0.8, "{case}: {mid:?}");
+                    assert!(drop.working_interval.is_init(), "{case}: midpoint accepted");
+                    assert!(drop.base.start_points.is_empty(), "{case}");
+                    assert!(out.uv_curves.is_empty(), "{case}");
+                } else {
+                    assert!(!drop.working_interval.is_init(), "{case}: midpoint rejected");
+                    assert_eq!(out.uv_curves.len(), 1, "{case}");
+                    let uv_curve = &out.uv_curves[0];
+                    let uv_interval = uv_curve.natural_interval();
+                    for (at, want) in [(uv_interval.min(), start), (uv_interval.max(), end)] {
+                        let uv = uv_curve
+                            .evaluate_point(k, at)
+                            .unwrap_or_else(|e| panic!("{case}: UV endpoint: {e:?}"));
+                        let lifted = face
+                            .evaluate_point(k, Point2::new(uv.x, uv.y))
+                            .unwrap_or_else(|e| panic!("{case}: lifted endpoint: {e:?}"));
+                        assert!(lifted.distance(want) <= tol, "{case}: {lifted:?} != {want:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A projection drop may start half a unit off a plane: its normal foot is
+    /// still useful. Only the on-surface mode requires the midpoint to intersect.
+    #[test]
+    fn a_projection_interval_can_have_a_distant_midpoint_foot() {
+        use crate::intersect::surface_tracer::tracer_surface_cache;
+
+        let k = &Kernel::default();
+        let face = plane();
+        let domain = Extent2d::from_bounds(0.0, 0.0, 10.0, 10.0);
+        let curve = segment(Point3::new(1.0, 1.0, 0.5), Point3::new(4.0, 3.0, 0.5));
+        let mut drop =
+            SurfaceDropCurve::new(k, &face, &domain, &curve, &curve.natural_interval()).unwrap();
+        let mut cache = tracer_surface_cache::<NoObject>(k, &drop.base).unwrap();
+        let mut out = TraceOutput::default();
+        drop.boundary_start_points(k, &mut cache, &mut out).unwrap();
+        assert!(!drop.working_interval.is_init());
+        drop.interior_curves(k, &mut out).unwrap();
+        assert_eq!(out.uv_curves.len(), 1);
+        assert!((out.max_drop_dists[0] - 0.5).abs() < 1e-12);
     }
 
     /// A line along a cone's seam drops to both of the seam's UV lines, `u` min and `u`
