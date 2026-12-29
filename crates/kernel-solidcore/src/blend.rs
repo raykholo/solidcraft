@@ -857,6 +857,9 @@ fn rolled_off_other_face(body: &Body, rec: &Faces, e: usize, c_face: usize, carr
     };
     let rf = Faces::of(rounded)?;
     let mut candidates = Vec::new();
+    // Where the blend meets what is left of `other`. Its contact line on `other` runs along the edge;
+    // the end of the blend meets what is left past the edge's ends across it.
+    let mut on_other = Vec::new();
     for (bf, prov) in rh.faces.iter().enumerate() {
         if !prov.origins.iter().any(|o| matches!(o, FaceOrigin::Edge { operand: 0, .. })) {
             continue;
@@ -865,9 +868,8 @@ fn rolled_off_other_face(body: &Body, rec: &Faces, e: usize, c_face: usize, carr
             let ue = u.edge as usize;
             let adj = rf.faces_of(ue);
             if adj.iter().any(|&af| left_of(af, &other_on_carried)) {
-                return Ok(false);
-            }
-            if !adj.iter().any(|&af| left_of(af, &own_on_carried)) {
+                on_other.push((bf, ue));
+            } else if !adj.iter().any(|&af| left_of(af, &own_on_carried)) {
                 candidates.push((bf, ue));
             }
         }
@@ -878,8 +880,11 @@ fn rolled_off_other_face(body: &Body, rec: &Faces, e: usize, c_face: usize, carr
     let (Some(bform), Some(rform)) = (body.ops_body(), rounded.ops_body()) else {
         return Ok(false);
     };
-    solidcore_ops::rolled_off_other_face(&bform.0, &bform.1, other, &rform.0, &rform.1, &candidates, along)
-        .map_err(|err| crate::body::ops_failure("checking the rolled face", err))
+    let failed = |err| crate::body::ops_failure("checking the rolled face", err);
+    if solidcore_ops::any_edge_along(&rform.0, &rform.1, &on_other, along).map_err(failed)? {
+        return Ok(false);
+    }
+    solidcore_ops::rolled_off_other_face(&bform.0, &bform.1, other, &rform.0, &rform.1, &candidates, along).map_err(failed)
 }
 
 /// How many times [`straight_over_mouths`] carries a face on for one blend: once for each of its
