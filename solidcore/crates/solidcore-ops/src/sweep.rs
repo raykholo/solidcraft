@@ -5578,6 +5578,80 @@ mod tests {
         assert!((body.volume(1.0e-3).expect("volume") - 96.0).abs() < 1.0e-6);
     }
 
+    /// Four convex rounded rectangles from the loft dent report. This is a diagnostic
+    /// reproduction, not an assertion that the intervening contours are convex.
+    /// Each section has area width * depth - (4 - pi) * 3^2; the end areas are
+    /// 204 + 9 pi and 35.5 + 9 pi square millimetres, separated by 36 mm.
+    #[test]
+    fn a_loft_through_four_turning_rounded_rectangles_builds() {
+        #[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+        fn section(z: f64, width: f64, depth: f64, degrees: f64, yz: bool) -> Vec<Curve> {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let place = |x: f64, y: f64| {
+                let (x, y) = (cos * x - sin * y, sin * x + cos * y);
+                if yz {
+                    [z, x, y]
+                } else {
+                    [x, y, z]
+                }
+            };
+            let r = 3.0;
+            let (a, b) = (width * 0.5 - r, depth * 0.5 - r);
+            let line = |x0: f64, y0: f64, x1: f64, y1: f64| Curve::Line {
+                start: place(x0, y0),
+                end: place(x1, y1),
+            };
+            let arc = |x: f64, y: f64, start: f64, end: f64| Curve::Arc {
+                center: place(x, y),
+                axis: if yz {
+                    [1.0, 0.0, 0.0]
+                } else {
+                    [0.0, 0.0, 1.0]
+                },
+                reference: if yz {
+                    [0.0, cos, sin]
+                } else {
+                    [cos, sin, 0.0]
+                },
+                radius: r,
+                start,
+                end,
+            };
+            let half = std::f64::consts::FRAC_PI_2;
+            vec![
+                line(-a, -b - r, a, -b - r),
+                arc(a, -b, -half, 0.0),
+                line(a + r, -b, a + r, b),
+                arc(a, b, 0.0, half),
+                line(a, b + r, -a, b + r),
+                arc(-a, b, half, 2.0 * half),
+                line(-a - r, b, -a - r, -b),
+                arc(-a, -b, 2.0 * half, 3.0 * half),
+            ]
+        }
+
+        for (case, turn, yz) in [
+            ("unturned", 0.0, false),
+            ("reported", 15.0, false),
+            ("mirrored", -15.0, false),
+            ("YZ", 15.0, true),
+        ] {
+            let sections = vec![
+                section(0.0, 20.0, 12.0, 0.0, yz),
+                section(12.0, 18.0, 11.0, 0.0, yz),
+                section(24.0, 12.0, 7.5, turn, yz),
+                section(36.0, 11.0, 6.5, turn, yz),
+            ];
+            eprintln!("DIAG case={case} turn={turn} yz={yz}");
+            let body = loft(&sections, 3, true)
+                .unwrap_or_else(|e| panic!("row {case}: loft: {e:?}"));
+            let [faces, edges, vertices] = body
+                .counts()
+                .unwrap_or_else(|e| panic!("row {case}: counts: {e:?}"));
+            assert!(faces > 2 && edges > 0 && vertices > 0, "row {case}");
+        }
+    }
+
     /// The issue's three YZ rectangles, with only their top corners rounded.
     /// The 50, 2, 2 mm top widths interpolate below zero between sections;
     /// equal radii keep a positive width and must still build.

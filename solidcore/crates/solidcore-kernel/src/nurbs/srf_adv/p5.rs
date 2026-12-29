@@ -1297,6 +1297,13 @@ fn skin_boundary_fit(
         }
     }
 
+    eprintln!("DIAG skin degree={ps} dir={dir:?} params={tl:?} rails={has_rail} derivatives={dfl:?} offset={t:?} translated={trl} input={}",
+        if input == SkinInput::Sections { "sections" } else { "sweep" });
+    for (i, c) in cur.iter().enumerate() {
+        eprintln!("DIAG section={i} degree={} knots={:?} homogeneous={:?}",
+            c.degree(), c.knots(), c.cpts());
+    }
+
     // Get knot vector for interpolation.
     let (d_start, d_end) = (
         matches!(dfl, Ends::Left | Ends::Both),
@@ -1411,6 +1418,8 @@ fn skin_boundary_fit(
         sur.translate(t);
     }
 
+    eprintln!("DIAG result u={:?} v={:?} homogeneous={:?}",
+        sur.u_knots(), sur.v_knots(), sur.rows().collect::<Vec<_>>());
     // Check weights.
     sur.weights_are_valid()?;
     Ok(sur)

@@ -880,6 +880,7 @@ fn through_stack(
         return Ok(ThroughStack::AllWrong);
     }
     for ease in [1.0, 0.0] {
+        eprintln!("DIAG local-Hermite ease={ease} heights={:?}", stack.heights);
         let again = skinned_surfaces_through_stack(layer_curves, &stack, ease, want_maps)?;
         if !wrong(&again)? {
             return Ok(ThroughStack::Again(again));
@@ -1152,6 +1153,7 @@ impl PrimitiveCreation {
         let mut skin_curves = Vec::new();
         let mut layers = Vec::new();
         let mut layer_count = 0;
+        eprintln!("DIAG loft faces={} degree={degree} tolerance={approx_tol} ends={ends:?} starts={starts:?}", faces.len());
         // (the trace: each section loop's spans, by layer, and the first reason it fails)
         let mut loop_spans: Vec<(usize, LoopSpans)> = Vec::new();
         let mut untraced: Option<NotTraced> = None;
@@ -1308,6 +1310,7 @@ impl PrimitiveCreation {
                     }
                 }
                 let (joined, breaks) = composite.make_composite_nurb_with_breaks()?;
+                eprintln!("DIAG joined section={i} loop={j} breaks={breaks:?} kept={kept} align={align} reverse={reverse}");
                 if untraced.is_none() {
                     let segments = edges.into_iter().map(Segment::Edge).collect();
                     loop_spans.push((j, LoopSpans::new(&composite, breaks, segments)?));
@@ -1508,10 +1511,12 @@ impl PrimitiveCreation {
         let mut made_at: Option<Vec<f64>> = None;
         match plan {
             Ok(SkinPlan::PlaneDistances(again, params)) => {
+                eprintln!("DIAG plan=plane-distances params={params:?}");
                 surfaces = again;
                 made_at = Some(params);
             }
             Ok(SkinPlan::ChordEnds(left)) => {
+                eprintln!("DIAG plan=chord-ends left={left:?}");
                 // (free ends only: no leave rebuilds this skin below, so it is never asked
                 // for its parameters)
                 let mut chord_ends = Vec::new();
@@ -1529,7 +1534,8 @@ impl PrimitiveCreation {
                 surfaces = chord_ends;
             }
             Err(e) if e.is_unported_or_cancelled() => return Err(e),
-            Ok(SkinPlan::ChordLength) | Err(_) => {}
+            Ok(SkinPlan::ChordLength) => eprintln!("DIAG plan=chord-length"),
+            Err(e) => eprintln!("DIAG plan=chord-length after error={e:?}"),
         }
         // Not upstream: a skin shown to fold back through a section's plane or itself, or to turn
         // inside out between two sections, is made again as one that cannot, every layer alike
@@ -1537,6 +1543,7 @@ impl PrimitiveCreation {
         // the way there keeps the skins as they are.
         // The caller may ask for the skins as they are, or for the refusal at once.
         let walls = a.kernel(brep)?.caches.loft_walls.get();
+        eprintln!("DIAG wall-check free={free_ends} degree={degree} mode={walls:?}");
         if free_ends && degree >= 3 && walls != LoftWalls::AsTheyAre {
             match through_stack(
                 &*a,
@@ -1548,14 +1555,17 @@ impl PrimitiveCreation {
                 walls,
             ) {
                 Ok(ThroughStack::Again(again)) => {
+                    eprintln!("DIAG wall-check=remade");
                     surfaces = again;
                     a.kernel(brep)?.note_loft_walls_remade();
                 }
                 Ok(ThroughStack::AllWrong) => {
+                    eprintln!("DIAG wall-check=refused");
                     return Err(SolidError::invalid_input(OP, WALLS_CROSS));
                 }
                 Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                Ok(ThroughStack::AsTheyAre) | Err(_) => {}
+                Ok(ThroughStack::AsTheyAre) => eprintln!("DIAG wall-check=unchanged"),
+                Err(e) => eprintln!("DIAG wall-check=unchanged after error={e:?}"),
             }
         }
         // Not upstream: both ends conditioned against each layer's free skin as built, at the
@@ -1593,6 +1603,12 @@ impl PrimitiveCreation {
             }
             if let Some(refined) = refined_across_sections(a.kernel(brep)?, surface)? {
                 *surface = refined;
+            }
+        }
+        for (layer, (surface, _)) in surfaces.iter().enumerate() {
+            if let Some(net) = surface.gw_nurb() {
+                eprintln!("DIAG final layer={layer} u={:?} v={:?} homogeneous={:?}",
+                    net.u_knots(), net.v_knots(), net.rows().collect::<Vec<_>>());
             }
         }
         let mut traced: Vec<(FaceId, Vec<usize>)> = Vec::new();
