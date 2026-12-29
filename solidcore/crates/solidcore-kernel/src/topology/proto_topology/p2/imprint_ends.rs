@@ -617,6 +617,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         if !on_pole {
             return Ok(false);
         }
+        eprintln!(
+            "DIAG imprint-pole ed={ed:?} at_end={at_end} target={pv_pos:?} \
+             gap={gap:.17e} pv_tol={pv_tol:.17e} interval={interval:?}"
+        );
         self.install_end_fit(brep, ed, Some(new_3d), new_uv, interval)?;
         Ok(true)
     }
@@ -1031,6 +1035,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         new_uv: [Option<Curve>; 2],
         interval: Extent1d,
     ) -> Result<()> {
+        eprintln!(
+            "DIAG imprint-install ed={ed:?} old_interval={:?} new_interval={interval:?} \
+             replaces_3d={} replaces_uv={:?}",
+            self.ed_ref(ed)?.xsect_interval(),
+            new_3d.is_some(),
+            new_uv.each_ref().map(Option::is_some)
+        );
         let null = || dangling("curve store is full");
         let h3 = new_3d
             .map(|c| brep.insert_curve(c).ok_or_else(null))

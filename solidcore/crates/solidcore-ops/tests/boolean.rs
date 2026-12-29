@@ -26189,3 +26189,60 @@ fn a_hole_ending_a_hair_before_a_bore_s_wall_ends_keeps_its_rim_once() {
         assert!(distance <= 1e-9, "{at:?} is {distance:e} off the result");
     }
 }
+
+/// At height z, h = sqrt(25-z^2), the ball section is a disk of radius h at
+/// (20+d, 0), and the torus is the annulus 20-h <= rho <= 20+h. The kept crescent
+/// has x in [20+d/2, 25+d], z in [-5, 5], and y in [-Y, Y], where the circle
+/// chord gives Y^2 = d(40+d)(10-d)(50+d)/(4(20+d)^2). Reflection negates x.
+/// Integrating the chord length with respect to d and then z gives about
+/// 1.4303e-5 mm^3 at d=5e-5 and 4.0455e-5 at d=1e-4, not the whole ball.
+/// This diagnostic test lives only in the unapplied probe until a fix is known.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn a_ball_just_outside_a_torus_tube_keeps_a_valid_crescent() {
+    all_fixes();
+    let mut failures = Vec::new();
+    for (sign, d) in [(1.0, 5e-5), (-1.0, 5e-5), (1.0, 1e-4), (-1.0, 1e-4)] {
+        let row = format!("sign={sign}, d={d}");
+        eprintln!("DIAG case-begin {row}");
+        let a = 20.0 + d;
+        let ball = make_sphere([sign * a, 0.0, 0.0], 5.0)
+            .unwrap_or_else(|e| panic!("{row}: sphere: {e:?}"));
+        let torus = solidcore_ops::make_torus([0.0; 3], 20.0, 5.0)
+            .unwrap_or_else(|e| panic!("{row}: torus: {e:?}"));
+        let cut = match boolean(ball, torus, BooleanOp::Subtract) {
+            Ok(Some(cut)) => cut,
+            Ok(None) => {
+                failures.push(format!("{row}: empty"));
+                eprintln!("DIAG case-end {row}: empty");
+                continue;
+            }
+            Err(e) => {
+                failures.push(format!("{row}: {e:?}"));
+                eprintln!("DIAG case-end {row}: {e:?}");
+                continue;
+            }
+        };
+        let report = cut
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{row}: check: {e:?}"));
+        if !report.is_valid() {
+            failures.push(format!("{row}: {}", report.text));
+        }
+        let y = (d * (40.0 + d) * (10.0 - d) * (50.0 + d)).sqrt() / (2.0 * a);
+        let (xlo, xhi) = if sign > 0.0 {
+            (20.0 + d / 2.0, a + 5.0)
+        } else {
+            (-a - 5.0, -20.0 - d / 2.0)
+        };
+        eprintln!(
+            "DIAG result {row}: check={report} volume={:?} bounds={:?} \
+             exact_bounds={:?}",
+            cut.volume(1e-10),
+            cut.bounds(),
+            ([xlo, -y, -5.0], [xhi, y, 5.0])
+        );
+        eprintln!("DIAG case-end {row}");
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

@@ -3120,6 +3120,11 @@ impl BSplineCurve {
                     radius_tol = bounded_radius_tol(size, size_t);
                 }
                 radii = radii_ok;
+                eprintln!(
+                    "DIAG radius-analysis key={key:?} dim={dim} domain={domain:?} \
+                     ok={radii_ok} tol={radius_tol:.17e} metric={has_metric} \
+                     size={size_xyz:.17e} mapped_size={mapped_size:?}"
+                );
                 rtn &= report(
                     &mut list,
                     key,
@@ -3248,6 +3253,32 @@ impl BSplineCurve {
                     Some(s) => s.param(0)?,
                     None => 0.0,
                 };
+                let jet = self.evaluate(min_radius_param, 2, false, false);
+                eprintln!(
+                    "DIAG radius-fail key={key:?} dim={dim} t={min_radius_param:.17e} \
+                     radius={min_radius:.17e} tol={radius_tol:.17e} \
+                     stretch={stretch:?} jet={jet:?}"
+                );
+                if let (Ok(jet), Some(surface)) = (&jet, ovr.trim_surface) {
+                    if let Some(uv) = jet.first() {
+                        use crate::nurbs::knots::Side;
+
+                        let mut partials = [[Vec3::ZERO; 3]; 3];
+                        let evaluated = surface.second_partials_fast_into(
+                            k,
+                            Point2::new(uv.x, uv.y),
+                            Side::Left,
+                            Side::Left,
+                            false,
+                            &mut partials,
+                        );
+                        // Together with jet, these give the actual image's first two
+                        // derivatives by the chain rule, independently of trim_metric.
+                        eprintln!(
+                            "DIAG radius-image evaluated={evaluated:?} partials={partials:?}"
+                        );
+                    }
+                }
                 let test = if dim == 2 {
                     Some(13)
                 } else if dim == 3 {

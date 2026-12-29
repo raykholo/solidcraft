@@ -1244,6 +1244,38 @@ impl SurfaceIntersector<'_> {
             curve_type = TsectCurveType::NearTangent;
         }
         out.curve_types.push(curve_type);
+        {
+            use crate::geom::assert_array::{AssertArray, ObjectKey};
+
+            let diagnose = |label: &str, curve: Option<&Curve>, surface: Option<&Surface>| {
+                if let Some(bs) = curve.and_then(Curve::b_spline_base) {
+                    let mut reports = AssertArray::new();
+                    eprintln!(
+                        "DIAG flush-begin label={label} kind={curve_type:?} \
+                         deviation={max_deviation:.17e} domain={:?}",
+                        bs.natural_interval()
+                    );
+                    let checked =
+                        bs.assert_valid_on(k, Some(&mut reports), false, ObjectKey(0), surface);
+                    eprintln!(
+                        "DIAG flush-end label={label} checked={checked:?} \
+                         reports={:?}",
+                        reports.reports()
+                    );
+                }
+            };
+            diagnose("3d", out.curves_3d.last(), None);
+            diagnose(
+                "uv0",
+                out.uv_curves[0].last(),
+                Some(self.surface(SrfIndex::First)),
+            );
+            diagnose(
+                "uv1",
+                out.uv_curves[1].last(),
+                Some(self.surface(SrfIndex::Second)),
+            );
+        }
         Ok(())
     }
 
