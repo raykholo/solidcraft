@@ -130,6 +130,8 @@ pub(super) fn brep(
     let found = crate::error::ignored(p9::find_infinite_region(k, b, &query, None, None))?;
     rtn &= found.is_some();
     let found = found.flatten();
+    #[allow(clippy::print_stderr)]
+    eprintln!("PROBE check8 stored={:?} found={found:?} regions={regions:?}", b.infinite_region());
     let ok = !cx.rep.need(0) || found == b.infinite_region();
     rtn &= cx.rep.this_bool(b, C, this, 8, ok)?;
 
