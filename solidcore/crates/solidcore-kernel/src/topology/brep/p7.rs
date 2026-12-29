@@ -1557,6 +1557,7 @@ fn seam_partner_at(
         let start = curve.evaluate_point(k, ivl.min())?;
         let end = curve.evaluate_point(k, ivl.max())?;
         if at.distance(start) < reach && at.distance(end) < reach {
+            eprintln!("DIAG seam_partner vertex={v:?} at={at:?} start={start:?} end={end:?} reach={reach:.17e}");
             return Ok(true);
         }
     }
@@ -1791,6 +1792,9 @@ fn make_face_with_curves_transfer_impl(
             let ivl = curve.natural_interval();
             let is_degen = ignored(curve.is_degenerate(k, EFF_ZERO, None))?.unwrap_or(false);
             let approx_len = curve.approximate_length(k, &ivl, 5, false)?.0;
+            if approx_len < 4.0 * zone_tol {
+                eprintln!("DIAG face_curve slot={slot} jj={jj} n={n} len={approx_len:.17e} zone={zone_tol:.17e} degenerate={is_degen}");
+            }
             if is_degen || approx_len < zone_tol {
                 degenerate += 1;
                 continue;
@@ -1926,6 +1930,14 @@ fn make_face_with_curves_transfer_impl(
                 }
             }
 
+            if approx_len < 4.0 * zone_tol {
+                let matched_end = if me.found {
+                    Some(*at(&vertices, me.index)?)
+                } else {
+                    None
+                };
+                eprintln!("DIAG face_match slot={slot} jj={jj} n={n} found_start={found_start} strict={strict_vertex_tol} closes={closes_at_vertex} start={start_vertex:?} end={matched_end:?} from={start_pt:?} to={end_pt:?} chord={:.17e}", start_pt.distance(end_pt));
+            }
             if me.found {
                 let end_vertex = *at(&vertices, me.index)?;
                 last_end = Some(end_vertex);

@@ -2587,6 +2587,7 @@ impl FilletBrep {
                         .iter()
                         .all(|&(p, err)| p.distance(vertex.point) + err <= vertex.tolerance)
                     {
+                        eprintln!("DIAG map_squeezed edge={e:?} vertex={v:?} from={from:?} to={to:?} tolerance={:.17e}", vertex.tolerance);
                         return Ok(());
                     }
                 }
@@ -2622,6 +2623,7 @@ impl FilletBrep {
             return Ok(());
         }
 
+        eprintln!("DIAG map_miss edge={e:?} from={from:?} to={to:?} candidates={} followers={}", edges.len(), followers.len());
         Err(SolidError::blend(
             OP_FIND_EDGE,
             BlendFailure::FilletEdgeMatchesNoBrepEdge {

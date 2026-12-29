@@ -2050,6 +2050,13 @@ impl FilletBrep {
                 .ok_or_else(|| broken_link(OP_SETBACK, SET_CURVE_GONE))?
                 .approximate_length(k, &trim_ivl, 5, false)?
                 .0;
+            if len < 4.0 * corner.approx_tol_3d {
+                eprintln!(
+                    "DIAG setback edge={e:?} len={len:.17e} approx={:.17e} squeeze={} ends={v0:?},{v1:?}",
+                    corner.approx_tol_3d,
+                    len < corner.approx_tol_3d,
+                );
+            }
             if len < corner.approx_tol_3d {
                 // The edge is too small, try to squeeze it (later)
                 let mut delete_fv = v0;
