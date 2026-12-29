@@ -1,0 +1,1 @@
+offset: consumed injective rail pairs use one common section and one control-hull containment decision within their recorded zones; affine endpoint feet are judged by distance on the bounded segment rather than exact range rejection of their rounded projection (#42385)
