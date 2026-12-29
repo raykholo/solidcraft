@@ -1,0 +1,1 @@
+blend: chamfers and two-distance rounds between enclosing circular sections start at their requested contacts without changing which side of each rail is trimmed (#43054)

@@ -3548,7 +3548,10 @@ impl FilletBrep {
                     if let Some(chamfer) = fs.chamfer {
                         let [r0, r1] = chamfer.offsets()?;
                         let opposite = if ii == 0 { r1 } else { r0 };
-                        let remote_support = if fs.chamfer_section_feet.is_some() {
+                        let remote_support = if fs
+                            .chamfer_section_feet
+                            .is_some_and(|contacts| contacts.normal_turn < 0.0)
+                        {
                             if let Some(seed_use) = fs.edgeuse(ii)? {
                                 eu1::face(target, seed_use)?.is_some_and(|f| {
                                     Some(f) == orig_face || splt_faces.contains(&f)

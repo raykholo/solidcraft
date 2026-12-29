@@ -157,7 +157,7 @@ fn refused_size(id: EdgeId, size: ChamferSize, wedge: f64) -> SolidError {
 struct Prepared {
     straight: ChamferDefinition,
     curved: Option<(ChamferDefinition, [f64; 2])>,
-    section_feet: Option<[[f64; 2]; 2]>,
+    section_feet: Option<chamfer_section::Contacts>,
     held: Option<ChamferDefinition>,
 }
 
@@ -1453,7 +1453,7 @@ impl FilletSession<'_> {
         generators: &[FilletSurfaceGenerator],
         chamfers: &[Option<ChamferDefinition>],
         on_curves: &[bool],
-        section_feet: &[Option<[[f64; 2]; 2]>],
+        section_feet: &[Option<chamfer_section::Contacts>],
     ) -> Result<()> {
         check_lists(
             OP,
@@ -2724,7 +2724,11 @@ impl FilletSession<'_> {
                                 section_feet =
                                     chamfer_section::contact_coordinates(wedge, bends, size);
                                 if on_second {
-                                    section_feet = section_feet.map(|[a, b]| [b, a]);
+                                    section_feet = section_feet.map(|mut contacts| {
+                                        let [a, b] = contacts.coordinates;
+                                        contacts.coordinates = [b, a];
+                                        contacts
+                                    });
                                 }
                                 let r = if on_second {
                                     [along_first[1], along_first[0]]

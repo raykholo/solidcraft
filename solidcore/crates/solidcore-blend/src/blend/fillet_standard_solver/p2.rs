@@ -105,9 +105,9 @@
 //!   otherwise solves globally on the base, which finds a point on a closed surface's seam
 //!   once at each end of the period and refuses the two answers.
 //! - **Exact-section contacts.** A prepared chamfer or two-distance round keeps its
-//!   dimensioned feet when they select the crossing opposite the edge's local one.
-//!   Initial values on the original supports then start at those feet. The local crossing
-//!   keeps its existing initialization, including limiting tangent contacts.
+//!   dimensioned feet on the other crossing and on a local lens between two circles.
+//!   Initial values on the original supports then start at those feet. Other local sections
+//!   keep their existing initialization, including limiting tangent contacts.
 
 use crate::blend::edge_support::FanParameter;
 use crate::blend::fillet_custom_solver::{
@@ -528,8 +528,8 @@ impl ConstantRadiusOps for SurfaceSurfaceFs {
 /// of a solver of class `S`. Without `do_surf2_calcs` nothing is touched (`None`).
 /// Otherwise the point of `surface1` at the guess `rGuessT[surface1_index..+2]` is
 /// carried to the other rail. A prepared exact-section chamfer initializes both supports
-/// from its requested contacts when they select the other crossing; otherwise the other
-/// guess comes through its edge use's
+/// from its requested contacts on the other crossing or a local circular lens; otherwise
+/// the other guess comes through its edge use's
 /// UV trim curve (when it lies on that rail's base surface; made when missing, solidcore's,
 /// #2826) or a global point
 /// solve on the base when there is none or that UV point is near a parametric
@@ -678,7 +678,7 @@ fn section_contact_guesses(
     let mut guesses = [Point2::new(0.0, 0.0); 2];
     for (((guess, [along, towards]), (e, other)), surface) in guesses
         .iter_mut()
-        .zip(feet)
+        .zip(feet.coordinates)
         .zip([(&e0, &e1), (&e1, &e0)])
         .zip(surfaces)
     {
@@ -691,6 +691,7 @@ fn section_contact_guesses(
         let dropped =
             base.drop_point::<NoObject>(k, foot, &domain, &DropPointOptions::default())?;
         // Without a foot the edge's own guess stands, as it did before the contacts were kept.
+        eprintln!("DIAG contact foot={foot:?} uv={:?} success={}", dropped.result_uv, dropped.success);
         if !dropped.success {
             return Ok(None);
         }
@@ -838,6 +839,7 @@ fn cr_initial_body<S: ConstantRadiusOps + ?Sized>(
             if let Some([g0, g1]) =
                 section_contact_guesses(k, b, &fs.solver, surfaces, fillet_edge_t)?
             {
+                eprintln!("DIAG init t={fillet_edge_t:?} old_uv={uv:?} old_offset={pnt:?} contacts={:?} new_uv={g0:?}/{g1:?} radii={:?}", fs.solver.chamfer_section_feet, fs.fillet_radii);
                 let (given, other) = if other_rail == 1 { (g0, g1) } else { (g1, g0) };
                 put(guess_t, surface1_index, given.x, OP)?;
                 put(guess_t, plus(surface1_index, 1, OP)?, given.y, OP)?;
@@ -1437,6 +1439,7 @@ pub fn point_on_plane_solve(
     )?;
 
     // when a solution point was found
+    eprintln!("DIAG plane guess={guess_t:?} found={} solution={:?}", sol.found, sol.x);
     if !sol.found {
         return Ok(false);
     }
