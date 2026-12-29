@@ -1717,6 +1717,7 @@ fn invalid_as_held(
     let Some(c) = level2(k, b)? else {
         return Ok(None);
     };
+    eprintln!("DIAG native_check valid={} findings={:?}", c.is_valid(), c.lines());
     if !c.is_valid() {
         crate::session::keep_findings(&c.lines());
     }
@@ -1766,11 +1767,18 @@ pub(crate) fn finish_under_or_keep(
         && !is_manifold_solid(&b)?
         && !(expect.touching && brep_is_closed_touching_solids(&b)?)
     {
+        eprintln!("DIAG finish topology_not_closed faces={:?} edges={:?}", b.face_list(), b.edge_list());
+        eprintln!(
+            "DIAG finish topology_check={:?}",
+            level2(k, &mut b).map(|report| report.map(|r| r.lines()))
+        );
         return Ok(Err((Error::NotSolid, b)));
     }
     if let Some(test) = invalid_as_held(k, &mut b, expect)? {
+        eprintln!("DIAG finish invalid_as_held={test:?}");
         return Ok(Err((Error::NotSolidBecause(test), b)));
     }
+    eprintln!("DIAG finish accepted");
     Ok(Ok((b, None)))
 }
 

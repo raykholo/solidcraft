@@ -11,6 +11,60 @@ fn run(s: &mut Session, command: &str, params: Value) -> Value {
     s.execute(command, &params).unwrap_or_else(|e| panic!("{command}: {e}"))
 }
 
+/// #18859: the report's four-decimal arc chains, with every top rim edge rounded.
+/// Size by hand: the bottom crests retain x/y = +/-20; the bottom and cap interior
+/// retain z = 0,20. The result must therefore remain 40 x 40 x 20 mm.
+#[test]
+fn an_arc_chain_loft_rounds_its_whole_end_rim() {
+    let mut s = Session::default();
+    let decimal = |x: f64| (x * 10_000.0).round() / 10_000.0;
+    let on = |r: f64, degrees: f64| {
+        let a = degrees * std::f64::consts::PI / 180.0;
+        [decimal(r * a.det_cos()), decimal(r * a.det_sin())]
+    };
+    for (name, z, r) in [("S0", 0, 20.0), ("S1", 10, 15.0), ("S2", 20, 8.0)] {
+        run(&mut s, "sketch.create", json!({"plane":"XY","offset":format!("{z} mm"),"name":name}));
+        for i in 0..36 {
+            let next = if i == 35 { 0 } else { i + 1 };
+            let start = on(r * 0.963, 10.0 * f64::from(i) - 5.0);
+            let end = on(r * 0.963, 10.0 * f64::from(next) - 5.0);
+            let through = on(r, 10.0 * f64::from(i));
+            run(&mut s, "sketch.arc.three_point", json!({"start":start,"end":end,"through":through}));
+        }
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    run(&mut s, "solid.loft", json!({"sections":[{"sketch":"S0"},{"sketch":"S1"},{"sketch":"S2"}],"name":"Loft"}));
+    let before = run(&mut s, "inspect.measure", json!({}));
+    eprintln!("DIAG arc_chain_loft input={before}");
+    assert_eq!(before["body_count"], 1);
+    assert_eq!(before["bodies"][0]["closed"], true);
+    let picks: Vec<[f64; 3]> = (0..36)
+        .map(|i| {
+            let [x, y] = on(8.0, 10.0 * f64::from(i));
+            [x, y, 20.0]
+        })
+        .collect();
+    let rounded = s.execute("solid.fillet", &json!({"edges":picks,"radius":0.3,"name":"TopFillet"}));
+    eprintln!("DIAG arc_chain_loft fillet={rounded:?}");
+    let reply = rounded.unwrap_or_else(|e| panic!("36 arcs, all 36 rim edges, r=0.3: {e}"));
+    assert!(reply["warning"].is_null(), "{reply}");
+    let measured = run(&mut s, "inspect.measure", json!({}));
+    eprintln!("DIAG arc_chain_loft result={measured}");
+    assert_eq!(measured["body_count"], 1);
+    assert_eq!(measured["bodies"][0]["closed"], true);
+    for (key, expected) in [("min", [-20.0, -20.0, 0.0]), ("max", [20.0, 20.0, 20.0])] {
+        for (axis, expected) in expected.into_iter().enumerate() {
+            let actual = measured["bodies"][0]["bbox"][key][axis].as_f64().unwrap_or_else(|| panic!("missing {key}[{axis}]"));
+            assert!((actual - expected).abs() < 1e-6, "{key}[{axis}]: {actual} vs {expected}");
+        }
+    }
+    let bytes = crate::io::write_design_container(&s.doc).unwrap();
+    let mut reopened = Session::new(crate::io::read_design(&bytes).unwrap());
+    let kept = run(&mut reopened, "inspect.measure", json!({}));
+    assert_eq!(kept["body_count"], 1);
+    assert_eq!(kept["bodies"][0]["closed"], true);
+}
+
 fn bottom_rounds() -> Session {
     let mut s = Session::default();
     run(&mut s, "parameters.change", json!({"name":"corner_radius", "expression":"2 mm"}));

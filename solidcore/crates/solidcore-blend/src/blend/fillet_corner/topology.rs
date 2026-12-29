@@ -1254,6 +1254,10 @@ impl FilletCorner {
             (None, false)
         };
         let angle = || angle_deg.ok_or_else(|| invalid("edge angle at the corner is unset"));
+        eprintln!(
+            "DIAG nx2 vertex={vertex:?} total={total} angle={angle_deg:?} mixed={mixed_convexity} pinch={}",
+            self.pinch
+        );
 
         // Get Solvers and FilletGeoms for the two filleted edges at this vertex
         let geom1 = fil_solver1.first_fillet_geom()?;

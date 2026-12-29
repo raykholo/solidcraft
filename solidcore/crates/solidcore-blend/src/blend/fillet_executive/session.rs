@@ -12278,7 +12278,12 @@ impl CornerVertexAccess<FilletObject> for SessionObjects<'_> {
         // by the corner's construction (its class): a blend corner's End builds the Nx1,
         // open or degenerate corner's moved code (the fork's 53c47b8), a Join is dispatched
         // in the Nx2 corner's (WR-697)
-        match self.corner_object(corner)?.kind.corner_type() {
+        let class = self.corner_object(corner)?;
+        eprintln!(
+            "DIAG corner_topology id={id:?} vertex={:?} kind={:?} event={:?}",
+            class.vertex, class.kind, class.blend.map(|blend| blend.event)
+        );
+        let made = match self.corner_object(corner)?.kind.corner_type() {
             FilletCornerType::NByOne => self.make_nx1_corner_topology(k, id, executive),
             FilletCornerType::NByTwo => self.make_nx2_corner_topology(k, id, executive),
             FilletCornerType::NByNConvex => self.make_convex_nxn_corner_topology(k, id, executive),
@@ -12299,7 +12304,9 @@ impl CornerVertexAccess<FilletObject> for SessionObjects<'_> {
             | FilletCornerType::NByN
             | FilletCornerType::OneByOne
             | FilletCornerType::TwoByTwo => Err(invalid("no corner object has this type")),
-        }
+        };
+        eprintln!("DIAG corner_topology id={id:?} result={made:?}");
+        made
     }
     fn vertices_error_info(
         &self,

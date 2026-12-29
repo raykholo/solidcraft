@@ -2731,10 +2731,12 @@ fn pass_on(
             // the marks go with the session: read them before it drops
             Ok(Ok(set_back)) => match s.do_filleting(k, None) {
                 Ok(()) => {
+                    eprintln!("DIAG filleting built edges={:?}", p.edges);
                     note_carried_past(s.size_carried_past());
                     s.corner_patch_faces().map(|marked| Ok((set_back, marked)))
                 }
                 Err(e) => {
+                    eprintln!("DIAG filleting failed edges={:?} error={e:?} code={}", p.edges, s.error_info().code);
                     if p.overflow.is_some()
                         && s.error_info().code == FilletErrorType::OverflowFirst as i32
                     {

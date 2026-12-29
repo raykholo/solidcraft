@@ -89,10 +89,18 @@ pub(super) fn pick_miss(m: solidcore_ops::pick::Miss) -> Error {
 /// level-2 check of the result decides then.
 pub(super) fn judged_as_kept(result: Body) -> Option<bool> {
     let made = crate::Brep::made_core(result);
-    let (record, order) = made.to_native_ordered().ok()?;
-    let uncertified = made.unchecked_faces(&order).ok()?;
-    let kept = crate::Brep::from_record_unchecked(&record, true, &uncertified).ok()?;
-    kept.check_owned(crate::CheckLevel::All).ok().map(|c| c.is_valid())
+    let record = made.to_native_ordered();
+    eprintln!("DIAG kept export_error={:?}", record.as_ref().err());
+    let (record, order) = record.ok()?;
+    let uncertified = made.unchecked_faces(&order);
+    eprintln!("DIAG kept uncertified_error={:?}", uncertified.as_ref().err());
+    let uncertified = uncertified.ok()?;
+    let kept = crate::Brep::from_record_unchecked(&record, true, &uncertified);
+    eprintln!("DIAG kept import_error={:?}", kept.as_ref().err());
+    let kept = kept.ok()?;
+    let checked = kept.check_owned(crate::CheckLevel::All);
+    eprintln!("DIAG kept check={checked:?}");
+    checked.ok().map(|c| c.is_valid())
 }
 
 thread_local! {
@@ -538,6 +546,7 @@ fn blend_call(
         },
         ..solidcore_ops::BlendOptions::default()
     };
+    eprintln!("DIAG blend_call edges={:?} sizes={each:?} options={options:?}", picked.entities);
     let corners_made = match open {
         Corners::Filled => solidcore_ops::Corners::Filled,
         Corners::Open => solidcore_ops::Corners::Open,

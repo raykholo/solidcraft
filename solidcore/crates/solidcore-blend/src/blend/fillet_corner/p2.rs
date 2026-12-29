@@ -426,6 +426,10 @@ impl FilletCorner {
 
         // See if we have coincident geometry, i.e. two rails intersect at this vertex.
         let gap_dist = pnt1.distance(pnt2);
+        eprintln!(
+            "DIAG concave_rails vertex={:?} p1={pnt1:?} p2={pnt2:?} gap={gap_dist} tol={}",
+            self.vertex, self.approx_tol_3d
+        );
         if gap_dist < self.approx_tol_3d {
             // No adjustments are needed
             return Ok(());
