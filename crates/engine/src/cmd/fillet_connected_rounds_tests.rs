@@ -31,6 +31,111 @@ fn volume(s: &mut Session) -> f64 {
     value["total"]["volume_mm3"].as_f64().unwrap()
 }
 
+/// Diagnostic for #40086: keep the projected G2 corners from the actual command sequence.
+/// The floor is at 14, the walls at +/-24 and the unchanged outer box is 60 x 60 x 24.
+/// For an exact circular corner a = upright - 6, centred at +/-c, c = 30 - upright,
+/// the floor perimeter is P = 8c + 2 pi a. The added section has area
+/// A = (1 - pi/4) r^2 and first moment M = (5/6 - pi/4) r^3 about the wall.
+/// Integrating (1 - curvature * distance) gives added volume A P - 2 pi M.
+/// The literal projected spline need not have precisely that perimeter: print the circular
+/// reference, but assert the hand-derived unchanged size, closure and measurable added volume.
+#[test]
+#[allow(clippy::too_many_lines)] // Keep the full command reproduction and its case labels together.
+fn diagnose_floor_rounds_beside_projected_curvature_corners() {
+    fn replay(upright: f64, style: &str, radius: f64, turned: bool) -> std::result::Result<(), String> {
+        let mut s = Session::default();
+        let at = |[x, y, z]: [f64; 3]| if turned { [z, x, y] } else { [x, y, z] };
+        let step = |s: &mut Session, command: &str, params: Value| -> std::result::Result<Value, String> {
+            eprintln!("DIAG command {command} {params}");
+            let reply = s.execute(command, &params).map_err(|e| format!("{command}: {e:?}"))?;
+            eprintln!("DIAG reply {command} {reply}");
+            Ok(reply)
+        };
+        let size = if turned { [24.0, 60.0, 60.0] } else { [60.0, 60.0, 24.0] };
+        let steps = [
+            (
+                "solid.box",
+                json!({"length":size[0], "width":size[1], "height":size[2], "corner":at([-30.0,-30.0,0.0]), "body_name":"P"}),
+            ),
+            (
+                "solid.fillet",
+                json!({"body":"P", "edges":[at([30.0,30.0,12.0]), at([30.0,-30.0,12.0]), at([-30.0,30.0,12.0]), at([-30.0,-30.0,12.0])], "radius":upright}),
+            ),
+            ("solid.fillet", json!({"body":"P", "edges":[at([0.0,-30.0,24.0])], "radius":6, "type":style})),
+            ("sketch.create", json!({"plane":{"face":at([0.0,0.0,24.0])}, "name":"S"})),
+            ("sketch.finish", json!({})),
+            (
+                "solid.extrude",
+                json!({"sketch":"S", "profiles":[0], "distance":-10, "operation":"cut", "targets":["P"]}),
+            ),
+        ];
+        for (command, params) in steps {
+            step(&mut s, command, params)?;
+        }
+        let measure = step(&mut s, "inspect.measure", json!({"bodies":["P"]}))?;
+        let before = measure["bodies"][0]["volume_mm3"].as_f64().ok_or_else(|| format!("unmeasurable pocket: {measure}"))?;
+        let floor = at([0.0, -24.0, 14.0]);
+        {
+            let state = s.model.state();
+            let body = state.body("P").ok_or_else(|| "missing pocket body".to_owned())?;
+            let picks = [Vec3::new(floor[0], floor[1], floor[2])];
+            let chain = solidcraft_kernel::tangent_chain_edges(&body.body, &picks).map_err(|e| format!("floor chain: {e:?}"))?;
+            eprintln!("DIAG floor chain={chain:?}");
+            for edge in chain {
+                eprintln!("DIAG floor edge={edge} exact={:?}", body.body.edge_exact(edge));
+            }
+        }
+        step(&mut s, "solid.fillet", json!({"body":"P", "edges":[floor], "radius":radius}))?;
+        let measure = step(&mut s, "inspect.measure", json!({"bodies":["P"]}))?;
+        let after = measure["bodies"][0]["volume_mm3"].as_f64().ok_or_else(|| format!("unmeasurable floor round: {measure}"))?;
+        let c = 30.0 - upright;
+        let a = upright - 6.0;
+        let pi = std::f64::consts::PI;
+        let area = (1.0 - pi / 4.0) * radius * radius;
+        let moment = (5.0 / 6.0 - pi / 4.0) * radius * radius * radius;
+        let circular_added = area * (8.0 * c + 2.0 * pi * a) - 2.0 * pi * moment;
+        eprintln!(
+            "DIAG volume before={before:.12} after={after:.12} added={:.12} circular_reference={circular_added:.12}",
+            after - before
+        );
+        let state = s.model.state();
+        let body = state.body("P").ok_or_else(|| "missing rounded body".to_owned())?;
+        let validity = body.body.validity();
+        if !validity.is_empty() || !body.body.is_closed() || !after.is_finite() || after <= before {
+            return Err(format!("invalid floor round: validity={validity:?}, before={before}, after={after}"));
+        }
+        let bounds = body.body.exact_bounds().map_err(|e| format!("bounds: {e:?}"))?;
+        let min = at([-30.0, -30.0, 0.0]);
+        let max = at([30.0, 30.0, 24.0]);
+        let keeps_size = bounds.min.dist(Vec3::new(min[0], min[1], min[2])) <= 1e-6
+            && bounds.max.dist(Vec3::new(max[0], max[1], max[2])) <= 1e-6;
+        if !keeps_size {
+            return Err(format!("changed outer size: {bounds:?}"));
+        }
+        Ok(())
+    }
+
+    let mut failed = Vec::new();
+    for (upright, style, radius) in [
+        (8.0, "curvature", 1.5),
+        (8.0, "curvature", 1.6),
+        (8.0, "curvature", 1.9),
+        (8.0, "curvature", 1.98),
+        (7.0, "curvature", 0.9),
+        (8.0, "constant", 1.86),
+    ] {
+        for turned in [false, true] {
+            let case = format!("upright={upright}, top={style}, floor={radius}, turned={turned}");
+            eprintln!("DIAG case {case}");
+            if let Err(e) = replay(upright, style, radius, turned) {
+                eprintln!("DIAG failed {case}: {e}");
+                failed.push(format!("{case}: {e}"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// #36397. Only the edge common to both faces may be passed to the blend.
 #[test]
 fn between_faces_rounds_only_the_shared_edge_of_a_cube() {

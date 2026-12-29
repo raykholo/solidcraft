@@ -3994,6 +3994,7 @@ impl CircularCrossSectionFsg {
         }
         let [rail1, rail2] = rails;
         let corners = round_corners(center_line, rail1, rail2, points, ball)?;
+        eprintln!("DIAG circle solver={solver_type:?} corners={corners:?}");
         if !corners.is_empty() {
             return Ok(None);
         }
@@ -4018,7 +4019,27 @@ impl CircularCrossSectionFsg {
         // round of one radius between NURBS faces: the definition its certificate encloses;
         // c5b6bb7, WR-714)
         let constant_ball = solver_type == FilletSolverType::ConstRadius;
-        for b in bases {
+        for (side, b) in bases.into_iter().enumerate() {
+            eprintln!(
+                "DIAG circle support={side} kind={:?}",
+                core::mem::discriminant(b.kind())
+            );
+            if let SurfaceKind::BSpline(s) = b.kind() {
+                match s.canonical() {
+                    Ok(c) => eprintln!(
+                        "DIAG support={side} degree=({}, {}) u={:?}/{:?} v={:?}/{:?} points={:?} weights={:?}",
+                        c.u_degree,
+                        c.v_degree,
+                        c.u_knots,
+                        c.u_multiplicities,
+                        c.v_knots,
+                        c.v_multiplicities,
+                        c.control_points,
+                        c.weights
+                    ),
+                    Err(e) => eprintln!("DIAG support={side} canonical error={e:?}"),
+                }
+            }
             let nurbs = match b.kind() {
                 SurfaceKind::BSpline(_)
                 | SurfaceKind::Plane(_)
@@ -4246,6 +4267,7 @@ impl CircularCrossSectionFsg {
         let cl = Curve::from(center_line.clone());
         let (sweep, revolve, _) =
             super::p1::circle_swept_or_revolved(k, &cl, rail1, rail2, approx_tol_3d)?;
+        eprintln!("DIAG circle radius={radius:.17e} sweep={sweep} revolve={revolve}");
         // a round whose rails meet at an end has no ball there. A piece of a law-cornered
         // round ends at its range instead, inside the rails, over which its law is enclosed
         // above the tolerance (`stays`): its rails may run on to where the ball fades to a
@@ -4313,9 +4335,13 @@ impl CircularCrossSectionFsg {
                 [&mut *uv_a, &mut *uv_b],
                 radius,
             ) {
-                Ok(Some(s)) => return Ok(Some(s)),
+                Ok(Some(s)) => {
+                    eprintln!("DIAG wall_plane made");
+                    return Ok(Some(s));
+                }
                 Err(e) if e.is_cancelled() => return Err(e),
-                Ok(None) | Err(_) => {}
+                Ok(None) => eprintln!("DIAG wall_plane declined"),
+                Err(e) => eprintln!("DIAG wall_plane error={e:?}"),
             }
         }
         let mut gn = GnSectionFsg::circle(arcs);
@@ -4340,6 +4366,11 @@ impl CircularCrossSectionFsg {
             [&mut *uv_a, &mut *uv_b],
             radius,
             law_round.as_ref(),
+        );
+        eprintln!(
+            "DIAG circle certificate pieces={} error={:?}",
+            gn.pieces,
+            first.as_ref().err()
         );
         if let Some(b) = shortly {
             b.law.count_proof_pieces(gn.pieces);

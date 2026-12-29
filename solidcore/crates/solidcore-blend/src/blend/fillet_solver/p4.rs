@@ -3119,6 +3119,12 @@ fn c4_trace(
         };
         let mut points = st.store.snapshot(cx.fillets, &st.tsect_pnts)?;
         let stat = do_point_intersection(fi, ops, cx, &mut points, args);
+        eprintln!(
+            "DIAG trace pass={loop_count} points={} status={:?} error={:?}",
+            points.len(),
+            ops.solver().status,
+            stat.as_ref().err()
+        );
         // Not upstream (tangency-labs/solidcraft#41907): for the attempt that ends the traces at the
         // edge. On the first pass only: a later one goes on from a point the pass before did not
         // reach, inside the edge, and always runs back past its start
@@ -5775,6 +5781,10 @@ impl crate::blend::fillet_intersector::FilletSolverOps for IntersectorSolver<'_>
         let sur0 = Surface::from(offset_surface(&*self.ops, 0)?.surface.clone());
         let sur1 = Surface::from(offset_surface(&*self.ops, 1)?.surface.clone());
         let radii = self.ops.constant_radii();
+        eprintln!(
+            "DIAG surface entry solver={solver_type:?} radii={radii:?} stations={}",
+            points.len()
+        );
         // (a variable round between NURBS faces is its definition too, the fork's 0d43b4c;
         // read only where the circle generator may take it)
         let law =
@@ -5825,7 +5835,7 @@ impl crate::blend::fillet_intersector::FilletSolverOps for IntersectorSolver<'_>
             ang_tol_rad: this_ang_tol_rad,
             law,
         };
-        let (surface, kept) = generator.create_surface_replacing_uv(
+        let generated = generator.create_surface_replacing_uv(
             k,
             approx_tol_3d,
             solver_type,
@@ -5836,7 +5846,9 @@ impl crate::blend::fillet_intersector::FilletSolverOps for IntersectorSolver<'_>
             [&sur0, &sur1],
             [uv1, uv2],
             Some(&ball),
-        )?;
+        );
+        eprintln!("DIAG surface result error={:?}", generated.as_ref().err());
+        let (surface, kept) = generated?;
         // (the fork's `rFilletSolver.AddLawCornerPieces`, 7babe17, is `FlushCurve`'s, once
         // its stations are final: `keep_law_corner_pieces`)
         Ok((Some(surface), kept))

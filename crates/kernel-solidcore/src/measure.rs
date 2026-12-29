@@ -125,7 +125,9 @@ pub fn measure_mass(b: &Body) -> Result<MassMeasure> {
 fn integrate(b: &Body) -> Result<(crate::body::MassKept, std::sync::Arc<solidcraft_smlib::Brep>)> {
     let (m, form) = crate::guard("SMLib mass properties", || {
         let form = b.measured_form()?;
-        let m = form.mass_properties(ACCURACY).map_err(|e| crate::smlib_error("SMLib mass properties", e))?;
+        let measured = form.mass_properties(ACCURACY);
+        eprintln!("DIAG mass properties error={:?}", measured.as_ref().err());
+        let m = measured.map_err(|e| crate::smlib_error("SMLib mass properties", e))?;
         Ok((m, form))
     })?;
     let tensor = m.inertia_tensor();
