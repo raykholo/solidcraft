@@ -27,8 +27,10 @@
 //! - **Touching:** an edge or vertex solids touching each other share is copied once per solid;
 //!   an edge one solid touches itself along (four or more uses in a shell) is copied once per
 //!   pair of faces the kernel's radial order puts across one sector round it.
-//! - **Order:** faces, edges and vertices renumbered in the record's canonical walk, each edge's
-//!   uses from that walk (`upper = !forward`); [`Order`] names each record entity's kernel one.
+//! - **Order:** shells keep their region order; within each shell, faces follow the kernel's
+//!   face list, independently of the shell walk's seed. Edges and vertices follow that
+//!   canonical walk, each edge's uses from it (`upper = !forward`); [`Order`] names each
+//!   record entity's kernel one.
 //! - **Tolerances:** each edge's and vertex's own (the largest of its own, the body's and its
 //!   faces'), the body's the least of them.
 
@@ -986,12 +988,19 @@ fn canonical(
     let Parts {
         mut faces,
         mut edges,
-        shells,
+        mut shells,
         kinds,
         sheets,
         regions,
         radial,
     } = parts;
+    // Shell face-use order is a product of stitching and classification walks. Its seed
+    // can change with the last bits of coincident endpoints. Face indices here already
+    // name the kernel's face-list order: use that order inside each shell, retaining the
+    // record's required region/shell walk and every face's orientation.
+    for shell in &mut shells {
+        shell.sort_by_key(|&(face, _)| face);
+    }
     let (mut edge_source, vertex_source) =
         split_shared(&mut faces, &mut edges, &shells, &sheets, n_vertices)?;
     let split_edges = split_touching(&mut faces, &mut edges, &mut edge_source, &radial)?;

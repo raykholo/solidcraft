@@ -960,6 +960,188 @@ fn boxed(k: &mut Kernel, o: [f64; 3], s: f64) -> Brep {
     primitives::create_box(k, Vec3::new(o[0], o[1], o[2]), s, s, s).unwrap()
 }
 
+/// The tab-slot tool, with 20 mm overshoot at either end; zero radius is a sharp slot.
+fn slot_order_tool(k: &mut Kernel, radius: f64, half_turn: bool) -> solidcore::Result<Brep> {
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_4, PI};
+
+    let (left, right, bottom, top) = (54.9, 105.1, 29.9, 60.1);
+    let q = Point2::new;
+    let mut segs = Vec::new();
+    if radius == 0.0 {
+        let corners = [q(left, bottom), q(right, bottom), q(right, top), q(left, top)];
+        for (&a, &b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+            segs.push(Seg2::Line { a, b });
+        }
+    } else {
+        let h = radius * FRAC_1_SQRT_2;
+        let arcs = [
+            (q(left + h, bottom + h), 3.0 * FRAC_PI_4),
+            (q(right - h, bottom + h), -3.0 * FRAC_PI_4),
+            (q(right - h, top - h), -FRAC_PI_4),
+            (q(left + h, top - h), FRAC_PI_4),
+        ]
+        .map(|(center, start)| Seg2::Arc {
+            center,
+            radius,
+            start,
+            sweep: PI,
+        });
+        for (&arc, next) in arcs.iter().zip(arcs.iter().cycle().skip(1)) {
+            segs.push(arc);
+            segs.push(Seg2::Line {
+                a: arc.end(),
+                b: next.start(),
+            });
+        }
+    }
+    let frame = if half_turn {
+        Frame {
+            origin: [160.0, 90.0, 0.0],
+            x_axis: [-1.0, 0.0, 0.0],
+            y_axis: [0.0, -1.0, 0.0],
+        }
+    } else {
+        Frame {
+            origin: [0.0; 3],
+            x_axis: [1.0, 0.0, 0.0],
+            y_axis: [0.0, 1.0, 0.0],
+        }
+    };
+    extrude_region(
+        k,
+        &frame,
+        &Region2 {
+            outer: Loop2 { segs },
+            holes: Vec::new(),
+        },
+        -20.0,
+        60.0,
+    )
+}
+
+/// Wall identity in local coordinates: four planes and four corner cylinders; no caps.
+fn slot_wall(surface: &Surface, half_turn: bool) -> Option<char> {
+    let local = |[x, y, z]: [f64; 3]| {
+        if half_turn {
+            [160.0 - x, 90.0 - y, z]
+        } else {
+            [x, y, z]
+        }
+    };
+    match surface {
+        Surface::Plane {
+            origin,
+            u_axis,
+            v_axis,
+        } => {
+            let nx = u_axis[1] * v_axis[2] - u_axis[2] * v_axis[1];
+            let ny = u_axis[2] * v_axis[0] - u_axis[0] * v_axis[2];
+            let [x, y, _] = local(*origin);
+            if nx.abs() > ny.abs() {
+                Some(if x < 80.0 { 'L' } else { 'R' })
+            } else if ny.abs() > 0.0 {
+                Some(if y < 45.0 { 'B' } else { 'T' })
+            } else {
+                None
+            }
+        }
+        Surface::Cylinder { frame, .. } => {
+            let [x, y, _] = local(frame.origin);
+            Some(match (x < 80.0, y < 45.0) {
+                (true, true) => 'a',
+                (false, true) => 'b',
+                (false, false) => 'c',
+                (true, false) => 'd',
+            })
+        }
+        _ => panic!("unexpected slot surface: {surface:?}"),
+    }
+}
+
+/// The plate is 160 x 100 x 40. Clearance makes the slot rectangle 50.2 x 30.2.
+/// Each dogbone adds a semicircle less its right triangle, r²(PI/2 - 1), so
+/// V = 640000 - 40 * (50.2 * 30.2 + 4r²(PI/2 - 1)).
+#[test]
+fn slot_faces_keep_operand_order_across_sizes_orientations_and_shell_seeds() {
+    use solidcore::boolean::api_brep::boolean_difference;
+    use solidcore::topology::shell::ShellMembers;
+    use std::f64::consts::FRAC_PI_2;
+
+    let mut rounded_order = None;
+    for half_turn in [false, true] {
+        for diameter_in in [0.15, 0.30, 0.45, 0.30 - 1e-10, 0.30 + 1e-10, 0.0] {
+            let case = format!("diameter {diameter_in} in, half-turn {half_turn}");
+            let mut k = kernel();
+            let radius = diameter_in * 25.4 * 0.5;
+            let mut tool = slot_order_tool(&mut k, radius, half_turn)
+                .unwrap_or_else(|e| panic!("{case}: tool: {e}"));
+            let (tool_record, tool_order) = to_record(&mut k, &mut tool)
+                .unwrap_or_else(|e| panic!("{case}: tool record: {e}"));
+            assert_eq!(tool_order.faces, tool.face_list(), "{case}: tool order");
+            let walls: Vec<_> = tool_record
+                .faces
+                .iter()
+                .filter_map(|f| slot_wall(&f.surface, half_turn))
+                .collect();
+            assert_eq!(walls.len(), if radius == 0.0 { 4 } else { 8 }, "{case}");
+            if radius > 0.0 {
+                if let Some(expected) = &rounded_order {
+                    assert_eq!(&walls, expected, "{case}: tool wall identities moved");
+                } else {
+                    rounded_order = Some(walls.clone());
+                }
+            }
+            let target = primitives::create_box(&mut k, Vec3::ZERO, 160.0, 100.0, 40.0)
+                .unwrap_or_else(|e| panic!("{case}: plate: {e}"));
+            let target_order = target.face_list().to_vec();
+            let mut result = boolean_difference(&mut k, target, tool)
+                .unwrap_or_else(|e| panic!("{case}: cut: {e}"));
+            let expected = 640_000.0
+                - 40.0 * (50.2 * 30.2 + 4.0 * radius * radius * (FRAC_PI_2 - 1.0));
+            let measured = volume(&k, &mut result);
+            assert!(
+                (measured - expected).abs() <= 1e-7 * expected,
+                "{case}: {measured} vs {expected}"
+            );
+            valid(&mut k, &mut result);
+            let (record, order) = to_record(&mut k, &mut result)
+                .unwrap_or_else(|e| panic!("{case}: result record: {e}"));
+            assert_eq!(order.faces, result.face_list(), "{case}: result order");
+            assert_eq!(&order.faces[..6], &target_order, "{case}: target faces moved");
+            let actual: Vec<_> = record.faces[6..]
+                .iter()
+                .filter_map(|f| slot_wall(&f.surface, half_turn))
+                .collect();
+            assert_eq!(actual, walls, "{case}: copied wall identities moved");
+            assert_eq!(record.faces.len(), 6 + walls.len(), "{case}");
+            // Force another seed and traversal direction, independently of libm rounding.
+            let shells: Vec<_> = result.shells().ids().collect();
+            for shell in shells {
+                let shell = result
+                    .shell_mut(shell)
+                    .unwrap_or_else(|e| panic!("{case}: shell: {e}"));
+                if let ShellMembers::Faceuses(uses) = &mut shell.members {
+                    let shifted = uses
+                        .iter()
+                        .cycle()
+                        .skip(1)
+                        .take(uses.len())
+                        .copied()
+                        .collect();
+                    *uses = shifted;
+                    uses.reverse();
+                }
+            }
+            result.refresh_cached_topology();
+            let (again, again_order) = to_record(&mut k, &mut result)
+                .unwrap_or_else(|e| panic!("{case}: changed shell seed: {e}"));
+            assert_eq!(again_order.faces, order.faces, "{case}: shell seed moved faces");
+            assert_eq!(again, record, "{case}: shell seed moved the record");
+            round_trip(&mut k, &case, &mut result);
+        }
+    }
+}
+
 /// A box with a cubic void: the void is a bounded region of its own, its shell listed by the
 /// material round it as an inner shell, and the enclosing shell goes first again however the
 /// kernel's list is turned.

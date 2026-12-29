@@ -592,6 +592,9 @@ struct Faces {
     other_delete: Vec<FaceId>,
     primary_sets: Vec<Vec<FaceId>>,
     other_sets: Vec<Vec<FaceId>>,
+    /// Newly made primary faces by their source in the other operand. Applied only after
+    /// all topology edits, so face ordering cannot change a geometric cleanup's choices.
+    copies: BTreeMap<FaceId, Vec<FaceId>>,
     /// Not upstream (#17118): the tangent patches found at common edges, resolved by
     /// [`resolve_tangent_patches`] once every common edge has been visited.
     tangent_patches: Vec<TangentPatch>,
@@ -4639,6 +4642,31 @@ fn classify_other_region_split(
     })
 }
 
+/// Keep the primary faces first, then copies in their source operand's list order.
+/// Classification and insertion still run in their own order: neither the walk's seed nor
+/// a region split's insertion order is a face's identity. Pieces of one source stay together.
+fn order_copied_faces(
+    primary: &mut Brep,
+    other: &Brep,
+    copies: &BTreeMap<FaceId, Vec<FaceId>>,
+) -> Result<()> {
+    let mut ranks = BTreeMap::new();
+    for (source_rank, source) in other.face_list().iter().enumerate() {
+        if let Some(made) = copies.get(source) {
+            for (piece_rank, &face) in made.iter().enumerate() {
+                ranks.insert(face, (source_rank, piece_rank));
+            }
+        }
+    }
+    if ranks.is_empty() {
+        return Ok(());
+    }
+    let mut order = primary.face_list().to_vec();
+    // Stable sorting leaves primary faces (None) in their existing order, ahead of copies.
+    order.sort_by_key(|face| ranks.get(face).copied());
+    primary.set_face_list(order)
+}
+
 fn make_other_faces(
     kernels: &mut BooleanKernels<'_>,
     primary: &mut Brep,
@@ -4646,7 +4674,7 @@ fn make_other_faces(
     intersector: &mut impl ManifoldIntersector,
     attributes: &mut AttributeStore,
     operation: BooleanOperation,
-    faces: &Faces,
+    faces: &mut Faces,
 ) -> Result<()> {
     const BATCH: usize = 32;
     let (_, mated_other_edges) = intersector.common_edges(primary, other)?;
@@ -4686,6 +4714,7 @@ fn make_other_faces(
     );
     let mut precomputed = crate::boolean::merge::p2::MakeFaceusePrecomputed::default();
     let mut copied_faces: BTreeSet<FaceId> = BTreeSet::new();
+    let mut copies = BTreeMap::new();
     let mut region_splits: BTreeMap<RegionId, Vec<(usize, OtherRegionSplit)>> = BTreeMap::new();
     let mut split_epoch = 0usize;
     let mut all_opaque = false;
@@ -4767,6 +4796,7 @@ fn make_other_faces(
         } else {
             MadeFaceuse::default()
         };
+        copies.insert(f, made.faces.clone());
         if !preclassified.is_empty() && !all_opaque {
             copied_faces.extend(made.faces.iter().copied());
             let regions_after = bp::regions(primary, None)?.len();
@@ -4846,6 +4876,7 @@ fn make_other_faces(
             }
         }
     }
+    faces.copies = copies;
     Ok(())
 }
 
@@ -6308,6 +6339,9 @@ fn manifold_boolean_translated(
             removed?;
         }
     }
+    if let (Some(primary), Some(other)) = (primary.as_mut(), other.as_ref()) {
+        order_copied_faces(primary, other, &faces.copies)?;
+    }
     finish_boolean(
         kernels,
         primary,
@@ -6343,6 +6377,34 @@ fn finish_boolean(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copied_faces_follow_operand_order_instead_of_classification_order() {
+        use crate::topology::{Face, Shell};
+
+        let mut primary = Brep::new();
+        let shell = primary.add_shell_record(Shell::default()).unwrap();
+        let mut add = || primary.add_face_record(Face::new(shell)).unwrap();
+        let [p0, p1, c1, c2a, c0, c2b] = std::array::from_fn(|_| add());
+        primary.set_face_list(vec![p1, p0, c1, c2a, c0, c2b]).unwrap();
+
+        let mut other = Brep::new();
+        let shell = other.add_shell_record(Shell::default()).unwrap();
+        let mut add = || other.add_face_record(Face::new(shell)).unwrap();
+        let [s0, s1, s2] = std::array::from_fn(|_| add());
+        // Operand order need not be arena allocation order.
+        other.set_face_list(vec![s2, s0, s1]).unwrap();
+        let copies = BTreeMap::from([(s1, vec![c1]), (s2, vec![c2a, c2b]), (s0, vec![c0])]);
+        order_copied_faces(&mut primary, &other, &copies).unwrap();
+        assert_eq!(primary.face_list(), &[p1, p0, c2a, c2b, c0, c1]);
+
+        // A deleted piece is not reinserted; unmoved primary faces keep their order.
+        primary.remove_face_record(c2a).unwrap();
+        order_copied_faces(&mut primary, &other, &copies).unwrap();
+        assert_eq!(primary.face_list(), &[p1, p0, c2b, c0, c1]);
+        order_copied_faces(&mut primary, &other, &BTreeMap::new()).unwrap();
+        assert_eq!(primary.face_list(), &[p1, p0, c2b, c0, c1]);
+    }
 
     /// #40977: a check of a merge that reads both B-reps leaves them as it found them, with no
     /// surface cache, whether it wrote to one or not. The merge goes on with caches made anew: with

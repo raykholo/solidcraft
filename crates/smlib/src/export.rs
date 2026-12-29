@@ -1618,7 +1618,12 @@ impl Tolerances {
 
 fn canonical(parts: Parts, n_vertices: usize, flat: View, tolerances: &Tolerances) -> Res<(b::Brep, Order, usize)> {
     let tolerance = tolerances.body;
-    let Parts { mut faces, mut edges, shells, regions, radial, omitted_faces } = parts;
+    let Parts { mut faces, mut edges, mut shells, regions, radial, omitted_faces } = parts;
+    // Face indices in these arrays are the kernel's face-list order. A shell walk's
+    // seed can change during stitching; it must not renumber the faces on export.
+    for shell in &mut shells {
+        shell.sort_by_key(|&(face, _)| face);
+    }
     let n_edges = edges.len();
     // A copy made by the splits keeps the tolerance of the array edge or vertex it copies.
     let (mut edge_source, vertex_source) = split_shared(&mut faces, &mut edges, &shells, n_vertices)?;

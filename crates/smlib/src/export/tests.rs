@@ -21,6 +21,29 @@ mod native_tests {
     }
 
     #[test]
+    fn changing_a_shell_walks_start_does_not_rename_its_faces() {
+        for (name, body, _) in primitives() {
+            let arrays = body.arrays().unwrap_or_else(|e| panic!("{name}: arrays: {e}"));
+            let (expected, _, _) = native_ordered(&arrays).unwrap_or_else(|e| panic!("{name}: export: {e}"));
+            let flat = View(&arrays);
+            let shells = blocks(flat.i(SHELL_FACEUSE_COUNT), flat.i(FACEUSE_FACE).len(), "face uses")
+                .unwrap_or_else(|e| panic!("{name}: shell blocks: {e}"));
+            let mut shifted = arrays.clone();
+            for uses in shells {
+                if uses.is_empty() {
+                    continue;
+                }
+                for id in [FACEUSE_FACE, FACEUSE_ORIENTATION] {
+                    let values = shifted.ints.get_mut(&id).unwrap_or_else(|| panic!("{name}: array {id}"));
+                    values[uses.clone()].rotate_left(1);
+                }
+            }
+            let (actual, _, _) = native_ordered(&shifted).unwrap_or_else(|e| panic!("{name}: shifted export: {e}"));
+            assert_eq!(actual, expected, "{name}: a different shell seed moved face indices");
+        }
+    }
+
+    #[test]
     fn every_primitive_exports_validates_and_keeps_its_volume() {
         for (name, b, exact) in primitives() {
             let check = b.check(CheckLevel::All).unwrap();

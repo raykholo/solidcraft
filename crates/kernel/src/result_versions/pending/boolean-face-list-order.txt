@@ -1,0 +1,1 @@
+boolean: retain operand face order instead of classification and shell traversal order (#27371)
