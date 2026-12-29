@@ -308,6 +308,85 @@ fn closed_volume(b: &brep::Brep) -> f64 {
     six / 6.0
 }
 
+/// A 20 x 10 x h mm plate has volume 200h mm³: 2 mm³ at the reported h = 0.01,
+/// apart from STL's `f32` rounding of h (widened here as the reader does).
+/// Its distinct cap planes must survive surface sharing even below the 0.05 mm tolerance.
+/// The 0.05 and 0.1 mm neighbours already reconstructed correctly; the finer tolerance is the
+/// reported workaround. Each case also runs mirrored and with its thickness along x.
+#[test]
+fn thin_plates_keep_both_cap_planes_and_their_volume() {
+    for (height, tolerance) in [(0.001_f32, 0.05), (0.01, 0.05), (0.03, 0.05), (0.05, 0.05), (0.1, 0.05), (0.01, 0.0005)] {
+        let height = f64::from(height);
+        for orientation in 0..3 {
+            let positions: Vec<[f64; 3]> = [
+                [0.0, 0.0, 0.0],
+                [20.0, 0.0, 0.0],
+                [20.0, 10.0, 0.0],
+                [0.0, 10.0, 0.0],
+                [0.0, 0.0, height],
+                [20.0, 0.0, height],
+                [20.0, 10.0, height],
+                [0.0, 10.0, height],
+            ]
+            .into_iter()
+            .map(|[x, y, z]: [f64; 3]| match orientation {
+                1 => [-x, y, z],
+                2 => [z, x, y],
+                _ => [x, y, z],
+            })
+            .collect();
+            let triangles = [
+                [0, 2, 1],
+                [0, 3, 2],
+                [4, 5, 6],
+                [4, 6, 7],
+                [0, 1, 5],
+                [0, 5, 4],
+                [1, 2, 6],
+                [1, 6, 5],
+                [2, 3, 7],
+                [2, 7, 6],
+                [3, 0, 4],
+                [3, 4, 7],
+            ]
+            .map(|[a, b, c]| if orientation == 1 { [a, c, b] } else { [a, b, c] });
+            let case = format!("height {height}, tolerance {tolerance}, orientation {orientation}");
+            let made = reconstruct(&positions, &triangles, tolerance).unwrap_or_else(|e| panic!("{case}: {e}"));
+            let b = &made.brep;
+            let volume = closed_volume(b);
+            let expected = 200.0 * height;
+            assert!((volume - expected).abs() < 1e-9 * expected, "{case}: volume {volume}, expected {expected}");
+            assert_eq!((b.surface_faces(), b.facet_faces(), b.demoted), (6, 0, 0), "{case}");
+            assert_eq!((b.vertices.len(), b.edges.len()), (8, 12), "{case}");
+            for p in &positions {
+                assert!(b.vertices.iter().any(|q| geom::norm(geom::sub(*p, *q)) < 1e-9 * height), "{case}: missing corner {p:?}");
+            }
+        }
+    }
+}
+
+/// Disconnected pieces of the same plane still share it: the new separation check concerns
+/// different supporting planes, not different origins within one plane.
+#[test]
+fn coplanar_islands_still_share_their_plane() {
+    let triangles = [
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
+        [[0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+        [[10.0, 0.0, 0.0], [11.0, 0.0, 0.0], [11.0, 1.0, 0.0]],
+        [[10.0, 0.0, 0.0], [11.0, 1.0, 0.0], [10.0, 1.0, 0.0]],
+    ];
+    let mut mesh = mesh::Mesh::new(triangles.into_iter().flatten().flatten().collect()).unwrap();
+    mesh.set_tolerance(0.05).unwrap();
+    let painted = paint::auto_paint_watched(&mesh, &watch::Watch::none()).unwrap();
+    assert_eq!(painted.groups.len(), 2);
+    assert_eq!(painted.supergroups.len(), 1);
+    assert_eq!(painted.supergroups[0].members.len(), 2);
+    for g in &painted.groups {
+        assert_eq!(g.kind, Some(surface::Kind::Plane));
+        assert_eq!(g.supergroup, Some(0));
+    }
+}
+
 /// The step's two facets have all their corners on the side's surface: moved onto it, they fall on one line. The side
 /// becomes facets instead and the step keeps its shape. The body is then the mesh, whose volume is the box's 1000 mm³
 /// plus, over each side facet that reaches r1 or r2, its area in the side times the mean of its corners' heights:

@@ -250,6 +250,7 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
                     out.sort_by_key(|&c| (!cands[c].doubtful, cands[c].tris.len()));
                     if let Some(&c) = out.first() {
                         keep[c] = false;
+                        eprintln!("DIAG demote candidate={c} surface={:?} tris={:?} unmet={sets:?}", cands[c].surface, cands[c].tris);
                         gone += 1;
                     }
                 }
@@ -267,6 +268,7 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
     step(3)?;
     let mesh_volume: f64 = members.iter().map(|m| volume(&verts, &tv, m) / 6.0).sum();
     let gap = volume_gap(&verts, &tv, &layout, tol);
+    eprintln!("DIAG built mesh_volume={mesh_volume} gap={gap} tol={tol} surfaces={:?} vertices={:?}", layout.surfaces, layout.pos);
     let mut brep = assemble(tol, &tv, &body, bodies, layout, keep.iter().filter(|k| !**k).count());
     (brep.mesh_volume, brep.volume_gap) = (mesh_volume, gap);
     step(4)?;

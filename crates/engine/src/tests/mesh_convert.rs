@@ -1277,6 +1277,48 @@ fn reconstructed(facets: &[[[f64; 3]; 3]], case: &str) -> (usize, usize, usize, 
     (of("plane"), of("cylinder"), faces.values().sum(), volume(&mut s))
 }
 
+/// #43451: 20 x 10 x h has volume 200h mm³, hence 2 mm³ at h = 0.01, also mirrored.
+/// The height is rounded to `f32` as in the reported STL, then widened as the reader does.
+/// The 0.05 and 0.1 mm neighbours already build correctly at the same 0.05 mm tolerance.
+#[test]
+#[cfg(feature = "mesh-convert")]
+fn reconstruct_preserves_the_volume_of_a_plate_thinner_than_its_tolerance() {
+    for (height, mirrored) in [(0.01_f32, false), (0.01, true), (0.05, false), (0.1, false)] {
+        let height = f64::from(height);
+        let points = [
+            [0.0, 0.0, 0.0],
+            [20.0, 0.0, 0.0],
+            [20.0, 10.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, height],
+            [20.0, 0.0, height],
+            [20.0, 10.0, height],
+            [0.0, 10.0, height],
+        ]
+        .map(|[x, y, z]: [f64; 3]| if mirrored { [-x, y, z] } else { [x, y, z] });
+        let facets = [
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [1, 2, 6],
+            [1, 6, 5],
+            [2, 3, 7],
+            [2, 7, 6],
+            [3, 0, 4],
+            [3, 4, 7],
+        ]
+        .map(|[a, b, c]| if mirrored { [points[a], points[c], points[b]] } else { [points[a], points[b], points[c]] });
+        let case = format!("height {height}, mirrored {mirrored}");
+        let (planes, cylinders, faces, volume) = reconstructed(&facets, &case);
+        assert_eq!((planes, cylinders, faces), (6, 0, 6), "{case}");
+        let expected = 200.0 * height;
+        assert!((volume - expected).abs() < 1e-6 * expected, "{case}: volume {volume}, expected {expected}");
+    }
+}
+
 /// #39246: the corners of a nut's flats are on a cylinder about its bore, which was made of them: a washer. The same
 /// of a square plate under a round shaft, and of a hexagon socket in a round body.
 ///

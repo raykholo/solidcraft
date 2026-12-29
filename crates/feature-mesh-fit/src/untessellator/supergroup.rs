@@ -324,10 +324,17 @@ fn sliver_candidates<'a>(
 /// painted as tori and planes (00002498_000).
 fn lies_on(g: &Group, s: &Surface, mesh: &Mesh) -> bool {
     let tol = if g.max_deviation > super::deviation::doubt_rel(mesh.on_rel) * mesh.diagonal { mesh.exact() } else { on_tol(g.max_deviation, mesh) };
-    !g.tris.is_empty()
+    // Separate parallel supports are not pieces of one plane, even when the fitting tolerance
+    // covers both: sharing their joint fit would move both sides of a thin wall to its middle.
+    let separate_planes = g.fit.is_some_and(|f| f.surface.analytic().is_disjoint_parallel_plane(&s.analytic()));
+    let held = !g.tris.is_empty()
         && worst_distance(&g.tris, mesh, s, tol) <= tol
         && (faces_along(&g.tris, mesh, s)
-            || ((g.kind == Some(s.kind()) || worst_distance(&g.tris, mesh, s, mesh.exact()) <= mesh.exact()) && faces_along_coarse(&g.tris, mesh, s)))
+            || ((g.kind == Some(s.kind()) || worst_distance(&g.tris, mesh, s, mesh.exact()) <= mesh.exact()) && faces_along_coarse(&g.tris, mesh, s)));
+    if held && g.kind == Some(Kind::Plane) && s.kind() == Kind::Plane {
+        eprintln!("DIAG plane-membership group={} own={:?} candidate={s:?} tol={tol} old_member={held} separate={separate_planes}", g.id, g.fit.map(|f| f.surface));
+    }
+    !separate_planes && held
 }
 
 /// For each candidate, the groups lying on it: a flat face only where it is a chord of it (`Chords`).
@@ -473,6 +480,7 @@ pub fn find_supergroups(mesh: &Mesh, groups: &[Group], watch: &Watch) -> Vec<Sup
             }
         };
         let (mut surface, mut max_deviation) = settle(&members);
+        eprintln!("DIAG shared-plane members={members:?} surface={surface:?} max_deviation={max_deviation}");
         // never doubtful members with members on the surface: those of the largest member's verdict stay
         let on = |g: usize, s: &Surface| worst_distance(&groups[g].tris, mesh, s, f64::INFINITY) <= mesh.exact();
         let Some(&lead) = members.iter().max_by(|&&a, &&b| area[a].total_cmp(&area[b]).then(b.cmp(&a))) else { break };

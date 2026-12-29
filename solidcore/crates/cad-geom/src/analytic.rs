@@ -4,6 +4,8 @@
 use cad_values::Vec3;
 
 use crate::det;
+use crate::exact::diff_products_sign;
+use crate::interval::Interval;
 use crate::vector::{cross, dot};
 
 /// An analytic surface by its placement: points and unit directions in the caller's coordinates.
@@ -55,6 +57,37 @@ pub enum Analytic {
 }
 
 impl Analytic {
+    /// Whether these are proved to be parallel planes at different offsets.
+    ///
+    /// Parallelism is exact on the supplied normals, using significand products rather than a
+    /// rounded cross product. The offset is enclosed with outward arithmetic. Other surfaces,
+    /// invalid planes and an offset whose enclosure contains zero return false. No fitting
+    /// tolerance can make two planes proved disjoint into one supporting surface.
+    #[must_use]
+    pub fn is_disjoint_parallel_plane(&self, other: &Self) -> bool {
+        let Self::Plane { origin: a, normal: n } = *self else {
+            return false;
+        };
+        let Self::Plane { origin: b, normal: m } = *other else {
+            return false;
+        };
+        if !n.into_iter().any(|c| c != 0.0) || !m.into_iter().any(|c| c != 0.0) {
+            return false;
+        }
+        let [nx, ny, nz] = n;
+        let [mx, my, mz] = m;
+        let parallel = [(nx, my, ny, mx), (nx, mz, nz, mx), (ny, mz, nz, my)]
+            .into_iter()
+            .all(|(a, b, c, d)| diff_products_sign(a, b, c, d) == Some(0));
+        if !parallel {
+            return false;
+        }
+        let offset = a.into_iter().zip(b).zip(n).fold(Interval::ZERO, |sum, ((a, b), n)| {
+            sum.add(Interval::point(b).sub(Interval::point(a)).scale(n))
+        });
+        offset.is_finite() && !offset.contains_zero()
+    }
+
     /// The signed distance of `q` from the surface, positive the way [`Analytic::unit_normal`]
     /// points.
     #[must_use]
@@ -185,6 +218,45 @@ fn perp_of(a: [f64; 3]) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn separate_parallel_planes_do_not_share_a_support() {
+        let plane = |origin: [f64; 3], normal: [f64; 3]| Analytic::Plane { origin, normal };
+        let bottom = plane([0.0; 3], [0.0, 0.0, -1.0]);
+        for height in [0.001, 0.01, 0.03, 0.05, 0.1] {
+            let top = plane([10.0, 5.0, height], [0.0, 0.0, 1.0]);
+            assert!(bottom.is_disjoint_parallel_plane(&top), "height {height}");
+            assert!(top.is_disjoint_parallel_plane(&bottom), "height {height}");
+        }
+        // Moving a plane's origin within it or reversing its normal leaves the same support.
+        let same = plane([10.0, 5.0, 0.0], [0.0, 0.0, 1.0]);
+        assert!(!bottom.is_disjoint_parallel_plane(&same));
+        let tilted = plane([0.0; 3], [0.0, 1e-15, 1.0]);
+        assert!(!bottom.is_disjoint_parallel_plane(&tilted));
+
+        // A non-axis plane: x + y = 0, unchanged by the tangent shift (4, -4, 1).
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let oblique = plane([0.0; 3], [h, h, 0.0]);
+        let same = plane([4.0, -4.0, 1.0], [-h, -h, 0.0]);
+        assert!(!oblique.is_disjoint_parallel_plane(&same));
+        let shifted = plane([0.0, 0.01, 0.0], [-h, -h, 0.0]);
+        assert!(oblique.is_disjoint_parallel_plane(&shifted));
+        assert!(shifted.is_disjoint_parallel_plane(&oblique));
+
+        // These cross products underflow in f64, but the normals are not parallel exactly.
+        let tiny = plane([0.0; 3], [1e-200, 0.0, 1e-200]);
+        let other = plane([0.0, 1.0, 0.0], [1e-200, 1e-200, 1e-200]);
+        assert!(!tiny.is_disjoint_parallel_plane(&other));
+        let invalid = plane([0.0; 3], [0.0; 3]);
+        assert!(!invalid.is_disjoint_parallel_plane(&bottom));
+        let invalid = plane([f64::NAN, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        assert!(!invalid.is_disjoint_parallel_plane(&bottom));
+        let sphere = Analytic::Sphere {
+            center: [0.0; 3],
+            radius: 1.0,
+        };
+        assert!(!sphere.is_disjoint_parallel_plane(&bottom));
+    }
 
     /// At (3, 4, 0) from a cylinder of radius 2 about z: 5 - 2, along (0.6, 0.8, 0). At (6, 0, 8)
     /// from a sphere of radius 5: 10 - 5, along (0.6, 0, 0.8). At (6, 0, 0) from a torus of radii 4
