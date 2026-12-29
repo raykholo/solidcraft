@@ -498,6 +498,104 @@ fn a_chain_round_that_rolls_onto_a_round_its_end_face_misses_names_the_size_that
     builds(named[0]);
 }
 
+/// Diagnostic for the slanted chain, through one kernel call per row rather than ops retries.
+/// The starting volume is integral (200-y) h(y) dy = 487500 + 222750 pi. The front/slant
+/// wedge has angle pi/4, so its rail reaches y=100 at r=100/(1+1/sqrt(2)). Below that bound
+/// the x extent is 200-sqrt(2) r: its maximum is the front/slant round's point with normal
+/// (1,0,0). Reflecting x about 100 gives xmin=sqrt(2) r and xmax=200. This test deliberately
+/// collects every row before failing so one diagnostic run reveals both end and section paths.
+#[test]
+fn diagnose_a_chain_round_past_its_last_top_edge() {
+    use solidcore::blend::fillet_executive::api::fillet_edges;
+    use solidcore::error::SolidError;
+    use solidcore::query::api_queries::brep_bounding_box;
+    use solidcore::topology::brep::p2::is_manifold_solid;
+    use solidcore::topology::brep::validation::{check_brep, CheckLevel};
+
+    all_fixes();
+    let limit = 100.0 * (2.0 - std::f64::consts::SQRT_2);
+    let want_before = 487_500.0 + 222_750.0 * std::f64::consts::PI;
+    let h = 45.0 * std::f64::consts::SQRT_2;
+    let mut failures = Vec::new();
+    for mirrored in [false, true] {
+        for radius in [14.0, 15.0, 26.0, 27.0, 30.0, 58.0, 60.0] {
+            let label = format!("mirror {mirrored} radius {radius}");
+            eprintln!("DIAG row_begin {label} physical_limit={limit}");
+            let b = slanted_block_after_a_big_round();
+            let volume = b.volume(1e-12).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            assert!((volume - want_before).abs() < 1e-5, "{label}: {volume}");
+            if mirrored {
+                b.transform(&[
+                    [-1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [200.0, 0.0, 0.0, 1.0],
+                ])
+                .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            }
+            let picked = [
+                [110.0 + h, 90.0 - h, 10.0 + h],
+                [200.0, 0.0, 5.0],
+                [105.0, 95.0, 100.0],
+            ]
+            .map(|[x, y, z]: [f64; 3]| [if mirrored { 200.0 - x } else { x }, y, z]);
+            let indices = pick::edges(&b, &picked, 1e-3)
+                .unwrap_or_else(|e| panic!("{label}: {e:?}"))
+                .unwrap_or_else(|| panic!("{label}: no picked chain"));
+            assert_eq!(indices.len(), 3, "{label}");
+            let (mut k, mut part) = kernel_copy(&b);
+            let edges: Vec<_> = indices.iter().map(|&i| part.edge_list()[i]).collect();
+            let result = fillet_edges(&mut k, &mut part, &edges, radius, 1, 1, 1.0);
+            eprintln!("DIAG row_result {label} {result:?}");
+            match result {
+                Ok(()) => {
+                    if radius >= limit {
+                        failures.push(format!("{label}: built above the physical limit"));
+                    }
+                    let valid = check_brep(&mut k, &mut part, CheckLevel::Level2)
+                        .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+                    let manifold = is_manifold_solid(&part)
+                        .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+                    let bounds = brep_bounding_box(&k, &part, true)
+                        .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+                    let (lo, hi) = (bounds.min(), bounds.max());
+                    let shift = std::f64::consts::SQRT_2 * radius;
+                    let (xmin, xmax) = if mirrored {
+                        (shift, 200.0)
+                    } else {
+                        (0.0, 200.0 - shift)
+                    };
+                    eprintln!("DIAG row_shape {label} min={lo:?} max={hi:?} manifold={manifold} check={valid:?}");
+                    if !valid.lines().is_empty()
+                        || !manifold
+                        || (lo.x - xmin).abs() > 1e-4
+                        || (hi.x - xmax).abs() > 1e-4
+                        || lo.y.abs() > 1e-4
+                        || lo.z.abs() > 1e-4
+                        || (hi.y - 100.0).abs() > 1e-4
+                        || (hi.z - 100.0).abs() > 1e-4
+                    {
+                        failures.push(format!("{label}: wrong size or invalid body"));
+                    }
+                }
+                Err(error) => {
+                    if radius < limit {
+                        failures.push(format!("{label}: {error:?}"));
+                    } else if let SolidError::FilletRefused { fit, .. } = error {
+                        if (fit.size - limit).abs() > 0.02 {
+                            failures.push(format!("{label}: named {}, wanted {limit}", fit.size));
+                        }
+                    } else {
+                        failures.push(format!("{label}: not a sized refusal: {error:?}"));
+                    }
+                }
+            }
+            eprintln!("DIAG row_end {label}");
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// solidcore#3553 (the shape of #26589): a 20 x 40 x 3 plate with 2 mm plan corners, its top
 /// edge rounded 1 (cylinders along the sides, tori at the corners), then cut flat at z 2.4; with
 /// `holes`, fifteen holes of radius 1 through it, x = -3, 0, 3 and y = -12 to 12 by 6. The

@@ -150,6 +150,10 @@ pub fn calc_rational_spine_fillet_geom(
         })?
     };
 
+    eprintln!(
+        "DIAG rational_spine class={:?} start={start:?} end={end:?}",
+        blend.spine
+    );
     let s = ops.solver();
     let [o0, o1] = blend.offsets;
     let mut segs: Vec<Segment> = Vec::new();

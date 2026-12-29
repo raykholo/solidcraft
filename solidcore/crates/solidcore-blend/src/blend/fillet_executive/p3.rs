@@ -5833,21 +5833,12 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 }
             }
         }
-        let Some((limit, solver)) = least else {
+        let Some((limit, _)) = least else {
             return Ok(());
         };
-        let g = |x: f64| c_general(x, 0, 7);
-        self.note_open_fit(access, true, limit, FitKind::Radius, solver)?;
-        let edge = access.geometry_edge(solver)?;
-        let refused = self.record_no_room(
-            NoRoomReason::RailLeavesFace,
-            &format!(
-                "Fillet Error: a rail of the round rolls over a smooth edge of its face onto a face that no face at an end of the round meets, so the round has no face to end on there: a radius below {} keeps the rail on its face",
-                g(limit)
-            ),
-        );
-        self.error.edge = Some(edge);
-        refused
+        // DIAGNOSTIC ONLY: reach the construction hidden by this guard. Do not ship.
+        eprintln!("DIAG rolled_end_guard limit={limit} bypassed=true");
+        Ok(())
     }
 
     /// The fork's `CreateFilletBrep` block after the ball's regularity (862971f, e568e45,
@@ -5970,10 +5961,12 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             }
         }
         let build_result: Result<()> = (|| {
+            eprintln!("DIAG stage=corner_vertices");
             if let Err(failed) = self.create_corner_vertices(k, access) {
                 return self.refuse_corner_past_its_fit(k, access, failed);
             }
             self.adjust_corner_topology(k, access)?;
+            eprintln!("DIAG stage=solver_geometry");
             if let Err(failed) = self.calculate_solver_geometry(k, access) {
                 return self.refuse_unseeded_round_past_its_faces(k, access, failed);
             }
@@ -5981,17 +5974,20 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             self.refuse_face_consuming_blends(k, access)?;
             self.refuse_overlapping_bands(k, access)?;
             self.ease_set_back_sections(k, access)?;
+            eprintln!("DIAG stage=corner_edges");
             self.calculate_corner_edges(k, access)?;
             self.refuse_end_short_of_its_face(k, access)?;
             if let Err(failed) = self.trim_solver_rails(k, access) {
                 return self.refuse_corner_past_its_face(k, access, failed);
             }
+            eprintln!("DIAG stage=classify_rails");
             if let Err(failed) = self.classify_solver_rails(k, access) {
                 return match self.refuse_rollover_past_its_fit(k, access, failed) {
                     Err(failed) => self.refuse_end_run_not_built(k, access, failed),
                     refused => refused,
                 };
             }
+            eprintln!("DIAG stage=build_faces");
             let fillet = match self.build_fillet_faces(k, access) {
                 Ok(fillet) => fillet,
                 Err(failed) => return self.refuse_end_run_not_built(k, access, failed),

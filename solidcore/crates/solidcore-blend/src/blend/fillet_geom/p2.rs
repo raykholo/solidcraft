@@ -3834,6 +3834,10 @@ pub fn srf_srf_intersection_with_context(
                 return Ok(past);
             }
         }
+        eprintln!(
+            "DIAG end_intersection start={start_pnt:?} end={end_pnt:?} candidates={}",
+            candidates.len()
+        );
         return Err(SolidError::blend(
             OP_SRF_SRF,
             BlendFailure::SrfSrfNoCurveThroughEnds {

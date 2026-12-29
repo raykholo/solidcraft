@@ -2427,9 +2427,12 @@ fn c3_exact_by_class(
         return Ok(false);
     };
     let blend = classify_exact_blend(ops, cx.k, cx.target, first)?;
-    calc_exact_fillet_geom(
+    eprintln!("DIAG exact_class spine={:?}", blend.spine);
+    let built = calc_exact_fillet_geom(
         ops, cx.k, cx.target, cx.fillets, &blend, &tsects, None, false,
-    )
+    );
+    eprintln!("DIAG exact_build result={built:?}");
+    built
 }
 
 /// :1960-1977: `SM_CAST_PTR(SmBSplineSurface, pBaseSrf)`, else (another level of

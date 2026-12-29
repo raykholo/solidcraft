@@ -1501,6 +1501,10 @@ fn rolled_end_unbuilt(
     let Some(rail) = unbuilt else {
         return Ok(None);
     };
+    eprintln!(
+        "DIAG rolled_end_candidate edge={:?} rail={rail} radius={own}",
+        inputs.edge
+    );
     let mut lo = 0.0_f64;
     let mut hi = own;
     for _ in 0..LIMIT_BISECTIONS {
@@ -1595,6 +1599,10 @@ fn rails_wholly_past(
             let starts = probe(rail_starts_at_a_joint(
                 k, target, solver, inputs, rail, found, joints,
             ));
+            eprintln!(
+                "DIAG joint edge={:?} rail={rail} starts={starts:?}",
+                inputs.edge
+            );
             *solver.base_mut() = saved.clone();
             *off_face = starts? != Some(true);
             *kept |= !*off_face;

@@ -872,6 +872,16 @@ impl FilletSession<'_> {
                         Err(e) if e.is_unported_or_cancelled() => return Err(e),
                         Err(_) => Err(NoPlan::Uncertified("query failed")),
                     };
+                    match &planned {
+                        Ok(plan) => eprintln!(
+                            "DIAG end_plan solver={id:?} end={end} transfers={} run_out={:?}",
+                            plan.transfers.len(),
+                            plan.run_out
+                        ),
+                        Err(why) => {
+                            eprintln!("DIAG end_plan solver={id:?} end={end} rejected={why:?}");
+                        }
+                    }
                     // kept: a run-out wholly on the last piece (the end face meets no ball
                     // section of a transfer)
                     if let Ok(plan) = planned {

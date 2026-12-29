@@ -635,6 +635,9 @@ impl Recovery<'_> {
             return Ok(None);
         };
         if visited.contains(&next_face) {
+            eprintln!(
+                "DIAG chain_reentry from={hop_face:?} onto={next_face:?} edge={exit_edge:?} rejected=true"
+            );
             return Ok(None);
         }
         let tol = self
