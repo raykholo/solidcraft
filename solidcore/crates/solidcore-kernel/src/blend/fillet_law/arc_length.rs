@@ -446,6 +446,11 @@ impl ArcLengthMap {
 /// How many times a piece of [`FilletLaw::along_arc_length`]'s law may be halved.
 const MAX_HALVINGS: u32 = 10;
 
+/// How far inside a piece, as a share of the edge, its second derivative at a joint is read: far
+/// above the rounding of a joint's parameter (about 1e-16), and near enough that a smooth law's
+/// second derivative is the joint's to about as many digits.
+const INSIDE_JOINT: f64 = 1.0e-12;
+
 /// The share of the radius a piece of [`FilletLaw::along_arc_length`]'s law is held to.
 const LAW_FIT: f64 = 1.0e-12;
 
@@ -645,7 +650,7 @@ impl FilletLaw {
             .collect();
         let mut law = self.clone();
         // the law's value and derivatives by T at the share T, from the left of T or its right
-        let mut at = |share: f64, from_left: bool| -> Result<Node> {
+        let mut read = |share: f64, from_left: bool| -> Result<Node> {
             let node = nodes.iter().find(|(at, _)| *at == share);
             let t = node.map_or_else(|| t_of(share), |&(_, t)| t);
             let t_side = if reverse { !from_left } else { from_left };
@@ -673,6 +678,22 @@ impl FilletLaw {
                 left: slopes,
                 right: slopes,
             })
+        };
+        // The second derivative is read a hair inside the piece it is for. At a joint of the map or
+        // the law, or at an end of the edge, it jumps, and the parameter of any of them can round to
+        // the far side: the piece would be given its neighbour's, and no quintic then fits it. The
+        // radius and its slope go on over them, and are read there.
+        let mut at = |share: f64, from_left: bool| -> Result<Node> {
+            let mut node = read(share, from_left)?;
+            let inside = if from_left {
+                share - INSIDE_JOINT
+            } else {
+                share + INSIDE_JOINT
+            };
+            let dds = read(inside, from_left)?.left.dds;
+            node.left.dds = dds;
+            node.right.dds = dds;
+            Ok(node)
         };
         let mut pieces: Vec<[f64; 6]> = Vec::new();
         let mut knots: Vec<f64> = Vec::new();
