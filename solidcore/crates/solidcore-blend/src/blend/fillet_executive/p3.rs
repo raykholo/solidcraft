@@ -5982,6 +5982,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             self.refuse_overlapping_bands(k, access)?;
             self.ease_set_back_sections(k, access)?;
             self.calculate_corner_edges(k, access)?;
+            eprintln!("DIAG shell corner edges computed");
             self.refuse_end_short_of_its_face(k, access)?;
             if let Err(failed) = self.trim_solver_rails(k, access) {
                 return self.refuse_corner_past_its_face(k, access, failed);
@@ -5992,11 +5993,14 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                     refused => refused,
                 };
             }
+            eprintln!("DIAG shell rails trimmed and classified");
             let fillet = match self.build_fillet_faces(k, access) {
                 Ok(fillet) => fillet,
                 Err(failed) => return self.refuse_end_run_not_built(k, access, failed),
             };
+            eprintln!("DIAG shell faces built");
             self.stitch_fillet_faces(k, access, fillet)?;
+            eprintln!("DIAG shell stitched");
             Ok(())
         })();
         if let Err(err) = build_result {

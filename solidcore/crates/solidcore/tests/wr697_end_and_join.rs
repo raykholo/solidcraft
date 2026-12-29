@@ -730,6 +730,135 @@ fn kinked_plate(k: &mut Kernel, kink: f64, convex: bool) -> (Brep, [[f64; 3]; 2]
     )
 }
 
+/// The issue's two 50 x 60 x 1 plates, joined and rounded along both lower front edges.
+/// With `t = tan(theta/2)`, the floors meet at `C = (-t/2, 0, -1/2)`. The overlap's
+/// XZ quadrilateral has area `t/4` by shoelace, so the union volume is `6000 - 15t`.
+/// Each lower edge has length `50 - t/2`. At height `y` in `[0,r]`, a circular round
+/// removes depth `d = r - sqrt(r*r - (y-r)*(y-r))`. The two edge strips and their
+/// corner quadrilateral remove area `(100-t)d + t*d*d`. Integrating gives
+/// `integral(d) = r*r*(1-pi/4)` and `integral(d*d) = r*r*r*(5/3-pi/2)`, hence
+/// `V = 6000 - 15t - (100-t)r*r*(1-pi/4) - t*r*r*r*(5/3-pi/2)`.
+/// The mitre ends at `(-t/2,r,-1/2)` and `(-(1/2-r)t,0,-1/2+r)`, the crossings
+/// of the respective rails. Rigid motions and operand order preserve these answers.
+///
+/// The 2 degree neighbor already builds through the exact conic and must keep that
+/// result. At the smaller turns the section solves converge, but the old comparison
+/// with the provisional side-edge crossing refuses their exact endpoint. Every caller
+/// below includes those failing rows as well as the working neighbor.
+fn check_joined_plates_front_round(turned: bool, reverse_operands: bool) {
+    use solidcore::blend::blend_corner::TurnChoice;
+
+    let place = |p: Point3| {
+        if turned {
+            Point3::new(7.0 - p.y, -11.0 + p.x, 13.0 + p.z)
+        } else {
+            p
+        }
+    };
+    let mut failures = Vec::new();
+    // Check the neighbor first so a refusal of an issue row cannot hide a regression there.
+    for degrees in [2.0_f64, 0.03, 0.05, 0.1] {
+        eprintln!("DIAG begin turn={degrees} turned={turned} reverse={reverse_operands}");
+        let outcome = std::panic::catch_unwind(|| {
+        let mut k = all_fixes();
+        let theta = degrees.to_radians();
+        let (c, s) = (det::cos(theta), det::sin(theta));
+        let left = create_box(&mut k, Point3::new(-50.0, 0.0, -0.5), 50.0, 60.0, 1.0).unwrap();
+        let mut right = create_box(&mut k, Point3::new(0.0, 0.0, -0.5), 50.0, 60.0, 1.0).unwrap();
+        let mut rotation = Axis2Placement::default();
+        rotation
+            .set_canonical(Point3::ZERO, Vec3::new(c, 0.0, -s), Vec3::Y)
+            .unwrap();
+        transform(&mut k, &mut right, &rotation, None, false).unwrap();
+        let mut b = if reverse_operands {
+            boolean_union(&mut k, right, left).unwrap()
+        } else {
+            boolean_union(&mut k, left, right).unwrap()
+        };
+        if turned {
+            let mut placement = Axis2Placement::default();
+            placement
+                .set_canonical(place(Point3::ZERO), Vec3::Y, -Vec3::X)
+                .unwrap();
+            transform(&mut k, &mut b, &placement, None, false).unwrap();
+        }
+        let t = det::tan(0.5 * theta);
+        eprintln!("DIAG joined turn={degrees} want={:.15} got={:?}", 6000.0 - 15.0 * t, volume_at(&k, &mut b, 1e-12));
+        let edges = [
+            Point3::new(-5.0, 0.0, -0.5),
+            Point3::new(5.0 * c - 0.5 * s, 0.0, -5.0 * s - 0.5 * c),
+        ]
+        .map(|p| {
+            let p = place(p);
+            pick(&k, &b, [p.x, p.y, p.z])
+        });
+        assert_ne!(edges[0], edges[1]);
+        {
+            let mut fillet = FilletSession::new(&mut k, &mut b).unwrap();
+            fillet.set_turns(TurnChoice::Auto);
+            fillet
+                .prepare_per_edge_constant_radius(
+                    &mut k,
+                    &edges,
+                    &[0.2],
+                    &[FilletSurfaceGeneratorType::Circular],
+                    1,
+                    1.0,
+                )
+                .unwrap();
+            fillet.create_corners(&k, None).unwrap();
+            fillet.do_filleting(&mut k, None).unwrap_or_else(|error| {
+                panic!("turn={degrees} turned={turned} reverse={reverse_operands}: {error:?}")
+            });
+        }
+        stitch_and_orient(&mut k, &mut b, &StitchAndOrientOptions::default()).unwrap();
+        eprintln!("DIAG built turn={degrees} volume={:?}", volume_at(&k, &mut b, 1e-12));
+        clean(&mut k, &mut b);
+        let t = det::tan(0.5 * theta);
+        let r = 0.2_f64;
+        let want = 6000.0
+            - 15.0 * t
+            - (100.0 - t) * r * r * (1.0 - PI / 4.0)
+            - t * r * r * r * (5.0 / 3.0 - PI / 2.0);
+        let got = volume_at(&k, &mut b, 1e-12).unwrap();
+        eprintln!("DIAG final turn={degrees} want={want:.15} got={got:.15}");
+        assert!(
+            (got - want).abs() <= 1e-9 * want,
+            "turn={degrees} turned={turned} reverse={reverse_operands}: volume {got}, want {want}"
+        );
+        for end in [
+            Point3::new(-0.5 * t, r, -0.5),
+            Point3::new(-(0.5 - r) * t, 0.0, -0.5 + r),
+        ] {
+            let gap = nearest_vertex(&b, place(end));
+            assert!(gap <= 1e-8, "turn={degrees}: mitre endpoint gap {gap:e}");
+        }
+        });
+        if outcome.is_err() {
+            failures.push(degrees);
+        }
+    }
+    assert!(failures.is_empty(), "turns refused or geometrically wrong: {failures:?}");
+}
+
+/// The reported part, including the smaller turn refused by the diagnostic run.
+#[test]
+fn joined_plates_front_round_meets_the_exact_rails() {
+    check_joined_plates_front_round(false, false);
+}
+
+/// Turning and translating the part changes neither the rails nor the volume derivation.
+#[test]
+fn joined_plates_front_round_is_unchanged_when_turned() {
+    check_joined_plates_front_round(true, false);
+}
+
+/// Swapping the union operands changes no support, so gives the same exact mitre ends.
+#[test]
+fn joined_plates_front_round_is_unchanged_when_operands_are_swapped() {
+    check_joined_plates_front_round(false, true);
+}
+
 /// The largest gap the check measures between a vertex within 3 of `near` and its faces
 /// (`SmVertex::IsWithinXSectTol3dOfFaces`, recomputed).
 fn joint_gap(k: &Kernel, b: &mut Brep, near: [f64; 3]) -> f64 {
