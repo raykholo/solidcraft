@@ -1,0 +1,1 @@
+offset: Offset Face, Draft and Transform Face preserve successful usual constructions and retry skipped shared plane sections independently of shell corner and contact rules, stopping before stationary folds (#41949, #42611)

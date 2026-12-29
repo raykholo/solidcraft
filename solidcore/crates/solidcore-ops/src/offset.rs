@@ -1044,11 +1044,23 @@ pub fn offset_faces_with(
     distance: f64,
     contract: Contract,
 ) -> Result<Vec<RoundAxis>> {
+    settling_local(|rules| offset_faces_once(body, order, faces, distance, contract, rules))
+}
+
+/// One construction of [`offset_faces_with`], including its result check.
+fn offset_faces_once(
+    body: &Body,
+    order: &Order,
+    faces: &[usize],
+    distance: f64,
+    contract: Contract,
+    rules: LocalRules,
+) -> Result<Vec<RoundAxis>> {
     if !distance_ok(distance) || faces.is_empty() {
         return Err(Error::Argument);
     }
     let mut rounds_kept = Vec::new();
-    with_body_proof("OffsetFaces", body, |k, b, proof, kept| {
+    local_attempt("OffsetFaces", body, rules, |k, b, proof, kept| {
         let picked = match faces_of(b, order, faces) {
             Ok(f) => f,
             Err(e) => return Ok(Err(e)),
@@ -1212,6 +1224,45 @@ pub fn offset_faces_with(
     Ok(rounds_kept)
 }
 
+/// The local section choice, independent of the shell's corner and contact rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LocalRules {
+    Usual,
+    SharedSections,
+}
+
+/// One outer second attempt for a local move, only if the usual construction skipped a
+/// straight plane gap's shared section. Success and stopped work stand; two refusals keep
+/// the first refusal's words and code.
+fn settling_local<T>(mut by: impl FnMut(LocalRules) -> Result<T>) -> Result<T> {
+    let (first, unasked) = crate::session::noting_local_sections(|| by(LocalRules::Usual));
+    if !unasked || crate::session::later_try() {
+        return first;
+    }
+    crate::session::settling_by(
+        first,
+        || crate::session::trying_again(|| by(LocalRules::SharedSections)),
+        |r| r.is_ok() || matches!(r, Err(Error::Cancelled | Error::OutOfFuel { .. })),
+    )
+}
+
+/// A complete, transactional local attempt, including its result contract. The second
+/// attempt changes only shared sections and their fold proofs, never shell corner rules.
+fn local_attempt<T: crate::session::Answer>(
+    call: &'static str,
+    body: &Body,
+    rules: LocalRules,
+    build: impl FnOnce(&mut Kernel, &mut Brep, Proof, &mut Proof) -> solidcore::Result<T>,
+) -> Result<T> {
+    with_body_proof(call, body, |k, b, proof, kept| {
+        if rules == LocalRules::SharedSections {
+            k.with_local_shared_sections(|k| build(k, b, proof, kept))
+        } else {
+            build(k, b, proof, kept)
+        }
+    })
+}
+
 /// Gives every face of `made` the attributes face `f` of `b` carries: `made` is built in `f`'s
 /// place, so it carries what rides on `f` (its tags among them), as a face a local operation
 /// moves keeps them.
@@ -1365,7 +1416,19 @@ pub fn transform_face_with(
     motion: Motion,
     contract: Contract,
 ) -> Result<bool> {
-    match transform_face_once(body, order, face, motion, contract) {
+    settling_local(|rules| transform_face_diagnosed(body, order, face, motion, contract, rules))
+}
+
+/// One transform attempt with the same edge-closing explanation as the usual construction.
+fn transform_face_diagnosed(
+    body: &Body,
+    order: &Order,
+    face: usize,
+    motion: Motion,
+    contract: Contract,
+    rules: LocalRules,
+) -> Result<bool> {
+    match transform_face_once(body, order, face, motion, contract, rules) {
         Err(Error::OffsetRefused {
             face: named,
             why: OffsetRefusal::EdgeVanishes { closes: None },
@@ -1444,6 +1507,7 @@ fn transform_face_once(
     face: usize,
     motion: Motion,
     contract: Contract,
+    rules: LocalRules,
 ) -> Result<bool> {
     let Motion {
         translate,
@@ -1459,7 +1523,7 @@ fn transform_face_once(
         angle,
     )
     .map_err(|_| Error::Argument)?;
-    with_body_proof("TransformFace", body, |k, b, proof, kept| {
+    local_attempt("TransformFace", body, rules, |k, b, proof, kept| {
         if !b.face_list().contains(&picked) {
             return Ok(Err(Error::Argument));
         }
@@ -2836,11 +2900,34 @@ pub fn draft_with(
     angle: f64,
     contract: Contract,
 ) -> Result<()> {
+    settling_local(|rules| {
+        draft_once(
+            body, order, faces, neutral_origin, neutral_normal, pull, angle, contract, rules,
+        )
+    })
+}
+
+/// One complete draft construction, including its existing run-out construction.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the draft's arguments, contract and attempt rules"
+)]
+fn draft_once(
+    body: &Body,
+    order: &Order,
+    faces: &[usize],
+    neutral_origin: [f64; 3],
+    neutral_normal: [f64; 3],
+    pull: [f64; 3],
+    angle: f64,
+    contract: Contract,
+    rules: LocalRules,
+) -> Result<()> {
     let the_draft = kernel_draft(neutral_origin, neutral_normal, pull, angle)?;
     if faces.is_empty() {
         return Err(Error::Argument);
     }
-    let drafted = with_body_proof("Draft", body, |k, b, proof, kept| {
+    let drafted = local_attempt("Draft", body, rules, |k, b, proof, kept| {
         let picked = match faces_of(b, order, faces) {
             Ok(f) => f,
             Err(e) => return Ok(Err(e)),
