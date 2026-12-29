@@ -297,7 +297,7 @@ fn omitted_in_opening(original: &Body, missing: &Body, fill: &FillToMitre) -> Re
 }
 
 /// Marks the faces of `piece` at the places `hidden`, which its join must leave nothing of.
-fn hide(piece: &Body, hidden: &[usize]) -> Result<()> {
+pub(super) fn hide(piece: &Body, hidden: &[usize]) -> Result<()> {
     with_body(CALL, piece, |_, b| {
         for (i, f) in b.face_list().to_vec().into_iter().enumerate() {
             if hidden.contains(&i) {
@@ -312,7 +312,7 @@ fn hide(piece: &Body, hidden: &[usize]) -> Result<()> {
 }
 
 /// Whether anything is left of a face [`hide`] marked.
-fn any_hidden(out: &Body) -> Result<bool> {
+pub(super) fn any_hidden(out: &Body) -> Result<bool> {
     read_body(CALL, out, |_, b| {
         Ok(b.face_list().iter().any(|&f| {
             b.entity_attributes(EntityRef::Face(f))
