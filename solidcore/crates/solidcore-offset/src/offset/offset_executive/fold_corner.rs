@@ -53,14 +53,9 @@ enum Support {
 }
 
 impl Support {
-    /// The support of face `f` of `b`; `None` where it is neither a plane nor a cylinder.
-    fn of(b: &Brep, f: FaceId) -> Result<Option<Self>> {
-        Ok(face2::surface(b, f)?.and_then(Self::of_surface))
-    }
-
     /// The support `surface` is a part of. A cylinder is one by its shape, not by its label: a
     /// mirrored body's cylinder is a cone of semi-angle 0 ([`cylinder_axis`]), and a floor made by
-    /// mirroring a roof folds where the roof did.
+    /// mirroring a roof folds where the roof did. `None` where it is neither a plane nor a cylinder.
     fn of_surface(surface: &Surface) -> Option<Self> {
         if let Some((placement, radius)) = cylinder_axis(surface) {
             return Some(Self::Round(
@@ -197,6 +192,21 @@ impl OffsetExecutive {
         Some((point, normal))
     }
 
+    /// The support of the face `f` of `original`, one that stays: its own surface's, or, where that is
+    /// a net, the one of the analytic copy the local operation keeps of it. A plane or a cylinder
+    /// held as a net folds where any other does.
+    fn support(&self, original: &Brep, f: FaceId) -> Result<Option<Support>> {
+        if let Some(own) = face2::surface(original, f)?.and_then(Support::of_surface) {
+            return Ok(Some(own));
+        }
+        Ok(self
+            .local_faces
+            .iter()
+            .position(|&g| g == f)
+            .and_then(|i| self.local_surfaces.get(i))
+            .and_then(Support::of_surface))
+    }
+
     /// The corners beside folds ([`Self::fold_corner`]) at the vertices of the moved face `moved`.
     ///
     /// # Errors
@@ -260,6 +270,11 @@ impl OffsetExecutive {
                 wall: wall.0,
                 roof,
                 across: four.across,
+                supports: [
+                    self.support(original, wall.0)?,
+                    self.support(original, roof.0)?,
+                    self.support(original, four.across)?,
+                ],
                 rail,
                 crease,
             };
@@ -286,6 +301,8 @@ struct Fold {
     roof: (FaceId, Point3),
     /// C.
     across: FaceId,
+    /// What A, B and C lie on.
+    supports: [Option<Support>; 3],
     /// C's edge with A.
     rail: EdgeId,
     /// C's edge with B.
@@ -299,11 +316,10 @@ impl Fold {
         let shortest = 10.0 * tol;
         let v = vertex::point(original, self.v)?;
         let (roof, far) = self.roof;
-        let (Some(wall), Some(on_roof), Some(on_across)) = (
-            Support::of(original, self.wall)?.and_then(Support::flat),
-            Support::of(original, roof)?,
-            Support::of(original, self.across)?,
-        ) else {
+        let [Some(wall), Some(on_roof), Some(on_across)] = self.supports else {
+            return Ok(None);
+        };
+        let Some(wall) = wall.flat() else {
             return Ok(None);
         };
         if on_roof.flat().is_some() && on_across.flat().is_some() {
@@ -509,5 +525,39 @@ mod tests {
             false,
         );
         assert!(Support::of_surface(&Surface::from(cone)).is_none());
+    }
+
+    /// The side of a cylinder of radius 50 held as a net, as a face read from a file can be, is that
+    /// cylinder by the analytic copy a local operation keeps of it. Without the copy it is not known.
+    #[test]
+    fn a_cylinder_held_as_a_net_is_read_off_its_kept_copy() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::primitive::api_primitives::create_cylinder;
+
+        let mut k = Kernel::default();
+        let mut b = create_cylinder(&mut k, Point3::ZERO, 50.0, 1.0).unwrap();
+        let side = crate::topology::brep::p1::faces(&b, None)
+            .unwrap()
+            .into_iter()
+            .find(|&f| {
+                face2::surface(&b, f)
+                    .unwrap()
+                    .is_some_and(|s| cylinder_axis(s).is_some())
+            })
+            .unwrap();
+        // (a mirror image is a net; the cylinder's in z = 0 is a cylinder about the same axis)
+        let net = face2::surface(&b, side)
+            .unwrap()
+            .unwrap()
+            .create_mirror_surface(&k, &Axis2Placement::IDENTITY)
+            .unwrap();
+        let copy = net.copy_and_add_analytics(&k).unwrap();
+        b.face_mut(side).unwrap().surface = Some(net);
+        let mut executive = OffsetExecutive::new(OffsetOperation::LocalOperation, 1.0, 1e-7);
+        assert!(executive.support(&b, side).unwrap().is_none());
+        executive.set_local_surfaces(&[side], vec![copy], &[]);
+        let support = executive.support(&b, side).unwrap().unwrap();
+        assert!(support.flat().is_none(), "{support:?}");
+        assert!(support.holds(Point3::new(30.0, 40.0, 0.5), 1e-9));
     }
 }

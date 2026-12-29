@@ -686,7 +686,8 @@ fn a_wall_moves_either_way_past_a_fold_of_its_roof() {
 /// roof grows past the fold, where its top edge has to go on along the straight roof. Draft about x=40 with pull +x turns
 /// by atan(n)-atan(m), the same support as Transform Face about the upright far edge.
 /// Reflections x'=-x and z'=60-z preserve these volumes and exchange roof and floor.
-/// Each may refuse with an unchanged input; any success must have the exact volume.
+/// The slide has to build, as Offset Face's same move does. The turn and the draft may refuse
+/// with an unchanged input; any success must have the exact volume.
 /// Validity alone cannot catch the lost wedge on A's extended cylinder, nor the 0.0009 mm^3
 /// between the straight roof and the circle that B's front followed past the fold.
 #[test]
@@ -783,13 +784,17 @@ fn drafts_and_transforms_keep_stationary_roof_and_floor_folds() {
                         ),
                     };
                     if let Err(e) = result {
-                        if matches!(
-                            e,
-                            solidcore_ops::Error::Internal(_)
-                                | solidcore_ops::Error::Cancelled
-                                | solidcore_ops::Error::OutOfFuel { .. }
-                                | solidcore_ops::Error::Argument
-                        ) {
+                        // (a slide is the move Offset Face makes, which builds in every row)
+                        let has_to_build = operation == "slide";
+                        if has_to_build
+                            || matches!(
+                                e,
+                                solidcore_ops::Error::Internal(_)
+                                    | solidcore_ops::Error::Cancelled
+                                    | solidcore_ops::Error::OutOfFuel { .. }
+                                    | solidcore_ops::Error::Argument
+                            )
+                        {
                             failed.push(format!("{row}: {e:?}"));
                         }
                         if before != b.to_record().unwrap().0 {
