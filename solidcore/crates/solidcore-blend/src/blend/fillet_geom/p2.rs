@@ -32,6 +32,9 @@
 //!   evaluates a blend by its definition as its certified net where the net's bound is
 //!   within its approximation tolerance
 //!   ([`crate::surface::procedural_blend::NetScope::within`]).
+//! - **A known domain side.** An intersection through two ends that is certified to be
+//!   a domain side keeps that side's rational curve before tracing or fitting it.
+//!   Refitting a G2 section within tolerance can cross its tangent support near an end.
 //! - **Rail end on the continued surface (WR-630, #960).** `CalcRailIntEdgeuse` evaluates the
 //!   rail's end on its base surface with out-of-bounds evaluation on (the fork's
 //!   tangency-labs/smlib@3f22e97).
@@ -2074,7 +2077,8 @@ struct Candidate {
 }
 
 /// `sm_SrfSrfIntersection`: the intersection curve of two surfaces through `start`
-/// (and `end`, when given). Planes go to the analytic plane intersector; otherwise,
+/// (and `end`, when given). A certified domain side through both ends keeps its own
+/// curve (`curve_along_a_side`). Otherwise planes go to the analytic plane intersector;
 /// with a start point and direction, `sm_TwoPntsIntersection` is tried (its failure is
 /// no answer) and accepted when it has no end point to meet or both its ends lie within
 /// `100 * approx_tol` of the points; otherwise the general surface/surface intersector
@@ -3198,6 +3202,7 @@ pub type SrfSrfContext<'a> = (
 ///
 /// As [`srf_srf_intersection`], and those of the context's cache preparation.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // one upstream routine
+#[allow(clippy::print_stderr)] // temporary construction probe
 pub fn srf_srf_intersection_with_context(
     k: &Kernel,
     start: Option<Point3>,
@@ -3243,6 +3248,58 @@ pub fn srf_srf_intersection_with_context(
     // it; the port's query does not, so the routine continues on such copies
     let surf1 = &*with_lazy_nurb(surf1);
     let surf2 = &*with_lazy_nurb(surf2);
+
+    // A certified domain side is already the intersection through these ends. Keep its
+    // rational curve before a tracer fits it: a fit within tolerance can cross a tangent
+    // support near a G2 end and give a later face profile an extra crossing.
+    // An unsupported certificate must not prevent an intersection the tracers can build.
+    // Keep its error for the no-curve exit, where this check used to run.
+    let mut side_error = None;
+    if let (Some(start_pnt), Some(end_pnt)) = (start, end) {
+        let along = match curve_along_a_side(
+            k,
+            [(surf1, &domain1), (surf2, &domain2)],
+            [start_pnt, end_pnt],
+            approx_tol,
+        ) {
+            Ok(along) => {
+                eprintln!("DIAG domain_side ends={start_pnt:?},{end_pnt:?} found={}", along.is_some());
+                along
+            }
+            Err(error) if error.is_cancelled() => return Err(error),
+            Err(error) => {
+                eprintln!("DIAG domain_side ends={start_pnt:?},{end_pnt:?} error={error:?}");
+                side_error = Some(error);
+                None
+            }
+        };
+        if let Some(along) = along {
+            let headed = match (wanted_heading, along.curve_3d.as_ref()) {
+                (Some(h), Some(c)) => match leaves_along(k, c, h) {
+                    Ok(headed) => headed,
+                    Err(error) if error.is_cancelled() => return Err(error),
+                    Err(error) => {
+                        side_error = Some(error);
+                        false
+                    }
+                },
+                (Some(_), None) => false,
+                (None, _) => true,
+            };
+            if headed {
+                if let Some(curve) = along.curve_3d.as_ref() {
+                    let span = curve.natural_interval();
+                    let degree = b_spline_base(curve).map(|base| base.degree());
+                    eprintln!("DIAG domain_side accepted degree={degree:?}");
+                    for fraction in [0.0, 0.5, 0.98, 0.99, 1.0] {
+                        let point = curve.evaluate_point(k, span.evaluate(fraction));
+                        eprintln!("DIAG domain_side fraction={fraction} point={point:?}");
+                    }
+                }
+                return Ok(along);
+            }
+        }
+    }
 
     let ssi_tol = approx_tol;
 
@@ -3794,27 +3851,9 @@ pub fn srf_srf_intersection_with_context(
                 BlendFailure::SrfSrfHeadingNotFollowed,
             ));
         }
-        // Not upstream (#37198): surfaces that touch along a side of one of them, as a round and
-        // the face its rail runs on do. A trace from an end where they are tangent has no way to
-        // set out, but the side between the ends is the curve
         if let (Some(start_pnt), Some(end_pnt)) = (start, end) {
-            // (a failure leaves the search empty, as it was)
-            if let Some(along) = ignore_status(curve_along_a_side(
-                k,
-                [(surf1, &domain1), (surf2, &domain2)],
-                [start_pnt, end_pnt],
-                approx_tol,
-            ))?
-            .flatten()
-            {
-                let headed = match (wanted_heading, along.curve_3d.as_ref()) {
-                    (Some(h), Some(c)) => leaves_along(k, c, h)?,
-                    (Some(_), None) => false,
-                    (None, _) => true,
-                };
-                if headed {
-                    return Ok(along);
-                }
+            if let Some(error) = side_error {
+                ignore_status::<()>(Err(error))?;
             }
             // Not upstream (tangency-labs/solidcraft#41032): an end a hair past a side the curve
             // runs up to it along. The search above ends where the curve crosses the side
@@ -7466,6 +7505,90 @@ mod tests {
     use crate::geom::axis2_placement::Axis2Placement;
     use crate::nurbs::b_spline_curve::BSplineCurve;
     use crate::surface::cone::Cone;
+
+    /// S(u,v) = (v, u, (1-u)^4), 0 <= u <= 1, 0 <= v <= 2. Its intersection
+    /// with x = 0 is its quartic domain side, with fourth-order contact with z = 0
+    /// at u = 1. The Bernstein controls of (1-u)^4 are (1,0,0,0,0).
+    /// A cubic Hermite refit cannot preserve that polynomial; the known side must keep
+    /// degree four and its values to rounding, in either operand order or direction.
+    #[test]
+    fn a_known_domain_side_keeps_its_curve_before_plane_section_fitting() {
+        use crate::geom::vector2d::Vec2;
+        use crate::nurbs::b_spline_curve::KnotType;
+        use crate::nurbs::b_spline_surface::{
+            BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData,
+        };
+
+        let k = Kernel::default();
+        for turned in [false, true] {
+            let place = |p: Point3| {
+                if turned {
+                    Point3::new(-p.z, p.x, p.y)
+                } else {
+                    p
+                }
+            };
+            let mut points = Vec::new();
+            for (u, z) in [(0.0, 1.0), (0.25, 0.0), (0.5, 0.0), (0.75, 0.0), (1.0, 0.0)] {
+                for v in [0.0, 2.0] {
+                    points.push(place(Point3::new(v, u, z)));
+                }
+            }
+            let surface = Surface::from(
+                BSplineSurface::create_canonical(&CanonicalSurfaceData {
+                    u_degree: 4,
+                    v_degree: 1,
+                    control_points: &points,
+                    form: BSplineSurfaceForm::Unspecified,
+                    u_multiplicities: &[5, 5],
+                    v_multiplicities: &[2, 2],
+                    u_knots: &[0.0, 1.0],
+                    v_knots: &[0.0, 2.0],
+                    knot_type: KnotType::Unspecified,
+                    weights: None,
+                    uv_domain: None,
+                })
+                .unwrap(),
+            );
+            let mut plane = Plane::new(
+                Point3::ZERO,
+                place(Vec3::Y),
+                place(Vec3::Z),
+                Vec2::new(1.0, 1.0),
+                &Extent2d::from_bounds(-2.0, -2.0, 2.0, 2.0),
+            );
+            plane.make_nurb().unwrap();
+            let plane = Surface::from(plane);
+            for (a, b) in [(&surface, &plane), (&plane, &surface)] {
+                for reversed in [false, true] {
+                    let [start, end] = if reversed { [1.0, 0.0] } else { [0.0, 1.0] };
+                    let point = |u: f64| place(Point3::new(0.0, u, (1.0_f64 - u).powi(4)));
+                    let result = srf_srf_intersection_with_context(
+                        &k,
+                        Some(point(start)),
+                        Some(point(end)),
+                        None,
+                        None,
+                        a,
+                        b,
+                        2e-5,
+                        0.1,
+                        SrfSrfOptions::default(),
+                        None,
+                    )
+                    .unwrap();
+                    let curve = result.curve_3d.unwrap();
+                    assert_eq!(b_spline_base(&curve).unwrap().degree().unwrap(), 4);
+                    let span = curve.natural_interval();
+                    for t in [0.0, 0.125, 0.5, 0.875, 1.0] {
+                        let u = start + t * (end - start);
+                        let got = curve.evaluate_point(&k, span.evaluate(t)).unwrap();
+                        assert!(got.distance(point(u)) < 1e-12, "{got:?}, u={u}");
+                    }
+                }
+            }
+        }
+    }
 
     /// A Join's shared ball is taken as a rollover piece's end only where its contact lies on
     /// the side edge within the ordinary end search's tolerance (the solver's approximation

@@ -2796,3 +2796,46 @@ fn offset_face_on_an_island_in_a_pocket_leaves_the_floor_round_it_beside_the_kep
     let by_hand = std::f64::consts::PI * (100.0 - 20.0 * root + 4.0 - 1.0 / 3.0);
     assert!((taken - by_hand).abs() < 1e-3, "{taken}, by hand {by_hand}");
 }
+
+/// The boxes have disjoint interiors: 30*30*10 + 40*15*8 = 13800 mm³.
+/// A radius-4 concave round adds a square minus a quarter disc, A = 16 - 4*pi mm²,
+/// over 30 mm. The curvature section has the same area by its equal-area definition.
+/// The end face adds (30*10 + A)*1, so the union is 14100 + 31*A mm³.
+/// Reflection x -> -x reverses the picked normal and preserves these volumes.
+/// The circular section is the working neighbor, with the same derived area.
+#[test]
+#[allow(clippy::print_stderr)] // temporary recipe boundaries
+fn press_pull_beside_a_curvature_fillet_on_an_overhanging_wall() {
+    let area = 16.0 - 4.0 * PI;
+    let mut errors = Vec::new();
+    for (kind, mirrored) in [("curvature", false), ("curvature", true), ("constant", false)] {
+        eprintln!("DIAG case={kind} mirrored={mirrored} begin");
+        let (plate_x, wall_x, edge_x, face_x) = if mirrored {
+            (-30.0_f64, -40.0_f64, -15.0_f64, -30.0_f64)
+        } else {
+            (0.0_f64, 0.0_f64, 15.0_f64, 30.0_f64)
+        };
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [plate_x, -15, -10], "length": 30, "width": 30, "height": 10, "body_name": "Part"}));
+        run(&mut s, "solid.box", json!({"corner": [wall_x, 0, 0], "length": 40, "width": 15, "height": 8, "operation": "join"}));
+        run(&mut s, "solid.fillet", json!({"edges": [[edge_x, 0, 0]], "radius": 4, "type": kind}));
+        let before = body_volume(&mut s, "Part");
+        assert!((before - (13800.0 + 30.0 * area)).abs() < 1e-3, "{kind}, mirrored={mirrored}: source {before}");
+        // Reopening also checks the curve stored by the fillet, before profile generation.
+        s = Session::new(Document::from_json(&s.doc.to_json()).unwrap());
+        let result = s.execute("solid.press_pull", &json!({"face": [face_x, -10, -5], "distance": 1}));
+        eprintln!("DIAG case={kind} mirrored={mirrored} press_pull={result:?}");
+        if let Err(error) = result {
+            errors.push(format!("{kind}, mirrored={mirrored}: {error:?}"));
+            continue;
+        }
+        let volume = body_volume(&mut s, "Part");
+        let measured = run(&mut s, "inspect.measure", json!({}));
+        eprintln!("DIAG case={kind} mirrored={mirrored} source={before} result={measured}");
+        let closed = measured["bodies"].as_array().unwrap().iter().any(|body| body["name"] == "Part" && body["closed"] == true);
+        if !closed || (volume - (14100.0 + 31.0 * area)).abs() >= 1e-3 {
+            errors.push(format!("{kind}, mirrored={mirrored}: volume={volume}, closed={closed}"));
+        }
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
+}

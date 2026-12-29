@@ -1,0 +1,1 @@
+blend: end curves that are certified sides of their surfaces keep the rational section before tracing, so a fitted G2 end cannot introduce a crossing into a later face profile (#43053)

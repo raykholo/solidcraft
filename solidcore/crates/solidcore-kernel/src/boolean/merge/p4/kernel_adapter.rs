@@ -1356,6 +1356,7 @@ impl ManifoldIntersector for ManifoldKernelAdapter<'_> {
         self.merge.intersector.faces.record(face, other_face)
     }
 
+    #[allow(clippy::print_stderr)] // temporary cap compatibility probe
     fn fix_face_coincidence(
         &mut self,
         kernels: &mut BooleanKernels<'_>,
@@ -1376,6 +1377,7 @@ impl ManifoldIntersector for ManifoldKernelAdapter<'_> {
             )
         };
         let mut status = check(&self.merge.intersector, primary, other)?;
+        eprintln!("DIAG cap_pair primary={face:?} other={other_face:?} check={status:?}");
         // Not upstream (coincident_edges): edges of the two faces that join the same related vertices
         // within a certified tolerance of each other are one edge; related first, the imprint
         // below does not copy each onto the other face as a second edge between the two
@@ -1472,6 +1474,7 @@ impl ManifoldIntersector for ManifoldKernelAdapter<'_> {
             .map(|h| arena_pair::merged_face(h, true))
             .collect::<Result<Vec<_>>>()?;
         let changed = p1::finish_face_coincidence(primary, other, edge_counts)?;
+        eprintln!("DIAG cap_pair primary={face:?} other={other_face:?} paired={faces:?},{other_faces:?} changed={changed}");
         Ok((faces, other_faces, changed))
     }
 
