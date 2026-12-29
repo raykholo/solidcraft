@@ -1,0 +1,1 @@
+blend: concave fillet run-outs keep their original end faces instead of extending down a backing wall (#36931)

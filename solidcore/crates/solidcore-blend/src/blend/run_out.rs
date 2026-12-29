@@ -725,6 +725,9 @@ impl RunOut {
     /// prism, and moved past the face it would fill the opening. `false` where a face at such an
     /// end reaches behind the slab's face by more than the zone tolerance and not into the slab
     /// by more than that.
+    /// An end face wholly outside the slab must run straight along the slab's normal: a
+    /// uniform slab behind a wall can miss a cove entirely on the wall's outward side.
+    /// Moving that slab would carry the wall on past the cove instead of ending the fill on it.
     ///
     /// The depth is that of the face's tight box once `b`, the caller's own copy of the part, is
     /// turned so that the normal is z.
@@ -748,8 +751,21 @@ impl RunOut {
         let degrees = det::atan2(across.length(), normal.dot(up)).to_degrees();
         let gap = (self.origin - s.origin).dot(normal);
         let zone = brep_zone_tol_3d(k, b, SmallTopoType::default());
+        let approx = brep_approx_tol_3d(k, b, SmallTopoType::default());
+        // Identify the supports on the original part, before turning its copy. They are caps
+        // of this slab, not end faces to carry on along its normal.
+        let mut supports = Vec::new();
+        for at in self.backs {
+            for f in b.face_list().to_vec() {
+                k.check_cancelled("run_out::slab_shows_ends")?;
+                if point_on_face(k, b, f, at, self.tolerance)?.is_some() {
+                    supports.push(f);
+                }
+            }
+        }
         let mut at_ends: Vec<FaceId> = Vec::new();
         for v in b.vertex_list().to_vec() {
+            k.check_cancelled("run_out::slab_shows_ends")?;
             let p = vertex::point(b, v)? - self.origin;
             let t = p.dot(along);
             if p.cross(along).length() <= self.tolerance
@@ -771,8 +787,20 @@ impl RunOut {
             degrees,
         )?;
         for f in at_ends {
+            k.check_cancelled("run_out::slab_shows_ends")?;
             let depth = self.origin.z - face_bounding_box(k, b, f, true)?.min().z;
             if depth > zone && depth <= gap + zone {
+                return Ok(false);
+            }
+            // The previous test covered shallow openings behind the face, but not an end
+            // wholly in front of it. Such an end can be carried only along its extrusion.
+            // The support itself is this slab's cap, not an end to carry on.
+            if depth <= zone
+                && !supports.contains(&f)
+                && !crate::prism::measure::face_straying(k, b, f, up)
+                    .is_some_and(|straying| straying <= approx)
+            {
+                eprintln!("DIAG missed_end normal={normal:?} face={f:?} depth={depth} gap={gap}");
                 return Ok(false);
             }
         }

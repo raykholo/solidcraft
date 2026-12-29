@@ -7548,6 +7548,7 @@ fn blend_routes(
         {
             // a run-out that cannot be built (`body` untouched) leaves the kernel's refusal,
             // which says what to change, the answer
+            eprintln!("DIAG run_out refused={refused:?} edges={edges:?} each={each:?}");
             match crate::attempts::run_opt("ops.blend.running_out", || {
                 blend_running_out(
                     body,
@@ -13296,6 +13297,7 @@ fn blend_running_out(
         let Some(plans) = planned else {
             return Ok(Ok(None));
         };
+        eprintln!("DIAG planned_run_out kind={kind:?} plans={plans:?}");
         let expect = blend_expect(k, b, contract)?.judged_by(judge);
         Ok(Ok::<_, Error>(Some((plans, expect, separation))))
     })??;
@@ -14780,12 +14782,14 @@ fn moved_faces_fill(
     let mut fill: Option<Body> = None;
     for at in p.backs {
         let Some(backed) = offset_face_at(out, at, p.reach, p.tolerance)? else {
+            eprintln!("DIAG moved_back at={at:?} moved=false reach={}", p.reach);
             continue;
         };
         // the backing's faces are not this prism's, whatever an earlier run-out made of them
         without_run_out_marks(&mut backed.lock()).map_err(status)?;
         let within = crate::boolean::boolean(prism.body(p)?, backed, crate::BooleanOp::Intersect)?;
         let Some(within) = within else {
+            eprintln!("DIAG moved_back at={at:?} moved=true within=false");
             continue;
         };
         fill = match fill {
@@ -14793,6 +14797,7 @@ fn moved_faces_fill(
             Some(f) => crate::boolean::boolean(f, within, crate::BooleanOp::Union)?,
         };
     }
+    eprintln!("DIAG moved_fill built={}", fill.is_some());
     Ok(fill)
 }
 
@@ -14823,6 +14828,7 @@ fn prism_slab(
         let shown = measure_body("prism_slab", out, |k, b| {
             Ok(Ok(p.slab_shows_ends(k, b, &s)?))
         });
+        eprintln!("DIAG slab shift={:?} shown={shown:?}", s.shift);
         match shown.and_then(|known| known) {
             Ok(true) => {}
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
@@ -14850,7 +14856,9 @@ fn prism_slab(
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
             Ok(None) | Err(_) => continue,
         };
-        match read_body("prism_slab", &behind, |k, b| slab_is_prism(k, b, &s)) {
+        let uniform = read_body("prism_slab", &behind, |k, b| slab_is_prism(k, b, &s));
+        eprintln!("DIAG slab shift={:?} uniform={uniform:?}", s.shift);
+        match uniform {
             Ok(true) => return Ok(Some((s, behind))),
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
             Ok(false) | Err(_) => {}

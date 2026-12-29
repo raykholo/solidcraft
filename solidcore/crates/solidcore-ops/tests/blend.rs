@@ -10318,6 +10318,141 @@ fn a_round_running_out_at_an_end_wall_keeps_the_slot_behind_its_support() {
     }
 }
 
+/// Wall: x -20..width+20, y -20..0, z -60..10. Flange: x 0..width, y 0..30,
+/// z 0..10. The underside cove has axis x and section
+/// (y-cove)^2 + (z+cove)^2 = cove^2, y 0..cove, z -cove..0.
+/// The optional R2 hole at (10, 10) passes through the flange, clear of both rounds.
+fn flange_on_a_wall(width: f64, cove: f64, hole: bool) -> Body {
+    use solidcore_ops::{boolean::boolean, BooleanOp};
+    let wall = make_box([-20.0, -20.0, -60.0], [width + 40.0, 20.0, 70.0])
+        .unwrap_or_else(|e| panic!("flange width {width}: wall: {e:?}"));
+    let flange = make_box([0.0; 3], [width, 30.0, 10.0])
+        .unwrap_or_else(|e| panic!("flange width {width}: flange: {e:?}"));
+    let mut body = boolean(wall, flange, BooleanOp::Union)
+        .unwrap_or_else(|e| panic!("flange width {width}: union: {e:?}"))
+        .unwrap_or_else(|| panic!("flange width {width}: empty union"));
+    if hole {
+        let cutter = make_cylinder([10.0, 10.0, -1.0], 2.0, 12.0)
+            .unwrap_or_else(|e| panic!("flange width {width}: hole: {e:?}"));
+        body = boolean(body, cutter, BooleanOp::Subtract)
+            .unwrap_or_else(|e| panic!("flange width {width}: hole cut: {e:?}"))
+            .unwrap_or_else(|| panic!("flange width {width}: empty hole cut"));
+    }
+    let underside = edge_at(&body, [width * 0.5, 0.0, 0.0]);
+    blend(
+        &body,
+        Blend::Round,
+        &[underside],
+        &[cove],
+        &[],
+        Corners::Filled,
+    )
+    .unwrap_or_else(|e| panic!("flange width {width}, cove {cove}: underside: {e:?}"));
+    // The hole takes pi*2^2*10; the first cove adds width*cove^2*(1-pi/4).
+    let expected = (width + 40.0) * 20.0 * 70.0 + width * 30.0 * 10.0
+        - if hole { 40.0 * PI } else { 0.0 }
+        + width * cove * cove * (1.0 - PI / 4.0);
+    assert!(
+        (volume(&body) - expected).abs() < 1e-4,
+        "flange width {width}, cove {cove}, hole {hole}: first round volume"
+    );
+    body
+}
+
+/// The wall slab is a uniform prism, but its y<0 material cannot carry the R4 cylinder,
+/// which lies wholly in y>=0. Only the flange-side slab runs along that cylinder's axis.
+/// The test asks the planner directly as well as exercising the complete blend below.
+#[test]
+fn a_concave_run_out_s_backing_must_carry_its_original_end_faces() {
+    use solidcore::blend::run_out::{plan, RunOutKind};
+    all_fixes();
+    for width in [10.0, 30.0] {
+        let body = flange_on_a_wall(width, 4.0, false);
+        let index = edge_at(&body, [0.0, 0.0, 5.0]);
+        let (k, mut b) = kernel_copy(&body);
+        let edge = b.edge_list()[index];
+        let plans = plan(&k, &mut b, &[edge], RunOutKind::Round, &[6.0])
+            .unwrap_or_else(|e| panic!("width {width}: plan: {e:?}"))
+            .unwrap_or_else(|| panic!("width {width}: missing plan"));
+        assert_eq!(plans.len(), 1, "width {width}");
+        let p = &plans[0];
+        let slabs = p.backing_slabs();
+        assert_eq!(slabs.len(), 2, "width {width}");
+        for s in slabs {
+            // slab_shows_ends turns its copy to read tight boxes; give each check a fresh one.
+            let (mut check_kernel, mut copy) = kernel_copy(&body);
+            let normal = s.x.cross(s.y);
+            let shown = p
+                .slab_shows_ends(&mut check_kernel, &mut copy, &s)
+                .unwrap_or_else(|e| panic!("width {width}, normal {normal:?}: ends: {e:?}"));
+            assert_eq!(shown, normal.x.abs() > 0.5, "width {width}, normal {normal:?}");
+        }
+    }
+}
+
+/// #36931: R6 on the flange's short side must end on its earlier R4 underside cove.
+/// A square concave round's added xy area is A=r^2*(1-pi/4). Above z=0 the new
+/// round has exactly this section for 10 mm. Below it the continued cove closes it
+/// between z=-cove and z=0, hence 10*A <= added volume <= (10+cove)*A per side.
+/// A fill backed by the wall instead runs down to z=-60 and adds 70*A per side.
+/// The 10 mm flange and the hole 8 mm behind the side interrupt its 12 mm backing
+/// slab. The wide flange and equal radii are neighbouring cases that must still build.
+#[test]
+fn a_flange_side_round_ends_on_its_cove_even_with_a_narrow_or_pierced_backing() {
+    use solidcore_ops::{affine::reflection, PointClass};
+    all_fixes();
+    for (case, width, cove, radius, hole, mirrored, sides) in [
+        ("narrow", 10.0, 4.0, 6.0, false, false, 1),
+        ("mirror", 10.0, 4.0, 6.0, false, true, 1),
+        ("both sides", 30.0, 4.0, 6.0, true, false, 2),
+        ("hole", 30.0, 4.0, 6.0, true, false, 1),
+        ("wide", 30.0, 4.0, 6.0, false, false, 1),
+        ("equal four", 15.0, 4.0, 4.0, false, false, 1),
+        ("equal six", 15.0, 6.0, 6.0, false, false, 1),
+    ] {
+        eprintln!("DIAG case={case}");
+        let body = flange_on_a_wall(width, cove, hole);
+        let sign = if mirrored { -1.0 } else { 1.0 };
+        if mirrored {
+            let mirror = reflection([0.0; 3], [1.0, 0.0, 0.0])
+                .unwrap_or_else(|e| panic!("{case}: reflection: {e:?}"));
+            body.transform(&mirror)
+                .unwrap_or_else(|e| panic!("{case}: mirror: {e:?}"));
+        }
+        let before = volume(&body);
+        let mut edges = vec![edge_at(&body, [0.0, 0.0, 5.0])];
+        if sides == 2 {
+            edges.push(edge_at(&body, [sign * width, 0.0, 5.0]));
+        }
+        blend(&body, Blend::Round, &edges, &[radius], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{case}: side round: {e:?}"));
+        body.check_solid()
+            .unwrap_or_else(|e| panic!("{case}: solid: {e:?}"));
+        let report = body
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{case}: check: {e:?}"));
+        assert!(report.is_valid(), "{case}: {report}");
+        let area = f64::from(sides) * radius * radius * (1.0 - PI / 4.0);
+        let added = volume(&body) - before;
+        eprintln!("DIAG case={case} added={added} lower={} upper={}", 10.0 * area, (10.0 + cove) * area);
+        assert!(
+            (10.0 * area - 1e-4..=(10.0 + cove) * area + 1e-4).contains(&added),
+            "{case}: added {added}; section area {area}, height 10..{}",
+            10.0 + cove
+        );
+        for (z, expected) in [(-20.0, PointClass::Outside), (5.0, PointClass::Inside)] {
+            // At one tenth of r from both supports this is strictly inside the added section.
+            let point = [-sign * radius * 0.1, radius * 0.1, z];
+            assert_eq!(
+                body.classify_point(point)
+                    .unwrap_or_else(|e| panic!("{case}: classify {point:?}: {e:?}")),
+                expected,
+                "{case}: {point:?}"
+            );
+        }
+    }
+}
+
 /// The L above, 30 high, its top cut off by the plane z = 15 + x / 4: the inner upright edge
 /// at (20, 20) now runs from the flat bottom to that plane, 20 up. The plane holds the normal
 /// of the edge's face y = 20 and not that of its face x = 20, so a round is carried on past
