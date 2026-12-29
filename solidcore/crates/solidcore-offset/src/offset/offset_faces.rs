@@ -6465,8 +6465,11 @@ impl OffsetFacesExecutive {
             Err(e) if e.is_unported_or_cancelled() => return Err(e),
             Err(_) => false,
         };
+        eprintln!("DIAG draft entry faces {faces:?} pockets {pockets}");
         if !pockets {
-            return self.move_draft_onto_once(k, b, faces, surfaces);
+            let made = self.move_draft_onto_once(k, b, faces, surfaces);
+            eprintln!("DIAG draft result {made:?} refusal {:?} reason {}", self.refusal, self.reason);
+            return made;
         }
         let tried = b.with_rollback(
             |b| self.move_draft_onto_once(k, b, faces, surfaces.clone()),
@@ -7546,15 +7549,20 @@ impl OffsetFacesExecutive {
             hanging_feet(k, b)?
         };
         // 2. What each stands for, kept, and marks on the faces around it.
+        eprintln!("DIAG follow blends {}", blends.len());
         self.keep_and_mark(b, &mut blends)?;
         // 3. Each taken off, its faces met at the sharp edge.
-        self.take_off(k, b, &mut blends)?;
+        let removed = self.take_off(k, b, &mut blends);
+        eprintln!("DIAG take off {removed:?}");
+        removed?;
         // 4. The faces moved.
-        match how {
-            Move::By { distance, tol } => self.move_faces(k, b, distance, tol)?,
-            Move::Onto(surfaces) => Self::move_marked_onto(k, b, surfaces)?,
-            Move::Nowhere => {}
-        }
+        let moved = match how {
+            Move::By { distance, tol } => self.move_faces(k, b, distance, tol),
+            Move::Onto(surfaces) => Self::move_marked_onto(k, b, surfaces),
+            Move::Nowhere => Ok(()),
+        };
+        eprintln!("DIAG after move {moved:?}");
+        moved?;
         if blends.is_empty() {
             return FollowedBlendMark::remove_from_topology(b);
         }

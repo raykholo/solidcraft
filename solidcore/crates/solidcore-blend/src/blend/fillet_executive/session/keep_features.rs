@@ -470,11 +470,16 @@ struct Feature {
 }
 
 impl Feature {
-    /// Not the fork's: whether the piece `piece` of a concave round's sheet lies where this
-    /// feature stands: inside the pin (in `target`'s material), or straight over the hole or the
-    /// tube's bore (in its void just below the face it opens in, or the tube stands on). Read at a
-    /// point inside the piece.
+    /// Whether a piece cut by this feature's creases lies on the feature's side: in a hole's
+    /// void under a convex round, inside a pin under a concave round, or straight over a bore.
+    /// The creases partition the sheet at the feature's walls, so an interior point classifies
+    /// the connected piece even when a sheet seam forms part of its boundary.
     fn covers(&self, k: &Kernel, target: &Brep, sheet: &mut Brep, piece: FaceId) -> Result<bool> {
+        // A convex round's continued boss walls are in the sheet, not in the target whose
+        // material is classified here. Those pieces still use their complete crease boundary.
+        if !self.fills && self.continued {
+            return Ok(false);
+        }
         let edges = face::p4::edges(sheet, piece, None, false, None)?;
         let mut cut = false;
         for e in edges {
@@ -491,7 +496,7 @@ impl Feature {
             let read = crate::blend::band_islands::in_material(k, target, &[p])?;
             Ok(read.first().copied().flatten())
         };
-        if !self.continued && in_material(p)? == Some(true) {
+        if !self.continued && in_material(p)? == Some(self.fills) {
             return Ok(true);
         }
         let Some((at, up)) = self.opens else {
@@ -1470,6 +1475,7 @@ impl FilletSession<'_> {
                 crease_tol,
             )
         });
+        eprintln!("DIAG keep features result {result:?}");
         // the sheet stays the session's unless it was sewn in; with no feature kept its
         // geometry is owned as built, for the merge
         if let Ok(false) = result {
@@ -1522,6 +1528,7 @@ impl FilletSession<'_> {
         // 1: the features, each footprint an inner loop of a support face, and their walls
         let keep_all = self.executive.options.keep_in_fills;
         let rolled_on: BTreeSet<FaceId> = supports.iter().copied().collect();
+        eprintln!("DIAG supports {supports:?} filling {filling:?} sheet {sheet_faces:?}");
         let mut sites: Vec<Site> = Vec::new();
         // not the fork's: the footprints standing in a concave round, and whether one is a tube's
         // (or another boss's that the caller doesn't watch)
@@ -1634,6 +1641,7 @@ impl FilletSession<'_> {
             }
             let boss = concave != 0;
             let continued = boss != fills;
+            eprintln!("DIAG site support {support:?} rim {rim:?} walls {walls:?} boss {boss} fills {fills} continued {continued}");
             let mut opens = None;
             if fills {
                 if smooth_rim(k, self.objects.target, &rim)? {
@@ -1990,6 +1998,7 @@ impl FilletSession<'_> {
                     }
                 }
             }
+            eprintln!("DIAG feature support {:?} fills {} continued {} creases {}", feature.support, feature.fills, feature.continued, feature.creases.len());
             // A boss with leaning walls cannot be carried to the round. Where the band takes the
             // ground under its footprint (the walls continued straight down meet the round) it
             // is refused; clear of the band it is refused only if the round crosses one of its
@@ -2097,12 +2106,11 @@ impl FilletSession<'_> {
                         }
                         every = edge_along(k, sheet, e, &feature.creases, on_tol)?;
                     }
-                    // not the fork's: one cut by a seam of the round, or by the edge between two
-                    // of its faces, is bounded by that too: told by where it lies
-                    if every
-                        || (feature.fills
-                            && feature.covers(k, self.objects.target, sheet, piece)?)
-                    {
+                    // A seam or an edge between sheet faces can also bound the piece. This
+                    // applies to a convex round over a hole as well as a concave fill over a pin.
+                    let covered = !every && feature.covers(k, self.objects.target, sheet, piece)?;
+                    eprintln!("DIAG piece {piece:?} support {:?} fills {} continued {} every {every} covered {covered}", feature.support, feature.fills, feature.continued);
+                    if every || covered {
                         over = true;
                         break;
                     }

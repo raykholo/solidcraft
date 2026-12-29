@@ -1,0 +1,1 @@
+offset: rounds rebuilt beside moved faces keep holes across their sheet seams (#33618)

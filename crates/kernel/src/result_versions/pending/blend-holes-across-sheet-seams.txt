@@ -1,0 +1,1 @@
+blend: convex rounds keep holes whose openings cross a seam of the round (#33618)

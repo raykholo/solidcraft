@@ -41238,45 +41238,184 @@ fn a_round_that_gives_a_piece_back_judges_the_joined_body() {
     );
 }
 
-/// A radial hole drilled into a cylinder's side inside its top rim's round band (#33618's
-/// body before its draft): a cylinder of radius 20 and height 60 with a hole of radius 0.5
-/// along x from (10, 0, 59) out through the side, the top rim rounded 2 (its band on the side
-/// runs down to z 58). The round made dropped the hole: refused, naming the hole where its rim
-/// is on the side (the middle of its rim's sampled points: the rim crosses the side's seam, so
-/// it is two edges, and their samples are not spread evenly round it, within 0.1 of z 59).
-#[test]
-fn a_round_that_would_lose_a_radial_hole_in_its_band_is_refused() {
-    all_fixes();
+/// A radial drill along `direction` from radius 10 at height `z`, radius 0.5, length 20.
+fn rim_band_drill(direction: [f64; 2], z: f64) -> Body {
+    let [x, y] = direction;
     let drill = make_cylinder([0.0; 3], 0.5, 20.0).unwrap();
-    // z onto x, then to the hole's start
+    // Row vectors: local z onto the radial direction, translation in the last row.
     drill
         .transform(&[
             [0.0, 0.0, -1.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0, 0.0],
-            [10.0, 0.0, 59.0, 1.0],
+            [-y, x, 0.0, 0.0],
+            [x, y, 0.0, 0.0],
+            [10.0 * x, 10.0 * y, z, 1.0],
         ])
         .unwrap();
-    let b = solidcore_ops::boolean::boolean(
-        make_cylinder([0.0; 3], 20.0, 60.0).unwrap(),
-        drill,
+    drill
+}
+
+fn drill_rim_band(body: Body, direction: [f64; 2], z: f64) -> Body {
+    solidcore_ops::boolean::boolean(
+        body,
+        rim_band_drill(direction, z),
         solidcore_ops::BooleanOp::Subtract,
     )
-    .unwrap()
-    .unwrap();
-    let rim = edge_at(&b, [0.0, -20.0, 60.0]);
-    let before = b.volume(1e-10).unwrap();
-    match blend(&b, Blend::Round, &[rim], &[2.0], &[], Corners::Filled) {
-        Err(Error::BandFeatureLost {
-            kind: blend::BandFeatureKind::Hole,
-            at,
-        }) => assert!(
-            at[0] > 19.9 && at[1].abs() < 1e-6 && (at[2] - 59.0).abs() < 0.1,
-            "{at:?}"
-        ),
-        other => panic!("{other:?}"),
+    .unwrap_or_else(|e| panic!("drill {direction:?} z {z}: {e:?}"))
+    .unwrap_or_else(|| panic!("drill {direction:?} z {z}: no body"))
+}
+
+/// Closed-form meridian and disc sections, independent of the kernel. The drafted side is
+/// rho = 20 - z tan(a). A radius-2 rim round has centre (C, 58),
+/// C = 20 - 58 tan(a) - 2 sec(a), and touches the side at zf = 58 + 2 sin(a).
+/// Its volume is `pi int_0^zf (20 - z tan(a))^2 dz` plus
+/// `pi int_zf^60 (C + sqrt(4 - (z - 58)^2))^2 dz`; the latter has primitive
+/// (C^2 + 4) w - w^3/3 + C (w sqrt(4 - w^2) + 4 asin(w/2)), w = z - 58.
+/// For the radial bore at height h, q = sqrt(0.25 - (z - h)^2), and integrating across y
+/// gives its removed section q sqrt(rho^2 - q^2) + rho^2 asin(q/rho) - 20 q.
+/// Substitute z = h + 0.5 sin(phi) to remove the disc's endpoint square roots. Only this
+/// smooth one-dimensional integral is evaluated by quadrature, with two independent orders.
+fn drilled_rounded_cylinder_volume(degrees: f64, h: f64) -> f64 {
+    let a = degrees.to_radians();
+    let t = det::tan(a);
+    let c = 20.0 - 58.0 * t - 2.0 / det::cos(a);
+    let w = 2.0 * det::sin(a);
+    let zf = 58.0 + w;
+    let primitive = |w: f64| {
+        (c * c + 4.0) * w - w * w * w / 3.0
+            + c * (w * (4.0 - w * w).sqrt() + 4.0 * (w / 2.0).asin())
+    };
+    let rounded = PI
+        * (400.0 * zf - 20.0 * t * zf * zf + t * t * zf * zf * zf / 3.0
+            + primitive(2.0)
+            - primitive(w));
+    let section = |phi: f64| {
+        let (s, co) = det::sin_cos(phi);
+        let z = h + 0.5 * s;
+        let q = 0.5 * co;
+        let rho = if z <= zf {
+            20.0 - t * z
+        } else {
+            c + (4.0 - (z - 58.0) * (z - 58.0)).sqrt()
+        };
+        q * (q * (rho * rho - q * q).sqrt() + rho * rho * (q / rho).asin() - 20.0 * q)
+    };
+    let coarse = gauss(&section, -PI / 2.0, PI / 2.0, 20, 8);
+    let fine = gauss(&section, -PI / 2.0, PI / 2.0, 30, 16);
+    assert!(
+        (coarse - fine).abs() < 1e-8,
+        "{degrees} h {h}: {coarse} {fine}"
+    );
+    rounded - fine
+}
+
+/// #33618: a hole entirely inside the round's band (z 58.5..59.5, band z 58..60) must
+/// trim the round even across its seam. The two reflected positions and a quarter turn have
+/// the same volume by rotation. At z 55 the hole misses the band and must stay as before.
+/// The meridian/disc derivation above gives about 75285.140 mm^3 for the reported part.
+/// Previously this test pinned a refusal of the +x case, after the round filled its hole.
+#[test]
+fn a_round_keeps_a_radial_hole_in_its_band_across_the_seam() {
+    all_fixes();
+    for direction in [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0]] {
+        for h in [59.0, 55.0] {
+            let row = format!("direction {direction:?} h {h}");
+            let cylinder = make_cylinder([0.0; 3], 20.0, 60.0)
+                .unwrap_or_else(|e| panic!("{row}: cylinder: {e:?}"));
+            let b = drill_rim_band(cylinder, direction, h);
+            let rim = edge_at(&b, [0.0, -20.0, 60.0]);
+            blend(&b, Blend::Round, &[rim], &[2.0], &[], Corners::Filled)
+                .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            let check = b
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{row}: check: {e:?}"));
+            assert!(check.is_valid(), "{row}: {}", check.text);
+            let counts = b.counts().unwrap_or_else(|e| panic!("{row}: counts: {e:?}"));
+            assert_eq!(counts[0], 6, "{row}");
+            let want = drilled_rounded_cylinder_volume(0.0, h);
+            let got = b.volume(1e-10).unwrap_or_else(|e| panic!("{row}: volume: {e:?}"));
+            assert!((got - want).abs() < 1e-5, "{row}: {got} vs {want}");
+            assert_eq!(
+                b.classify_point([15.0 * direction[0], 15.0 * direction[1], h])
+                    .unwrap_or_else(|e| panic!("{row}: hole: {e:?}")),
+                solidcore_ops::PointClass::Outside,
+                "{row}"
+            );
+        }
     }
-    assert_eq!(b.volume(1e-10).unwrap().to_bits(), before.to_bits());
+}
+
+/// The same hole must survive taking the rim round off and rebuilding it on a drafted side,
+/// whether drilled before or after rounding. The closed-form volume at +0.5 degrees is
+/// 73333.64 mm^3 (the hole-free result is larger by about 7.23 mm^3); all cases keep six faces.
+#[test]
+fn a_drafted_rounded_cylinder_keeps_its_radial_hole() {
+    all_fixes();
+    for direction in [[1.0, 0.0], [0.0, 1.0]] {
+        for degrees in [0.5_f64, 3.0, -0.5, -3.0] {
+            for drill_first in [true, false] {
+                let row =
+                    format!("direction {direction:?} degrees {degrees} drill first {drill_first}");
+                let mut b = make_cylinder([0.0; 3], 20.0, 60.0)
+                    .unwrap_or_else(|e| panic!("{row}: cylinder: {e:?}"));
+                if drill_first {
+                    b = drill_rim_band(b, direction, 59.0);
+                }
+                let rim = edge_at(&b, [0.0, -20.0, 60.0]);
+                blend(&b, Blend::Round, &[rim], &[2.0], &[], Corners::Filled)
+                    .unwrap_or_else(|e| panic!("{row}: round: {e:?}"));
+                if !drill_first {
+                    b = drill_rim_band(b, direction, 59.0);
+                }
+                let (_, order) = b
+                    .to_record()
+                    .unwrap_or_else(|e| panic!("{row}: record: {e:?}"));
+                let side = {
+                    let k = Kernel::default();
+                    let mut brep = b.lock();
+                    order
+                        .faces
+                        .iter()
+                        .position(|&f| {
+                            solidcore::query::face::p1::point_on_face(
+                                &k,
+                                &mut brep,
+                                f,
+                                Vec3::new(0.0, -20.0, 30.0),
+                                1e-7,
+                            )
+                            .unwrap_or_else(|e| panic!("{row}: pick: {e:?}"))
+                            .is_some()
+                        })
+                        .unwrap_or_else(|| panic!("{row}: side face"))
+                };
+                solidcore_ops::offset::draft(
+                    &b,
+                    &order,
+                    &[side],
+                    [0.0; 3],
+                    [0.0, 0.0, 1.0],
+                    [0.0, 0.0, 1.0],
+                    degrees.to_radians(),
+                )
+                .unwrap_or_else(|e| panic!("{row}: draft: {e:?}"));
+                let check = b
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{row}: check: {e:?}"));
+                assert!(check.is_valid(), "{row}: {}", check.text);
+                let counts = b.counts().unwrap_or_else(|e| panic!("{row}: counts: {e:?}"));
+                assert_eq!(counts[0], 6, "{row}");
+                let got = b.volume(1e-10).unwrap_or_else(|e| panic!("{row}: volume: {e:?}"));
+                let want = drilled_rounded_cylinder_volume(degrees, 59.0);
+                assert!((got - want).abs() < 1e-5, "{row}: {got} vs {want}");
+                assert_eq!(
+                    b.classify_point([15.0 * direction[0], 15.0 * direction[1], 59.0])
+                        .unwrap_or_else(|e| panic!("{row}: hole: {e:?}")),
+                    solidcore_ops::PointClass::Outside,
+                    "{row}"
+                );
+            }
+        }
+    }
 }
 
 /// A hole away from a round's band is left to the round as before: a cylinder of radius 20 and
