@@ -802,6 +802,7 @@ fn sector_direction(
 ) -> Result<crate::topology::edgeuse::p2::BinormalEval> {
     use crate::topology::edgeuse::p2::{evaluate_binormal_step_off_or_left_face, StepOffOptions};
     let mut eval = binormals.eval(k, b, eu, t)?;
+    eprintln!("DIAG direction use={eu:?} raw={eval:?} step={step_off}");
     if let Some(&(_, dir)) = certified.and_then(|c| c.iter().find(|(u, _)| *u == eu)) {
         eval.binormal = dir;
         return Ok(eval);
@@ -1065,6 +1066,13 @@ fn radial_order(
             }
             // 9: increasing angles between ordered RadialEUs and PrimaryEdgeuse
             let ok = !need || angle_deg > last - EFF_ZERO;
+            eprintln!(
+                "DIAG order edge={e:?} primary={primary:?} target={target:?} radial={radial:?} \
+                 step={step_off} certified={} primary-bin={primary_bivec:?} \
+                 tangent={primary_tangent:?} target-eval={target_eval:?} \
+                 radial-eval={radial_eval:?} last={last:e} angle={angle_deg:e} valid={ok}",
+                certified.is_some()
+            );
             rtn &= cx
                 .rep
                 .this_value(b, C, this, 9, ok, EFF_ZERO, || angle_deg - last)?;

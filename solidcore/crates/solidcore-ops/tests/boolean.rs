@@ -49,6 +49,95 @@ fn smb_gz(gz: &[u8]) -> Body {
     Body::from_smb(smb, false).unwrap()
 }
 
+/// Diagnostic reproduction of #43110, using the app's rectangle extrusion, not the primitive
+/// box topology. In the XZ section, for h = 2 and a positive turn t, the overlap vertices are
+/// (0,0), (-h sin t,-h cos t), (-h tan(t/2),-h), (0,-h). Their shoelace area is h^2 tan(t/2).
+/// Over the width 60 this removes 240 tan(|t|/2) from the two boxes' combined 24000 mm^3.
+/// Negative turns reflect that section in z = 0; 0.003 and 0.3 degrees are reported controls.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn two_boxes_turned_a_small_angle_about_their_shared_face() {
+    all_fixes();
+    let mut failures = Vec::new();
+    for degrees in [0.002_f64, -0.002, 0.007, -0.007, 0.2, -0.2, 0.003, 0.3, 0.0] {
+        let angle = degrees.to_radians();
+        let half = 0.5 * angle.abs();
+        let want = 24_000.0 - 240.0 * det::sin(half) / det::cos(half);
+        eprintln!("DIAG case degrees={degrees} expected-volume={want:.12}");
+        let box_at = |x: f64| {
+            let points = [
+                [x, 0.0, -2.0],
+                [x + 50.0, 0.0, -2.0],
+                [x + 50.0, 60.0, -2.0],
+                [x, 60.0, -2.0],
+            ];
+            let profile: Vec<Curve> = (0..4)
+                .map(|i| Curve::Line {
+                    start: points[i],
+                    end: points[(i + 1) % 4],
+                })
+                .collect();
+            let body = extrude(
+                &profile,
+                [0.0, 0.0, 1.0],
+                4.0,
+                0.0,
+                DraftCorner::Curvature,
+                true,
+            )
+            .unwrap_or_else(|e| panic!("degrees={degrees}, box x={x}: {e:?}"));
+            let (mut record, _) = body
+                .to_record()
+                .unwrap_or_else(|e| panic!("degrees={degrees}, box x={x}, record: {e:?}"));
+            record.tolerance = 2e-5;
+            for face in &mut record.faces {
+                face.tolerance = 2e-5;
+            }
+            for edge in &mut record.edges {
+                edge.tolerance = 2e-5;
+            }
+            for vertex in &mut record.vertices {
+                vertex.tolerance = 2e-5;
+            }
+            Body::from_record(&record, true)
+                .unwrap_or_else(|e| panic!("degrees={degrees}, box x={x}, read: {e:?}"))
+                .0
+        };
+        let (a, b) = (box_at(-50.0), box_at(0.0));
+        let turn = solidcore_ops::affine::rotation([0.0; 3], [0.0, 1.0, 0.0], angle)
+            .unwrap_or_else(|e| panic!("degrees={degrees}, turn: {e:?}"));
+        b.transform(&turn)
+            .unwrap_or_else(|e| panic!("degrees={degrees}, transform: {e:?}"));
+        match boolean(a, b, BooleanOp::Union) {
+            Ok(Some(joined)) => {
+                let got = joined
+                    .volume(1e-8)
+                    .unwrap_or_else(|e| panic!("degrees={degrees}, volume: {e:?}"));
+                let solids = joined
+                    .solid_count()
+                    .unwrap_or_else(|e| panic!("degrees={degrees}, solids: {e:?}"));
+                let check = joined
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("degrees={degrees}, check: {e:?}"));
+                eprintln!("DIAG result degrees={degrees} volume={got:.12} solids={solids}");
+                if !got.is_finite()
+                    || (got - want).abs() > 2e-5
+                    || solids != 1
+                    || !check.is_valid()
+                {
+                    failures.push(format!(
+                        "degrees={degrees}: volume={got}, expected={want}, solids={solids}: {}",
+                        check.text
+                    ));
+                }
+            }
+            Ok(None) => failures.push(format!("degrees={degrees}: empty join")),
+            Err(e) => failures.push(format!("degrees={degrees}: {e:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn two_overlapping_boxes() {
     all_fixes();
