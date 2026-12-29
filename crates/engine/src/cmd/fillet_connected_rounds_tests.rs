@@ -1005,6 +1005,43 @@ fn revolved_shaft_shoulder_round_rolls_over_narrow_annulus_onto_torus() {
     assert!((after - 527.490_965_506_658).abs() < 1e-6, "volume {after}");
 }
 
+/// Diagnostic replay only: needs the report's private design in `.lane/design.sc`.
+/// The report supplies pick positions, not the profile, so no volume is assumed.
+#[test]
+fn reported_segmented_profile_chamfer_pick_diagnostic() {
+    let lane = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.lane");
+    let design = lane.join("design.sc");
+    assert!(design.is_file(), "missing report attachment: {}", design.display());
+    let params = std::fs::read_to_string(lane.join("chamfer-29413-params.json"))
+        .unwrap_or_else(|e| panic!("reading report params: {e}"));
+    let params: Value = serde_json::from_str(&params).unwrap_or_else(|e| panic!("parsing report params: {e}"));
+    assert_eq!(params["edges"].as_array().map(Vec::len), Some(23));
+    let mut s = Session::default();
+    run(&mut s, "doc.open", json!({"path": design}));
+    for rebuilt in [false, true] {
+        if rebuilt {
+            let computed = run(&mut s, "timeline.compute_all", json!({}));
+            eprintln!("DIAG compute_all={computed}");
+            assert_eq!(computed["errors"], json!(0), "rebuilt={rebuilt}: {computed}");
+        }
+        let state = s.model.state();
+        let body = state.body("Body1").unwrap_or_else(|| panic!("rebuilt={rebuilt}: Body1 missing"));
+        eprintln!("DIAG specimen rebuilt={rebuilt} size={:?}", body.body.size());
+        match super::edge_points(&s, &params, "solid.chamfer") {
+            Ok(picks) => {
+                eprintln!("DIAG resolver rebuilt={rebuilt} accepted={} body={:?}", picks.points.len(), picks.body);
+                assert_eq!(picks.points.len(), 23, "rebuilt={rebuilt}");
+            }
+            Err(error) => eprintln!("DIAG resolver rebuilt={rebuilt} error={error}"),
+        }
+        let mut copy = s.scratch();
+        match copy.execute("solid.chamfer", &params) {
+            Ok(reply) => eprintln!("DIAG chamfer rebuilt={rebuilt} reply={reply}"),
+            Err(error) => eprintln!("DIAG chamfer rebuilt={rebuilt} error={error}"),
+        }
+    }
+}
+
 /// [T-4536](https://tickets.solidcraft.io/t/4536): a rim that is one tangent chain with a sliver
 /// edge in it, as a spline rim built over a rounded one was left with an edge 0.15 µm long. Here a
 /// stadium, two half circles of radius 5 joined by straight sides 0.1 µm long, extruded 10. A

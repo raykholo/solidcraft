@@ -984,12 +984,16 @@ impl ModelBody {
     /// when the kernel cannot walk the chain.
     pub fn blend_chain(&self, edge: usize, at: Vec3) -> Vec<usize> {
         let mut out = vec![edge];
-        if let Ok(chain) = kernel::tangent_chain_edges(&self.body, &[at]) {
-            for i in chain {
-                if !out.contains(&i) {
-                    out.push(i);
+        match kernel::tangent_chain_edges(&self.body, &[at]) {
+            Ok(chain) => {
+                eprintln!("DIAG kernel_chain seed={edge} at={at:?} members={chain:?}");
+                for i in chain {
+                    if !out.contains(&i) {
+                        out.push(i);
+                    }
                 }
             }
+            Err(error) => eprintln!("DIAG kernel_chain seed={edge} at={at:?} error={error:?}"),
         }
         out
     }

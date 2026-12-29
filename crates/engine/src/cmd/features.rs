@@ -4322,10 +4322,12 @@ pub(super) fn edge_points(s: &Session, p: &Value, cmd: &str) -> Result<EdgePicks
             let foot_limit = if polyline.is_finite() { polyline.max(near_poly) } else { near_poly } + 2.0 * chord + 1e-3;
             let mut foots: std::collections::BTreeMap<usize, (f64, Vec3)> = std::collections::BTreeMap::new();
             for &(i, d, ..) in &near {
-                if d <= foot_limit
-                    && let Some(foot) = edge_foot(&b.body, i, q)
-                {
-                    foots.insert(i, foot);
+                if d <= foot_limit {
+                    let foot = edge_foot(&b.body, i, q);
+                    eprintln!("DIAG pick={} body={} edge={i} q={q:?} poly={d:?} chord={chord:?} foot_limit={foot_limit:?} foot={foot:?}", entry + 1, r.name);
+                    if let Some(foot) = foot {
+                        foots.insert(i, foot);
+                    }
                 }
             }
             // Refine near-pick distances to the exact curves so a small or shallow curved edge
@@ -4402,6 +4404,17 @@ pub(super) fn edge_points(s: &Session, p: &Value, cmd: &str) -> Result<EdgePicks
         // the exact record ([`solidcraft_doc::ModelBody::whole_edge`]): on a large body a short
         // piece is a single chord, which can lean far from the curve's tangent (#24659).
         let nearest = hit.near.iter().map(|(d, ..)| *d).fold(f64::INFINITY, f64::min);
+        eprintln!("DIAG pick={} body={} shown={shown:?} local={:?} chosen={:?} distance={:?} nearest={nearest:?} chained={chained}", entry + 1, row.name, hit.q, hit.edge, hit.d);
+        for (d, seam, dir, i) in hit.near.iter().filter(|(d, _, ..)| *d <= nearest + 1e-3) {
+            eprintln!("DIAG near edge={i} distance={d:?} seam={seam} chord_direction={dir:?}");
+            if let Some(b) = st.bodies.get(row.body) {
+                eprintln!("DIAG exact edge={i} curve={:?}", b.body.edge_exact(*i));
+                if let Some(c) = b.body.edge_curve(*i) {
+                    let [t0, t1] = c.interval();
+                    eprintln!("DIAG ends edge={i} first={:?} last={:?} tangent_first={:?} tangent_last={:?}", c.point(t0), c.point(t1), c.tangent(t0), c.tangent(t1));
+                }
+            }
+        }
         let mut meeting: Vec<Option<Vec3>> = Vec::new();
         let mut wholes: Vec<Vec<usize>> = Vec::new();
         for (_, _, dir, i) in hit.near.iter().filter(|(d, seam, ..)| !seam && *d <= nearest + 1e-3) {
@@ -4426,7 +4439,9 @@ pub(super) fn edge_points(s: &Session, p: &Value, cmd: &str) -> Result<EdgePicks
         // a sliver edge a fraction of a micrometre long sits in a spline rim, its middle (all an
         // app can record for it) within the pick's reach of both its ends (T-4536).
         let in_one_chain = || st.bodies.get(row.body).is_some_and(|b| one_tangent_chain(b, hit.q, &wholes.concat()));
-        if chains > 1 && !(chained && in_one_chain()) {
+        let same_chain = chains > 1 && chained && in_one_chain();
+        eprintln!("DIAG pick={} wholes={wholes:?} chains={chains} same_chain={same_chain} refused={}", entry + 1, chains > 1 && !same_chain);
+        if chains > 1 && !same_chain {
             return Err(bad(cmd, format!("[{}, {}, {}] {}", shown.x, shown.y, shown.z, tied_edges(chains, nearest))));
         }
         // Store the accepted edge point, not the nearby cursor position. In particular a
@@ -4547,6 +4562,7 @@ fn tell_moved_picks(reply: &mut Value, moved: &[MovedPick], picked: usize) {
 /// edge whose middle lies farthest from `at`: inside that edge, clear of the vertex they share.
 fn one_tangent_chain(b: &solidcraft_doc::ModelBody, at: Vec3, meeting: &[usize]) -> bool {
     if meeting.len() < 2 {
+        eprintln!("DIAG chain too_few meeting={meeting:?} at={at:?}");
         return false;
     }
     let middle = |i: usize| {
@@ -4555,9 +4571,11 @@ fn one_tangent_chain(b: &solidcraft_doc::ModelBody, at: Vec3, meeting: &[usize])
         c.point(0.5 * (t0 + t1)).filter(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
     };
     let Some((_, seed, from)) = meeting.iter().filter_map(|&i| middle(i).map(|p| (p.dist(at), i, p))).max_by(|a, b| a.0.total_cmp(&b.0)) else {
+        eprintln!("DIAG chain no_middle meeting={meeting:?} at={at:?}");
         return false;
     };
     let chain = b.blend_chain(seed, from);
+    eprintln!("DIAG chain seed={seed} from={from:?} meeting={meeting:?} members={chain:?}");
     meeting.iter().all(|i| chain.contains(i))
 }
 
