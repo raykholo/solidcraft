@@ -1464,8 +1464,24 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         brep: &mut impl ProtoBrep<O>,
         ed: EdgeDefId,
     ) -> (Result<()>, bool) {
+        if let Some(d) = self.edge_def(ed) {
+            let identity = |o: Option<O>| {
+                o.and_then(|o| brep.topology_entity(o))
+                    .map(|(b, e)| (brep.brep_id(b), e))
+            };
+            eprintln!("DIAG imprint before ed={ed:?} pe={:?} interval={:?} sources={:?}/{:?}",
+                d.proto_edge(), d.xsect_interval(), identity(d.src_topo(1)), identity(d.src_topo(2)));
+        }
         let mut edited = false;
         let result = self.imprint_edge_definition_inner(k, brep, ed, &mut edited);
+        if let Some(d) = self.edge_def(ed) {
+            let identity = |o: Option<O>| {
+                o.and_then(|o| brep.topology_entity(o))
+                    .map(|(b, e)| (brep.brep_id(b), e))
+            };
+            eprintln!("DIAG imprint after ed={ed:?} finals={:?}/{:?} edited={edited} error={:?}",
+                identity(d.final_edge(1)), identity(d.final_edge(2)), result.as_ref().err());
+        }
         (result, edited)
     }
 

@@ -3700,6 +3700,7 @@ pub fn face_intersect_breps_cached(
 
     // (not upstream) the curves are the faces' own edge curves, known to their tolerance;
     // an intersection curve is known as far as the two surfaces' angle fixes it
+    eprintln!("DIAG face route pair={f:?}/{other:?} coincident={are_coincident} owned_edges={have_curves}");
     let curves_are_edges = have_curves;
     let [this_native_support, other_native_support] = if curves_are_edges {
         [None, None]

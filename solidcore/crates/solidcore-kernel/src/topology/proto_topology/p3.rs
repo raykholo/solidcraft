@@ -734,6 +734,18 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let tol = ti_approx_tol_3d;
         let classifications = [classification1, classification2];
 
+        let identity = |o: Option<O>| {
+            o.and_then(|o| geometry.topology_entity(o))
+                .map(|(b, e)| (geometry.brep_id(b), e))
+        };
+        eprintln!("DIAG interval faces={:?}/{:?} interval={:?}",
+            identity(classification1.face()), identity(classification2.face()), this_ivl);
+        for (side, ci) in [(1, &*ci1), (2, &*ci2)] {
+            for (end, pc) in [("start", &ci.start), ("mid", &ci.mid), ("end", &ci.end)] {
+                eprintln!("DIAG interval side={side} end={end} class={:?} source={:?} point={:?}",
+                    pc.point_class(), identity(pc.object()), pc.find_obj_point_3d(k, &*geometry).ok());
+            }
+        }
         // DD3: Check for overlapping PEs (the status is ignored upstream; passed on as the
         // fork does, bcc6f01).
         self.sync_edge_def_index(&*geometry)?;
@@ -976,6 +988,9 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             }
         }
 
+        eprintln!("DIAG interval vertices start={:?} end={:?}",
+            start_pv.map(|pv| (pv, self.proto_vertex(pv).map(|p| p.position()))),
+            end_pv.map(|pv| (pv, self.proto_vertex(pv).map(|p| p.position()))));
         // Can't create a ProtoEdge without both PVs.
         let (Some(start_pv), Some(end_pv)) = (start_pv, end_pv) else {
             // Not upstream (#18927): where each end has its proto vertex or failed to make
@@ -1065,6 +1080,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 )?;
             }
         }
+        eprintln!("DIAG interval edge={new_pe:?} created={was_created} start={start_pv:?} end={end_pv:?}");
         Ok((new_pe, was_created))
     }
 

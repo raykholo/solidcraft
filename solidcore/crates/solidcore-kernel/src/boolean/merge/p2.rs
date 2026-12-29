@@ -647,6 +647,14 @@ fn orientation_to_find(
         } else if vb2 == Some(vb_rel) {
             Ok(reverse_orientation(eu::orientation(brep, prim)?))
         } else {
+            eprintln!("DIAG bad orientation other_edge={other_edge:?} primary_edge={brep_edge:?} other_start={v:?} other_end={v2:?} primary_start={vb:?} primary_end={vb2:?} start_mate={vb_rel:?} end_mate={:?}",
+                v2.and_then(|v| relations.vertices.primary(v)));
+            for id in [Some(v), v2].into_iter().flatten() {
+                eprintln!("DIAG bad orientation other vertex={id:?} point={:?}", crate::topology::vertex::point(other, id).ok());
+            }
+            for id in [Some(vb), vb2, Some(vb_rel)].into_iter().flatten() {
+                eprintln!("DIAG bad orientation primary vertex={id:?} point={:?}", crate::topology::vertex::point(brep, id).ok());
+            }
             Err(SolidError::boolean_defect(
                 OP_FACEUSE,
                 BooleanStage::Merge,
@@ -1016,9 +1024,13 @@ fn make_faceuse_attempt_with_precomputed(
                 orient,
                 None,
             ) {
-                Ok(sector) => sector.radial_edgeuse.ok_or_else(|| {
-                    SolidError::boolean(OP_FACEUSE, BooleanFailure::NoRadialEdgeUse)
-                }),
+                Ok(sector) => {
+                    eprintln!("DIAG sector face={face_to_make:?} other_edge={other_edge:?} primary_edge={brep_edge:?} orient={orient:?} selected={:?} uses={:?}",
+                        sector.radial_edgeuse, edge::edgeuses(brep, brep_edge, None, None).ok());
+                    sector.radial_edgeuse.ok_or_else(|| {
+                        SolidError::boolean(OP_FACEUSE, BooleanFailure::NoRadialEdgeUse)
+                    })
+                },
                 Err(
                     e @ (SolidError::Unported { .. }
                     | SolidError::Cancelled { .. }

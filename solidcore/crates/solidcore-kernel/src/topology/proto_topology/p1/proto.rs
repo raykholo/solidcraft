@@ -5856,6 +5856,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let brep_topo_ed = d.src_topo(which);
         let other_topo_ed = d.src_topo(3 - which);
         let ed_pos = d.end_position(k, geometry, at_start)?;
+        let identity = |o: Option<O>| {
+            o.and_then(|o| geometry.topology_entity(o))
+                .map(|(b, e)| (geometry.brep_id(b), e))
+        };
+        eprintln!("DIAG endpoint pv={pv:?} ed={ed:?} which={which} start={at_start} at={ed_pos:?} sources={:?}/{:?}",
+            identity(d.src_topo(1)), identity(d.src_topo(2)));
 
         // (vertex, distance to the edge's end, whether the definition's vertex on the other
         // B-rep is connected to the edge's other source)
@@ -5870,6 +5876,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                     Some(other) => are_connected(geometry, other_topo_ed, Some(other))?,
                     None => false,
                 };
+                eprintln!("DIAG endpoint candidate pv={pv:?} ed={ed:?} which={which} vd={vd:?} finals={:?}/{:?} dist={dist} other_side={other_side}",
+                    identity(self.vd(vd)?.final_vertex(1)), identity(self.vd(vd)?.final_vertex(2)));
                 candidates.push((vtx, dist, other_side));
             }
         }
@@ -5906,6 +5914,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 }
             }
         }
+        eprintln!("DIAG endpoint chosen pv={pv:?} ed={ed:?} which={which} start={at_start} final={:?}", identity(ret_val));
         Ok(ret_val)
     }
 

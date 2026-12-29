@@ -844,6 +844,364 @@ fn settled(
     )
 }
 
+/// #38320, parts 5 and 6: an elliptic section square to the screw axis. At each
+/// height it is just a rotated ellipse, so V(coil) = pi a b pitch turns. Write its
+/// radial centre as c and its radial semi-axis as a. For part 5, c - a = R - d,
+/// d = 0.000011: the overlap fits in the ellipse's end strip of width d. That
+/// strip has area at most 2 b d sqrt(2 d / a), since its half-chord is at most
+/// b sqrt(2 d / a). Multiplying by the rise bounds the overlap by 4e-8 mm^3.
+/// Thus the union holds pi R^2 H + pi a b pitch turns, less that strip, about
+/// 401.4992 mm^3. Part 6 has c + a = R + 0.00002 and is inside the rod except
+/// for the same bounded strip: the union stays within that strip of the rod.
+/// Rotating part 5 by pi about X checks the opposite screw axis and cap normals.
+fn elliptic_coil_crossing_a_rods_wall(case: &str, swapped: bool) {
+    use solidcore_ops::boolean::BooleanOp;
+
+    common::all_fixes();
+    for (name, centre, major, minor, radius, height, pitch, turns, mirror, inside) in [
+        (
+            "part 5",
+            [-5.320129710094012, 4.678640835869228],
+            [-6.501149162954274, 5.717255708289381],
+            0.8408365431429149,
+            5.512,
+            4.184566837720478,
+            3.928857433083185,
+            0.128,
+            false,
+            false,
+        ),
+        (
+            "part 5 turned about X",
+            [-5.320129710094012, 4.678640835869228],
+            [-6.501149162954274, 5.717255708289381],
+            0.8408365431429149,
+            5.512,
+            4.184566837720478,
+            3.928857433083185,
+            0.128,
+            true,
+            false,
+        ),
+        (
+            "part 6 stays inside",
+            [5.525474209024926e-16, 9.023784184749394],
+            [6.585550408882883e-16, 10.75502],
+            1.1782710646591783,
+            10.755,
+            5.682667312774062,
+            2.6522503669114106,
+            0.5,
+            false,
+            true,
+        ),
+    ]
+    .into_iter()
+    .filter(|row| row.0 == case)
+    {
+        let side = if mirror { -1.0 } else { 1.0 };
+        let axis = [0.0, 0.0, side];
+        let a: [f64; 2] = [major[0] - centre[0], major[1] - centre[1]];
+        let long = (a[0] * a[0] + a[1] * a[1]).sqrt();
+        let b = [-a[1] * minor / long, a[0] * minor / long];
+        let point = |[x, y]: [f64; 2], weight: f64| {
+            [
+                centre[0] + x * a[0] + y * b[0],
+                side * (centre[1] + x * a[1] + y * b[1]),
+                side,
+                weight,
+            ]
+        };
+        let ends = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0], [1.0, 0.0]];
+        let profile: Vec<Curve> = ends
+            .iter()
+            .zip(ends.iter().skip(1))
+            .map(|(&from, &to)| Curve::Nurbs {
+                degree: 2,
+                points: vec![
+                    point(from, 1.0),
+                    point([from[0] + to[0], from[1] + to[1]], 0.5_f64.sqrt()),
+                    point(to, 1.0),
+                ],
+                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            })
+            .collect();
+        let coil = screw_sweep(&profile, [0.0; 3], axis, pitch, turns, None, pitch * 1e-4)
+            .unwrap_or_else(|e| panic!("{name}: coil: {e}"));
+        let rod = solidcore_ops::make_cylinder(
+            [0.0, 0.0, if mirror { -height } else { 0.0 }],
+            radius,
+            height,
+        )
+        .unwrap_or_else(|e| panic!("{name}: rod: {e}"));
+        let rise = pitch * turns;
+        let wire = PI * long * minor * rise;
+        let whole = PI * radius * radius * height;
+        let centre_radius = (centre[0] * centre[0] + centre[1] * centre[1]).sqrt();
+        let depth = if inside {
+            centre_radius + long - radius
+        } else {
+            radius - (centre_radius - long)
+        };
+        let strip = 2.0 * minor * depth * (2.0 * depth / long).sqrt() * rise;
+        let want = if inside { whole } else { whole + wire };
+        let join = if swapped {
+            settled(&coil, &rod, BooleanOp::Union)
+        } else {
+            settled(&rod, &coil, BooleanOp::Union)
+        };
+        let joined = join
+            .unwrap_or_else(|e| panic!("{name}: join: {e}"))
+            .unwrap_or_else(|| panic!("{name}: the join is empty"));
+        let report = joined
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{name}: check: {e}"));
+        assert!(report.is_valid(), "{name}: {}", report.text);
+        let record = joined
+            .to_record()
+            .unwrap_or_else(|e| panic!("{name}: record: {e}"))
+            .0;
+        assert_eq!(record.shells.len(), 1, "{name}: one connected solid");
+        // The geometric strip bound above plus the relative integration allowance.
+        let got = joined
+            .volume(1e-10)
+            .unwrap_or_else(|e| panic!("{name}: volume: {e}"));
+        assert!(
+            (got - want).abs() <= strip + 1e-7 * want,
+            "{name}: {got}, want {want} within strip {strip}"
+        );
+    }
+}
+
+#[test]
+fn short_elliptic_coils_crossing_a_rods_wall_keep_both_operands() {
+    elliptic_coil_crossing_a_rods_wall("part 5", false);
+}
+
+#[test]
+fn a_turned_elliptic_coil_crossing_a_rods_wall_keeps_both_operands() {
+    elliptic_coil_crossing_a_rods_wall("part 5 turned about X", false);
+}
+
+#[test]
+fn an_elliptic_coil_crossing_a_rods_wall_joins_in_either_operand_order() {
+    elliptic_coil_crossing_a_rods_wall("part 5", true);
+}
+
+#[test]
+fn an_elliptic_coil_a_hair_past_a_rods_wall_keeps_the_rod_and_its_thin_outer_strip() {
+    elliptic_coil_crossing_a_rods_wall("part 6 stays inside", false);
+}
+
+/// #38320's spline sections, unchanged. Parts 1 and 2 contain the fit point
+/// (r, z) at its end cap, hence its union reaches at least z + pitch turns,
+/// above the rod. Part 4's start cap contains (0, 16.73299489716402, 1), so its
+/// union reaches that Y, far past the rod's radius 13.641. These are exact size
+/// witnesses from interpolation points, independent of measured coil volumes.
+///
+/// Part 4 also has a closed-form volume oracle. Its eight fit points are a regular
+/// octagon of circumradius s = 1.54600294858201 about (0, c), c = R + s - d,
+/// d = 0.000011. For theta = pi/4, periodic cubic interpolation has local endpoint
+/// tangents k J(P-C), k = 3 sin(theta)/(2 + cos(theta)). Integrating (x y' - y x')/2
+/// on one Hermite span gives s^2 [sin(theta)/2 + k(1-cos(theta))/5
+/// - k^2 sin(theta)/60]. Eight spans give the area A. At each height the screw
+/// section is a rotation of that area, so V(coil) = A pitch turns. The cylinder's
+/// removed segment has area R^2 [acos(0.6) - 0.48] over height H/2, hence
+/// V(rod) = R^2 H [pi - (acos(0.6) - 0.48)/2]. The spline's coordinate extrema
+/// are its cardinal fit points (the span derivatives keep their signs between
+/// them). Its overlap with the rod is therefore inside the rectangle of width
+/// 2s and depth d; V(overlap) <= 2s d pitch turns. Rounding the fit points to the
+/// supplied decimals perturbs them by less than 4e-15 mm. The cyclic interpolation
+/// matrix has condition number at most 3, so that perturbation contributes less
+/// than 1e-10 mm^3, covered separately from the relative integration allowance.
+fn spline_coil_crossing_a_rods_wall(case: &str, turned: bool, swapped: bool) {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    use solidcore_record::Vec2;
+
+    common::all_fixes();
+    for (name, radius, height, pitch, turns, across, points) in [
+        (
+            "part 1",
+            8.037,
+            9.562462954773192,
+            4.081924986387836,
+            2.993,
+            false,
+            [
+                [8.037009000000001, 2.584547398573504],
+                [7.572905812069326, 3.873058240812756],
+                [6.4524616014264975, 4.169094797147008],
+                [5.33201739078367, 3.8730582408127563],
+                [4.867914202852994, 2.584547398573504],
+                [5.332017390783669, 1.4641031879306763],
+                [6.4524616014264975, 1.0],
+                [7.572905812069325, 1.464103187930676],
+                [8.037009000000001, 2.584547398573504],
+            ],
+        ),
+        (
+            "part 2",
+            10.134,
+            3.044955361171207,
+            3.7683270942255445,
+            0.5,
+            false,
+            [
+                [10.134009, 1.8260594638719836],
+                [9.89206178469522, 2.497788549724268],
+                [9.307949536128017, 2.652118927743967],
+                [8.723837287560814, 2.497788549724268],
+                [8.481890072256034, 1.8260594638719836],
+                [8.723837287560814, 1.2419472153047801],
+                [9.307949536128017, 1.0],
+                [9.89206178469522, 1.24194721530478],
+                [10.134009, 1.8260594638719836],
+            ],
+        ),
+        (
+            "part 4",
+            13.641,
+            5.5831198545976175,
+            4.633150541826372,
+            0.106,
+            true,
+            [
+                [1.5460029485820117, 15.18699194858201],
+                [1.093189168676738, 16.28018111725875],
+                [1.0246004320480457e-15, 16.73299489716402],
+                [-1.0931891686767363, 16.28018111725875],
+                [-1.54600294858201, 15.18699194858201],
+                [-1.0931891686767365, 14.093802779905273],
+                [6.459389195573797e-16, 13.640989],
+                [1.0931891686767379, 14.093802779905273],
+                [1.5460029485820117, 15.18699194858201],
+            ],
+        ),
+    ]
+    .into_iter()
+    .filter(|row| row.0 == case)
+    {
+        let side = if turned { -1.0 } else { 1.0 };
+        let fit: Vec<Vec2> = points.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+        let splines = solidcore_ops::fit_projection::fit_splines(&fit, true, 500)
+            .unwrap_or_else(|e| panic!("{name}: fit: {e}"));
+        let profile: Vec<Curve> = splines
+            .into_iter()
+            .map(|s| Curve::Nurbs {
+                degree: s.degree,
+                points: s
+                    .points
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let weight = s.weights.get(i).copied().unwrap_or(1.0);
+                        if across {
+                            [side * p.x, side * p.y, 1.0, weight]
+                        } else {
+                            [p.x, 0.0, p.y, weight]
+                        }
+                    })
+                    .collect(),
+                knots: s.knots,
+            })
+            .collect();
+        let coil = screw_sweep(&profile, [0.0; 3], Z, pitch, turns, None, pitch * 1e-4)
+            .unwrap_or_else(|e| panic!("{name}: coil: {e}"));
+        let rod = solidcore_ops::make_cylinder([0.0; 3], radius, height)
+            .unwrap_or_else(|e| panic!("{name}: rod: {e}"));
+        let rod = if across {
+            let cut = make_box(
+                [if turned { -38.1846 } else { 8.1846 }, -30.0, -5.0],
+                [30.0, 60.0, 7.791559927298809],
+            )
+            .unwrap_or_else(|e| panic!("{name}: cutter: {e}"));
+            boolean(rod, cut, BooleanOp::Subtract)
+                .unwrap_or_else(|e| panic!("{name}: cut: {e}"))
+                .unwrap_or_else(|| panic!("{name}: the rod is empty"))
+        } else {
+            rod
+        };
+        let join = if swapped {
+            settled(&coil, &rod, BooleanOp::Union)
+        } else {
+            settled(&rod, &coil, BooleanOp::Union)
+        };
+        let joined = join
+            .unwrap_or_else(|e| panic!("{name}: join: {e}"))
+            .unwrap_or_else(|| panic!("{name}: the join is empty"));
+        let report = joined
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{name}: check: {e}"));
+        assert!(report.is_valid(), "{name}: {}", report.text);
+        if across {
+            let theta = PI / 4.0;
+            let sine = theta.sin();
+            let cosine = theta.cos();
+            let tangent = 3.0 * sine / (2.0 + cosine);
+            let s = 1.54600294858201_f64;
+            let area = 8.0
+                * s
+                * s
+                * (sine / 2.0 + tangent * (1.0 - cosine) / 5.0
+                    - tangent * tangent * sine / 60.0);
+            let want = radius * radius * height * (PI - (0.6_f64.acos() - 0.48) / 2.0)
+                + area * pitch * turns;
+            let overlap = 2.0 * s * 0.000011 * pitch * turns;
+            let got = joined
+                .volume(1e-10)
+                .unwrap_or_else(|e| panic!("{name}: volume: {e}"));
+            assert!(
+                (got - want).abs() <= overlap + 1e-10 + 1e-7 * want,
+                "{name}: {got}, want {want} within overlap {overlap}"
+            );
+        }
+        let (lo, hi) = joined.bounds().unwrap_or_else(|e| panic!("{name}: bounds: {e}"));
+        let (coordinate, want) = if across {
+            (1, points[2][1])
+        } else {
+            (2, points[2][1] + pitch * turns)
+        };
+        let reached = if across && turned {
+            -lo[coordinate]
+        } else {
+            hi[coordinate]
+        };
+        assert!(
+            reached >= want - 1e-5,
+            "{name}: {hi:?} must reach {want}"
+        );
+        assert!(
+            lo[2] <= 1e-5 && hi[2] >= height - 1e-5,
+            "{name}: rod lost: {lo:?} to {hi:?}"
+        );
+    }
+}
+
+#[test]
+fn spline_coils_crossing_a_rods_wall_keep_their_exposed_ends() {
+    spline_coil_crossing_a_rods_wall("part 2", false, false);
+}
+
+#[test]
+fn a_long_spline_coil_crossing_a_rods_wall_keeps_its_exposed_end() {
+    spline_coil_crossing_a_rods_wall("part 1", false, false);
+}
+
+#[test]
+fn a_short_spline_coil_crossing_a_rods_wall_keeps_both_volumes() {
+    spline_coil_crossing_a_rods_wall("part 4", false, false);
+}
+
+#[test]
+fn a_turned_short_spline_coil_crossing_a_rods_wall_keeps_both_volumes() {
+    spline_coil_crossing_a_rods_wall("part 4", true, false);
+}
+
+#[test]
+fn a_short_spline_coil_crossing_a_rods_wall_joins_in_either_operand_order() {
+    spline_coil_crossing_a_rods_wall("part 4", false, true);
+}
+
 /// A round wire coiled about a rod's axis so that it touches the rod's surface (#36481): wire
 /// radius 1 about radius 10 in a rod of radius 11 (inside, along one helix), and about radius 12
 /// (outside). A section square to the axis sweeps its area times its rise, so the wire's volume

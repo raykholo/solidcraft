@@ -868,6 +868,7 @@ pub fn find_radial_sector_between(
         }
     }
 
+    eprintln!("DIAG sector-candidates edge={e:?} classify={classify_eu:?} region={region:?} orientation={required_orientation:?} candidates={cands:?}");
     // no work - no candidate edgeuses after culling
     if cands.is_empty() {
         return Err(SolidError::topology(OP, TopologyFailure::NoRadialCandidate));
@@ -875,6 +876,7 @@ pub fn find_radial_sector_between(
 
     // Special case: one possible answer and a region
     if let (1, Some(&only), Some(_)) = (cands.len(), cands.first(), region) {
+        eprintln!("DIAG sector-select edge={e:?} classify={classify_eu:?} branch=one-candidate selected={only:?}");
         out.radial_edgeuse = Some(only);
         return Ok(out);
     }
@@ -894,6 +896,7 @@ pub fn find_radial_sector_between(
     // neck 0.018 mm wide, the walls within 1e-5 of each other, and the steps that ran on past
     // the next tip put the face in the holes' space.
     if let Some(eu) = sector_at_edge(k, b, e, &cands, other.as_deref_mut(), classify_eu)? {
+        eprintln!("DIAG sector-select edge={e:?} classify={classify_eu:?} branch=at-edge selected={eu:?}");
         out.radial_edgeuse = Some(eu);
         return Ok(out);
     }

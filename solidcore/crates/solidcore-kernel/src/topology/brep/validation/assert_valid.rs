@@ -615,7 +615,18 @@ pub(crate) fn edges_read_in_radial_order(
     let mut ok = true;
     for &e in edges {
         k.check_cancelled(OP)?;
-        ok &= edge::radial_order_alone(k, b, &mut cx, e)?;
+        let ordered = edge::radial_order_alone(k, b, &mut cx, e)?;
+        if !ordered {
+            eprintln!("DIAG radial failure edge={e:?} ends={:?}", crate::topology::edge::start_end_vertices(b, e).ok());
+            if let Ok(uses) = crate::topology::edge::edgeuses(b, e, None, None) {
+                for use_ in uses {
+                    eprintln!("DIAG radial failure use={use_:?} face={:?} orientation={:?}",
+                        crate::topology::edgeuse::p1::face(b, use_).ok(),
+                        crate::topology::edgeuse::p1::orientation(b, use_).ok());
+                }
+            }
+        }
+        ok &= ordered;
     }
     Ok(ok)
 }

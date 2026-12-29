@@ -1756,6 +1756,12 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         // lie within the tolerance of a face's box: a superset of the pairs the box test
         // below keeps, in ascending order. The pairs it leaves out reach nothing before
         // that test but lookups without effect (no intersection table is registered).
+        for (side, faces, boxes) in [(1, &faces1, &boxes1), (2, &faces2, &boxes2)] {
+            for (&f, box_) in faces.iter().zip(boxes) {
+                eprintln!("DIAG pair face side={side} entity={:?} domain={:?} box={box_:?}",
+                    brep.topology_entity(f).map(|(_, e)| e), ProtoBrep::face_uv_domain(&*brep, f));
+            }
+        }
         let pair_search = self
             .intersection_table()
             .is_none()
@@ -1824,6 +1830,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 (Some(search), Some(box1)) => search.boxes_in_box(box1, self.this_approx_tol_3d()),
                 _ => (0..faces2.len()).collect(),
             };
+            eprintln!("DIAG pair candidates face_index={ii} other_indices={pairs:?}");
             for jj in pairs {
                 k.check_cancelled(OP_INTERSECT_TOPOLOGY)?;
                 let Some(&f2) = faces2.get(jj) else {
@@ -1841,6 +1848,9 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 // See if this surface/surface xsect has been saved (status unchecked;
                 // the copies it makes are not deleted upstream).
                 let existing = self.check_if_have_existing_ssi(brep, s1, s2)?;
+                eprintln!("DIAG pair visit faces={:?}/{:?} existing={}",
+                    brep.topology_entity(f1).map(|(_, e)| e),
+                    brep.topology_entity(f2).map(|(_, e)| e), existing.have_existing_ssi);
                 if existing.have_existing_ssi {
                     continue;
                 }
@@ -1852,6 +1862,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 // tolerance cannot meet
                 if let (Some(box1), Some(box2)) = (boxes1.get(ii), boxes2.get(jj)) {
                     if box1.are_disjoint(box2, tol) {
+                    eprintln!("DIAG pair excluded face_index={ii}/{jj} reason=boxes");
                         continue;
                     }
                 }
@@ -1871,6 +1882,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     let (plane1, plane2) = (plane(surf1), plane(surf2));
                     let margin = tol + t1 + t2;
                     if pair_apart_off_planes(box1, box2, [plane1, plane2], tol, margin) {
+                    eprintln!("DIAG pair excluded face_index={ii}/{jj} reason=planes");
                         continue;
                     }
                     // Not upstream: a curved face meets the other only where a span of its
@@ -1908,6 +1920,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                         };
                         if let (Some(p1), Some(p2)) = (p1, p2) {
                             if spans_apart(p1, p2, box1, box2, [plane1, plane2], tol, margin) {
+                    eprintln!("DIAG pair excluded face_index={ii}/{jj} reason=spans");
                                 continue;
                             }
                         }
@@ -1929,6 +1942,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                                 (edge_pieces.get(&f1), edge_pieces.get(&f2))
                             {
                                 if chords_apart(e1, e2, p1, p2, tol, margin) {
+                    eprintln!("DIAG pair excluded face_index={ii}/{jj} reason=chords");
                                     continue;
                                 }
                             }
@@ -1980,6 +1994,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 // whose crossing lies inside a coincident pair of their faces make no curve,
                 // no edge definition and no vertex definitions for it
                 if !are_coincident && crossing_inside_coincident_pair(k, brep, f1, f2)? {
+                    eprintln!("DIAG pair excluded face_index={ii}/{jj} reason=coincident-pair");
                     continue;
                 }
 
@@ -2008,6 +2023,10 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     Some(are_coincident),
                 )?;
 
+                eprintln!("DIAG pair classified faces={:?}/{:?} coincident={are_coincident} curves={} intervals1={:?} intervals2={:?} points={int_pts:?}",
+                    brep.topology_entity(f1).map(|(_, e)| e), brep.topology_entity(f2).map(|(_, e)| e),
+                    fi.curves_3d.len(), fi.cc1.iter().map(|cc| cc.size()).collect::<Vec<_>>(),
+                    fi.cc2.iter().map(|cc| cc.size()).collect::<Vec<_>>());
                 // All of the curves created in FaceIntersect() are copied into new
                 // EdgeDefinition objects and deleted here (SmObjsDelete).
                 deleted.extend(fi.curves_3d.iter().copied());
@@ -2268,6 +2287,13 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             let d = mgr
                 .vertex_def(vd)
                 .ok_or(invalid(OP_SET_RELS, "vertex definition is deleted"))?;
+            let identity = |o: Option<O>| {
+                o.and_then(|o| brep.topology_entity(o))
+                    .map(|(b, e)| (brep.brep_id(b), e))
+            };
+            eprintln!("DIAG relation vertex vd={vd:?} pv={:?} source={:?}/{:?} finals={:?}/{:?}",
+                d.proto_vertex(), identity(d.src_topo(1)), identity(d.src_topo(2)),
+                identity(d.final_vertex(1)), identity(d.final_vertex(2)));
             vertex_pairs.push((d.proto_vertex(), d.final_vertex(1), d.final_vertex(2)));
         }
         let mut edge_pairs: Vec<(Option<O>, Option<O>)> = Vec::new();
@@ -2275,6 +2301,13 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             let d = mgr
                 .edge_def(ed)
                 .ok_or(invalid(OP_SET_RELS, "edge definition is deleted"))?;
+            let identity = |o: Option<O>| {
+                o.and_then(|o| brep.topology_entity(o))
+                    .map(|(b, e)| (brep.brep_id(b), e))
+            };
+            eprintln!("DIAG relation edge ed={ed:?} pe={:?} source={:?}/{:?} finals={:?}/{:?}",
+                d.proto_edge(), identity(d.src_topo(1)), identity(d.src_topo(2)),
+                identity(d.final_edge(1)), identity(d.final_edge(2)));
             edge_pairs.push((d.final_edge(1), d.final_edge(2)));
         }
 
@@ -2368,6 +2401,20 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             // so a refusal is passed on.
             if self.ends_apart_and_unmated(k, brep, e1, e2)? {
                 continue;
+            }
+            let identity = |o: Option<O>| {
+                o.and_then(|o| brep.topology_entity(o))
+                    .map(|(b, e)| (brep.brep_id(b), e))
+            };
+            for (side, e) in [(1, e1), (2, e2)] {
+                let a = brep.edge_start_vertex(e)?;
+                let b = brep.edge_other_vertex(e, a)?;
+                for v in [a, b] {
+                    let mate = if side == 1 { self.other_mate(v) } else { self.brep_mate(v) };
+                    eprintln!("DIAG relation accepted side={side} edge={:?} vertex={:?} point={:?} mate={:?} mate_point={:?}",
+                        identity(Some(e)), identity(v), Self::place(brep, v),
+                        identity(mate), Self::place(brep, mate));
+                }
             }
             self.relate(k, brep, t1, t2)?;
         }

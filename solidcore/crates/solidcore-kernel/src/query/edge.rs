@@ -799,7 +799,10 @@ pub(crate) fn radial_sector_classify_stepped(
         OP_RADIAL,
         "the sector classification steps off the edge and so always classifies",
     ))?;
-    Ok((class, side_read(steps, class)))
+    let side = side_read(steps, class);
+    eprintln!("DIAG sector-answer edge={edge:?} classify={classify_eu:?} candidate={sector_eu:?} at={normalized_param} class={class:?} side={side:?} at_edge={:?} parted={}",
+        steps.at_edge, steps.parted);
+    Ok((class, side))
 }
 
 /// [`radial_sector_classify_between`] where the binormals at the edge decide (not
@@ -1557,6 +1560,8 @@ fn sector_classify(
             }
         }
         let stepped_off_surface = (off1 && !sector_left) || (off2 && !radial_left) || off3;
+        eprintln!("DIAG sector-step edge={edge:?} classify={classify_eu:?} candidate={sector_eu:?} round={count} step={round_step} off={off1}/{off2}/{off3} left={sector_left}/{radial_left} feet={feet:?} points={:?}/{:?}/{:?}",
+            s1.point, s2.point, s3.point);
         let norm1 = s1.tangent.cross(s1.binormal);
         let norm2 = s2.tangent.cross(s2.binormal);
         let norm3 = s3.tangent.cross(s3.binormal);
@@ -1651,6 +1656,8 @@ fn sector_classify(
 
         done = true;
 
+        eprintln!("DIAG sector-side edge={edge:?} classify={classify_eu:?} candidate={sector_eu:?} round={count} step={round_step} gap={min_dist} tolerance={tolerance} reach={reach} inside={inside} at_edge={:?} parted={} zero={zero_sector:?}",
+            shown.at_edge, shown.parted);
         // after 2 iterations and given nicely separated stepoff points
         if count > 2 && min_dist > tolerance {
             // and working with a lamina edge
