@@ -320,11 +320,26 @@ pub fn create_linear_sweep_prevalidated(
     sweep_dist: f64,
     cap_ends: bool,
 ) -> Result<Brep> {
+    // Counts only: no clock or altered geometry decisions.
+    let work = |k: &Kernel| {
+        let w = &k.work_counters;
+        [
+            w.trim_bisection_pieces(),
+            w.same_parameter_bisections(),
+            w.fitted_trim_bisections(),
+            w.cone_residual_evaluations(),
+            w.line_scratch_boxes(),
+            w.line_exclusion_boxes(),
+            w.uv_trim_builds(),
+            w.infinite_region_searches(),
+        ]
+    };
+    let before = work(k);
     // Sweep copies of the inputs: CreateLinearSweep consumes the curves.
     let curve_copies = copy_curves_for_consuming_sweep(k, curves_to_sweep)?;
 
     let mut curve_copies: Vec<Option<Curve>> = curve_copies.into_iter().map(Some).collect();
-    build(k, |pc, model| {
+    let result = build(k, |pc, model| {
         pc.create_repeated_linear_sweep(
             model,
             PrimitiveModel::MAIN,
@@ -333,7 +348,10 @@ pub fn create_linear_sweep_prevalidated(
             sweep_dist,
             repeated(1, cap_ends),
         )
-    })
+    });
+    let delta: Vec<_> = work(k).into_iter().zip(before).map(|(a, b)| a.saturating_sub(b)).collect();
+    eprintln!("DIAG linear distance={sweep_dist:e} ok={} work={delta:?} [trim_pieces,same,fitted,cone_evals,ray_boxes,ray_exclusions,uv_builds,infinite]", result.is_ok());
+    result
 }
 
 /// A linear sweep with its far cap placed independently of the start cap.

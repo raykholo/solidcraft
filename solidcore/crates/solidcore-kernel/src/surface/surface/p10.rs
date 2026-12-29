@@ -1122,6 +1122,9 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
             (Some(passes), Some(key)) => passes.try_borrow().ok().and_then(|p| p.found(key)),
             _ => None,
         };
+        let reused = found.is_some();
+        let before_boxes = k.work_counters.line_scratch_boxes();
+        let before_exclusions = k.work_counters.line_exclusion_boxes();
         let search = if let Some(search) = found {
             k.work_counters.add_line_search_reused();
             search
@@ -1142,6 +1145,7 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
             }
             search
         };
+        eprintln!("DIAG ray_search reused={reused} leaves={} boxes={} exclusions={}", kept.leaves.len(), k.work_counters.line_scratch_boxes().saturating_sub(before_boxes), k.work_counters.line_exclusion_boxes().saturating_sub(before_exclusions));
         // A leaf adds the crossings its pass decided: all of them where it finished; where it
         // stopped at the limit, the ones before every box any leaf of the solve at its limit
         // left (`publishable_roots`), which are all the solve's crossings in its searched

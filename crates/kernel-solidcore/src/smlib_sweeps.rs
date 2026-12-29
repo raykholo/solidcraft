@@ -1444,7 +1444,10 @@ mod imp {
         let c = curves(plane, pieces)?;
         let route = path.iter().map(path_curve).collect::<Result<Vec<_>>>()?;
         let frame = if translate { SweepFrame::Translate } else { SweepFrame::Follow };
-        Brep::sweep_placed(&c, &route, frame, true).map_err(|e| sweep_failed(path, e))
+        eprintln!("DIAG leg_begin segments={} profile={}", path.len(), pieces.len());
+        let result = Brep::sweep_placed(&c, &route, frame, true).map_err(|e| sweep_failed(path, e));
+        eprintln!("DIAG leg_end ok={}", result.is_ok());
+        result
     }
 
     /// SMLib's refusal of a sweep along `path`, in words where its cause says why: an arc of the
@@ -1690,7 +1693,10 @@ mod imp {
     }
 
     fn combined(a: &Brep, b: &Brep, op: solidcraft_smlib::BooleanOp, what: &str) -> Result<Brep> {
-        a.boolean(b, op).map_err(|e| failed(what, e))?.ok_or_else(|| failed(what, "nothing is left"))
+        eprintln!("DIAG boolean_begin {what}");
+        let result = a.boolean(b, op).map_err(|e| failed(what, e))?.ok_or_else(|| failed(what, "nothing is left"));
+        eprintln!("DIAG boolean_end {what} ok={}", result.is_ok());
+        result
     }
 
     /// The union of the runs' pieces, in a balanced tree ([`union_tree`]) of the plain union.

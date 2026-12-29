@@ -4165,6 +4165,7 @@ pub fn curve_face_gap_bound_within_counted(
     }
     let pieces = Cell::new(0_usize);
     let gap = bisected_face_gap_bound(k, brep, face, curve, range, floor, [enough, over], &pieces)?;
+    eprintln!("DIAG face_gap range={range:?} gap={gap:?} pieces={}", pieces.get());
     Ok((gap, pieces.get()))
 }
 
@@ -5525,6 +5526,7 @@ pub(crate) fn composed_trim_gap_bound_with(
     refine: Option<Refine>,
 ) -> Result<Option<ComposedGap>> {
     let Some((chains, knots)) = composed_inputs(cn, wn, net, range, refine.is_some()) else {
+        eprintln!("DIAG compose_inputs_none degrees={:?} points={:?} range={range:?}", [cn.p, wn.p, net.p, net.q], [cn.n, wn.n, net.nu, net.nv]);
         return Ok(None);
     };
     // (whether each is a Bézier chain, whose segments are its own points, exactly; else
@@ -5561,11 +5563,13 @@ pub(crate) fn composed_trim_gap_bound_with(
         let Some(bound) =
             composed_segment_bound(net, &knots, &chains, curves, [a, b], refine, &mut shown)
         else {
+            eprintln!("DIAG compose_segment_none span={:?}", [a, b]);
             return Ok(None);
         };
         worst = worst.max(bound);
         any = true;
     }
+    eprintln!("DIAG compose_done bound={worst:e} range={range:?}");
     Ok((any && worst.is_finite()).then_some(ComposedGap {
         bound: worst,
         shown,
@@ -5946,8 +5950,14 @@ fn composed_piece_bound(
     let [ku, kv] = knots;
     // (#24801: taken before the points are scaled, on the hull as it stands)
     let past = past_end_slack(&tw, net, knots)?;
-    let (a, u_reach, u_shift) = fit_in_span(&mut tw, 0, ku)?;
-    let (b, v_reach, v_shift) = fit_in_span(&mut tw, 1, kv)?;
+    let Some((a, u_reach, u_shift)) = fit_in_span(&mut tw, 0, ku) else {
+        eprintln!("DIAG compose_outside_u cuts_left={cuts} knots={ku:?} trim={tw:?}");
+        return None;
+    };
+    let Some((b, v_reach, v_shift)) = fit_in_span(&mut tw, 1, kv) else {
+        eprintln!("DIAG compose_outside_v cuts_left={cuts} knots={kv:?} trim={tw:?}");
+        return None;
+    };
     let moved = if u_shift > 0.0 || v_shift > 0.0 {
         let (lu, lv) = patch_speeds(net, knots, u_reach, v_reach)?;
         (Ivl::from(lu) * Ivl::from(u_shift) + Ivl::from(lv) * Ivl::from(v_shift)).hi
@@ -10006,6 +10016,7 @@ fn bound_trim_pair(
     verdict: bool,
     pair: &TrimPair,
 ) -> Result<TrimBoundOutcome> {
+    let before_pieces = k.work_counters.trim_bisection_pieces();
     let fitted = correspondence == Correspondence::Fitted;
     let cn = &pair.cn;
     let c_slack = pair.c_slack;
@@ -10082,10 +10093,12 @@ fn bound_trim_pair(
         let cached = certificates(k).get(key, Rigor::Proved);
         if let Some(cached) = cached {
             k.check_cancelled(OP)?;
+            eprintln!("DIAG trim_memo fitted={fitted} value={cached:e} range={range:?}");
             return Ok(TrimBoundOutcome::from_certificate(cached));
         }
     }
     let finish = |memo_key: Option<crate::geom::content::ContentId>, outcome: TrimBoundOutcome| {
+        eprintln!("DIAG trim_done fitted={fitted} degrees={:?} range={range:?} outcome={outcome:?} pieces={}", [cn.p, wn.p, net.net.p, net.net.q], k.work_counters.trim_bisection_pieces().saturating_sub(before_pieces));
         if let Some(key) = memo_key {
             certificates(k).keep(
                 key,
@@ -10102,6 +10115,7 @@ fn bound_trim_pair(
         let structured = structured_pair_bound(k, cn, c_slack, wn, net, range, !fitted, || {
             Ok(Some(to_surface))
         })?;
+        eprintln!("DIAG trim_structured fitted={fitted} bound={structured:?} curve_slack={c_slack:e} surface_slack={to_surface:e} enough={enough:e} over={over:e}");
         if let Some(bound) = structured {
             if meets(bound) {
                 return finish(memo_key, TrimBoundOutcome::Proved(bound));
@@ -10195,6 +10209,7 @@ fn bound_trim_pair(
             }
         }
     }
+    eprintln!("DIAG trim_bisect fitted={fitted} degrees={:?} range={range:?} grid={}", [cn.p, wn.p, net.net.p, net.net.q], pair.grid_residual.is_some());
     if fitted {
         k.work_counters.add_fitted_trim_bisection();
     } else {

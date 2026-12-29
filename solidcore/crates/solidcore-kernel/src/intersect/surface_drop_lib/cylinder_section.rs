@@ -796,6 +796,7 @@ pub(crate) fn exact_uv_curve(
                 .length()
                 .min(uv_domain.v_interval().length()));
     let Some(data) = join(&pieces, uv_domain, uv_tol)? else {
+        eprintln!("DIAG exact_uv_join_none pieces={}", pieces.len());
         return Ok(None);
     };
     let Some(uv_curve) = ignored(BSplineCurve::create_canonical(&CanonicalData {
@@ -842,8 +843,10 @@ pub(crate) fn exact_uv_curve(
         }
     }
     if worst > ON_SURFACE_REL * (1.0 + size) {
+        eprintln!("DIAG exact_uv_check_none gap={worst:e} size={size:e}");
         return Ok(None);
     }
+    eprintln!("DIAG exact_uv_kept degree={} pieces={} gap={worst:e}", data.degree, pieces.len());
     Ok(Some(uv_curve))
 }
 

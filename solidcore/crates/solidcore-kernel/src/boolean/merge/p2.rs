@@ -1476,6 +1476,7 @@ fn copy_uv_trim_curves_of_other_face(
                 [tol, tol],
                 Some(CARRY_PIECES),
             )?;
+            eprintln!("DIAG carry edge={new_edge:?} bound={gap:?} tolerance={tol:e} intersection={newly_carried}");
             // (`None` is a pair with no exact data to bound it from (a UV line, whose
             // rounding moves its parameters; a surface without an exact net; a curve on a
             // surface): it is carried as before, unproved either way. A pair with exact data

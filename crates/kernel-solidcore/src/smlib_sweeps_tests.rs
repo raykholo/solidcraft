@@ -296,6 +296,66 @@ fn a_sweep_round_a_closed_path_has_no_caps() {
     assert!(o.iter().all(|x| x.contains("Profile")), "no caps round a closed path: {o:?}");
 }
 
+/// The bead in #23213, including the split in the middle of the top path side. In profile
+/// coordinates (u, v), the chord polygon has area 240.5 and first moment integral(u dA)
+/// -780.5. Each quarter-circle segment adds r^2 (pi/4 - 1/2) to the area. Their centres
+/// (6, 3), (-5, 0) and radii 3, 6 give A = 218 + 45 pi/4 and M = -749 - 63 pi/2.
+/// A strip at u goes round a rectangle of sides 610 + 2u and 870 + 2u, so its length
+/// is 2960 + 8u. Thus V = 2960 A + 8 M = 639288 + 33048 pi, or 705636 for chords.
+/// This is a reproduction for work-count probes, with no wall-clock assertion.
+#[test]
+fn a_two_arc_bead_round_a_five_leg_frame_keeps_its_volume() {
+    let points = [
+        Vec2::new(0.0, 0.0),
+        Vec2::new(9.0, 0.0),
+        Vec2::new(9.0, 3.0),
+        Vec2::new(6.0, 6.0),
+        Vec2::new(-5.0, 6.0),
+        Vec2::new(-11.0, 0.0),
+        Vec2::new(-11.0, -13.0),
+        Vec2::new(0.0, -13.0),
+    ];
+    let corners = [
+        Vec3::new(0.0, 0.0, 1000.0),
+        Vec3::new(-305.0, 0.0, 1000.0),
+        Vec3::new(-305.0, 0.0, 130.0),
+        Vec3::new(305.0, 0.0, 130.0),
+        Vec3::new(305.0, 0.0, 1000.0),
+        Vec3::new(0.0, 0.0, 1000.0),
+    ];
+    let path: Vec<_> = corners.iter().zip(corners.iter().skip(1)).map(|(&a, &b)| crate::PathSeg::Line { a, b }).collect();
+    for (case, arcs, mirror) in [("arcs", true, false), ("mirrored arcs", true, true), ("chords", false, false)] {
+        let mut outline = Loop2::polygon(&points);
+        if arcs {
+            outline.segs[2] = Seg2::Arc { center: Vec2::new(6.0, 3.0), radius: 3.0, start: 0.0, sweep: FRAC_PI_2 };
+            outline.segs[4] = Seg2::Arc { center: Vec2::new(-5.0, 0.0), radius: 6.0, start: FRAC_PI_2, sweep: FRAC_PI_2 };
+        }
+        let plane = Plane { origin: corners[0], x: Vec3::Z, y: if mirror { -Vec3::Y } else { Vec3::Y } };
+        let bead = region(outline);
+        eprintln!("DIAG case_begin {case}");
+        let body = crate::sweep(&plane, &bead, &path).unwrap_or_else(|e| panic!("{case}: sweep: {e:?}"));
+        eprintln!("DIAG case_swept {case}");
+        assert_eq!(body.validity(), Vec::<String>::new(), "{case}: valid solid");
+        // The three radial lines make annular plane faces; the other five profile sides
+        // each make four walls. There is no cap or face at the artificial path split.
+        assert_eq!(body.face_count(), 3 + 5 * 4, "{case}: faces");
+        assert_eq!(body.shell_count(), 1, "{case}: shells");
+        eprintln!("DIAG case_measure {case}");
+        let mass = crate::measure_mass(&body).unwrap_or_else(|e| panic!("{case}: mass: {e:?}"));
+        let want = if arcs { 639_288.0 + 33_048.0 * PI } else { 705_636.0 };
+        close(mass.volume, want, 1e-7, case);
+        let bounds = body.exact_bounds().unwrap_or_else(|e| panic!("{case}: bounds: {e:?}"));
+        let (low_y, high_y) = if mirror { (-6.0, 13.0) } else { (-13.0, 6.0) };
+        for (axis, low, high, want_low, want_high) in [
+            ("x", bounds.min.x, bounds.max.x, -314.0, 314.0),
+            ("y", bounds.min.y, bounds.max.y, low_y, high_y),
+            ("z", bounds.min.z, bounds.max.z, 121.0, 1009.0),
+        ] {
+            assert!((low - want_low).abs() < 1e-5 && (high - want_high).abs() < 1e-5, "{case}: {axis} bounds [{low}, {high}]");
+        }
+    }
+}
+
 /// #19621: a closed path of tangent arcs that turn both ways, a six-lobed flower round (60, 60)
 /// in z = 0. Six lobes of radius 12 about the points 30 from the centre at 0°, 60°, ..., and six
 /// valleys of radius d - 12 about the points 40 from it at 30°, 90°, ..., where d, the distance
