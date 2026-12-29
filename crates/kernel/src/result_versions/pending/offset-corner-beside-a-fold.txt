@@ -1,0 +1,1 @@
+offset: a wall moved past the fold where a round roof or floor runs out flat, or back from it, ends on the part that is really there; its corner stood on the other part's extension, up to 1.8 mm3 off for a 4 mm move (#41949)

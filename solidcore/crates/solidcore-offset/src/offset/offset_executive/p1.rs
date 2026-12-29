@@ -436,6 +436,9 @@ pub struct OffsetExecutive {
     /// Not upstream (solidcraft#39735): the original's inside edges whose two faces' insets part,
     /// each closed with a round ([`Self::find_parted_edges`]).
     pub(super) parted_edges: BTreeSet<EdgeId>,
+    /// Not upstream (solidcraft#41949): the original's vertices where a moved plane runs into a face
+    /// beside a fold and gets an edge with it up to the crease ([`Self::fold_corner`]).
+    pub(super) run_into_folds: BTreeSet<VertexId>,
     /// Not upstream (#22792): a seam end of the edge being mated waits for the boundaries
     /// at its far corner (`PeriodicEnd::Pending`), noted during one `MateEdges`.
     pub(super) periodic_pending: bool,
@@ -693,6 +696,7 @@ impl OffsetExecutive {
             walls_cut_through: Vec::new(),
             unmated_edgeuses: BTreeSet::new(),
             parted_edges: BTreeSet::new(),
+            run_into_folds: BTreeSet::new(),
             periodic_pending: false,
             pending_periodic_mates: Vec::new(),
             mated_edgeuses: BTreeSet::new(),
@@ -865,6 +869,7 @@ impl OffsetExecutive {
         self.local_faces = faces.to_vec();
         self.local_surfaces = surfaces;
         self.moved_faces = moved.to_vec();
+        self.run_into_folds.clear();
         self.carries_round = super::reach::Rounds::default();
         self.not_followed.clear();
         self.edge_bounds.clear();

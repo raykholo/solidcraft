@@ -549,6 +549,107 @@ fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
     }
 }
 
+/// The wall `y = m (x - 20)` of both roofs moved each way, 0.25 to 4 mm, upright and tilted, against
+/// the volumes of `folded_roof_volume` (tangency-labs/solidcraft#41949).
+///
+/// The wall meets `y = 0` at `c = 20 + q / m`, `q = d sqrt(1 + m^2)`. On which side of the crease at
+/// x = 20 that is says which roof the corner is on:
+///
+/// - B out: past the crease, under the straight roof. With `s = c - 20` the corner stood on the
+///   circle, `s^2 / 300` too low, and a flat triangle over the crease, the corner and the point
+///   `(20, -q)` closed the gap. Under the roof it encloses `(q s / 2) (s^2 / 300) / 3 = s^4 / 3600`:
+///   2.7e-5, 4.4e-4, 7e-3, 0.11, and 1.8 mm^3 for the five moves.
+/// - B in: on the round roof, which it was right on before.
+/// - A out: under the slope `28 - 0.4 x`, the wall's new edge under it runs to the crease.
+/// - A in: under the circle, not under the slope carried on past the crease.
+///
+/// Each volume is the roof's height over the outline, integrated in closed form, and was worked out
+/// a second time without this file by Simpson's rule on the pieces between 0, 20, `c`, and 40.
+#[test]
+fn a_wall_moves_either_way_past_a_fold_of_its_roof() {
+    solidcore_ops::session::set_thread_fixes(
+        solidcore::kernel::UpstreamFixes::NAMES.iter().copied(),
+    )
+    .unwrap();
+    let moves = [0.25, 0.5, 1.0, 2.0, 4.0, -0.25, -0.5, -1.0, -2.0, -4.0];
+    let volumes = |curved_left: bool| {
+        if curved_left {
+            [
+                43_818.544_110,
+                44_038.355_887,
+                44_459.168_299,
+                45_225.303_983,
+                46_453.662_233,
+                43_360.153_100,
+                43_121.591_529,
+                42_625.782_424,
+                41_559.699_710,
+                39_132.190_807,
+            ]
+        } else {
+            [
+                27_732.815_591,
+                27_845.710_302,
+                28_088.203_864,
+                28_643.074_107,
+                30_056.879_549,
+                27_523.201_022,
+                27_426.372_466,
+                27_248.665_203,
+                26_957.198_275,
+                26_632.427_859,
+            ]
+        }
+    };
+    let upright = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    // a turn about x by the 3-4-5 triangle's angle, then about z by the 5-12-13 one's, and a shift
+    let (c1, s1, c2, s2) = (0.8, 0.6, 12.0 / 13.0, 5.0 / 13.0);
+    let tilted = [
+        [c2, s2, 0.0, 0.0],
+        [-s2 * c1, c2 * c1, s1, 0.0],
+        [s2 * s1, -c2 * s1, c1, 0.0],
+        [7.0, -11.0, 3.0, 1.0],
+    ];
+    for (name, curved_left) in [("A", false), ("B", true)] {
+        for (distance, by_hand) in moves.into_iter().zip(volumes(curved_left)) {
+            let want = folded_roof_volume(curved_left, 20.0, distance);
+            assert!(
+                (want - by_hand).abs() < 2e-6,
+                "{name} by {distance}: {want}, not {by_hand}"
+            );
+            for (how, matrix) in [("upright", upright), ("tilted", tilted)] {
+                let row = format!("{name} by {distance}, {how}");
+                let b = folded_curved_roof(curved_left, 20.0);
+                b.transform(&matrix)
+                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                let m = if curved_left { 0.5 } else { -0.25 };
+                let at = [30.0, 10.0 * m, roof_height(curved_left, 30.0) / 2.0];
+                let pick = std::array::from_fn(|i| {
+                    at[0] * matrix[0][i] + at[1] * matrix[1][i] + at[2] * matrix[2][i] + matrix[3][i]
+                });
+                let order = b.to_record().unwrap_or_else(|e| panic!("{row}: {e:?}")).1;
+                let wall = b
+                    .face_at(&order, pick, 1e-6)
+                    .unwrap_or_else(|e| panic!("{row}: {e:?}"))
+                    .unwrap_or_else(|| panic!("{row}: missing wall"));
+                offset_faces(&b, &order, &[wall], distance)
+                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                let report = b
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                assert!(report.is_valid(), "{row}: {}", report.text);
+                let got = b.volume(1e-10).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                assert!((got - want).abs() < 1e-5, "{row}: {got} vs {want}");
+            }
+        }
+    }
+}
+
 /// Draft and Transform Face must respect the same stationary folds as Offset Face.
 /// For a slide the wall is `y=m(x-20)-q`, q=d sqrt(1+m^2), giving the volume derived
 /// in `folded_roof_volume`. For a turn, fix the far end `(40,20m)` and change the slope

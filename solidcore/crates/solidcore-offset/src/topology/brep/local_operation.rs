@@ -85,7 +85,7 @@ use crate::nurbs::b_spline_surface::p1::{BSplineSurface, SurfParamType};
 use crate::nurbs::knots::Side;
 use crate::nurbs::math::{CPoint, NOW};
 use crate::offset::offset_executive::p1::{EliminatedBand, OffsetExecutive, OffsetOperation};
-use crate::offset::offset_executive::p2::{CrossedCrease, FourFaces, OffsetNotifications};
+use crate::offset::offset_executive::p2::{CrossedCrease, OffsetNotifications};
 use crate::offset::offset_executive::reach::{
     edges_pass, lengthens_a_net, moved_edge_points, reach_uncertified,
 };
@@ -2492,8 +2492,6 @@ fn local_operation_on(
         }
         meets = points;
     }
-    // (the planes the faces lie on once moved, for the checks of the finished body)
-    let new_supports: Vec<Option<(Vec3, Vec3)>> = new_list.iter().map(plane_of).collect();
     executive.set_local_surfaces(&all_faces, new_list, &moved);
     executive.find_carries_round(k, b)?;
     if read_tori {
@@ -2537,17 +2535,11 @@ fn local_operation_on(
         }
     }
 
-    // (not upstream, #41949) and creases with a cylinder that it has to stay clear of
-    let mut rounds = Vec::new();
+    // (not upstream, #41949) and the corners it makes beside a fold with a cylinder
+    let mut folds = Vec::new();
     for &face in &moved {
-        if let Some(surface) = all_faces
-            .iter()
-            .position(|&f| f == face)
-            .and_then(|i| new_supports.get(i).copied().flatten())
-        {
-            for round in creases_kept_with_cylinders(b, face, &moved, surface)? {
-                rounds.push((face, round));
-            }
+        for corner in executive.fold_corners_of(k, b, face)? {
+            folds.push((face, corner));
         }
     }
 
@@ -2642,9 +2634,9 @@ fn local_operation_on(
             );
         }
     }
-    for (face, round) in &rounds {
-        if cylinder_run_past(b, round)? {
-            // (the outer second attempt closes the corner with the faces' shared section)
+    for (face, corner) in &folds {
+        if corner.run_past(b)? {
+            // (the outer second attempt puts the corner on the right side of the fold)
             if !k.local_shared_sections() {
                 k.note_unasked_local_section();
             }
@@ -2713,132 +2705,6 @@ fn crease_run_past(b: &Brep, crossed: &CrossedCrease) -> Result<bool> {
         }
     }
     Ok(true)
-}
-
-/// The plane `s` lies on, as a point on it and its unit normal, where it is one.
-fn plane_of(s: &Surface) -> Option<(Vec3, Vec3)> {
-    let Some(AnalyticSupport::Plane { placement, .. }) = AnalyticSupport::of(s) else {
-        return None;
-    };
-    Some((placement.origin(), placement.z_axis()))
-}
-
-/// A straight crease a kept plane has with a cylinder, on whose plane's side the moved plane meets
-/// both of its old neighbours ([`creases_kept_with_cylinders`]).
-#[derive(Debug, Clone, Copy)]
-struct RoundCrease {
-    /// The moved face's new plane, as a point on it and its unit normal.
-    moved: (Vec3, Vec3),
-    /// The plane of the other old neighbour, which the cylinder meets as well.
-    beside: (Vec3, Vec3),
-    /// Where the moved plane meets `beside` and the plane that has the crease.
-    corner: Vec3,
-    /// A point on the crease, and the unit direction in the plane that leads away from it.
-    inward: (Vec3, Vec3),
-    /// The cylinder's axis, as a point and a unit direction, and its radius.
-    axis: (Vec3, Vec3),
-    radius: f64,
-}
-
-/// (not upstream, #41949) The creases with a cylinder at four-face vertices of the plane `moved`
-/// that its move to the plane `to` stays clear of. In the cycle `moved, a, c, b`, `c` a cylinder and
-/// `b` a plane with a straight crease between them, `a` and `b` get a new edge up to the moved
-/// plane where that corner lies on `b`'s side of the crease.
-fn creases_kept_with_cylinders(
-    b: &Brep,
-    moved: FaceId,
-    all_moved: &[FaceId],
-    to: (Vec3, Vec3),
-) -> Result<Vec<RoundCrease>> {
-    use crate::curve::curve::CurveKind;
-    use crate::topology::{edge, vertex};
-
-    let tolerance = b.tolerance();
-    let mut found = Vec::new();
-    for v in face4::vertices(b, moved, None, false, None)? {
-        let Some(corner) = FourFaces::at(b, v, moved, all_moved)? else {
-            continue;
-        };
-        let Some(AnalyticSupport::Cylinder { placement, radius }) =
-            face_ops::surface(b, corner.across)?.and_then(AnalyticSupport::of)
-        else {
-            continue;
-        };
-        for (own, other) in [(0, 1), (1, 0)] {
-            let (Some(&(plane, far)), Some(&(beside, _)), Some(&crease)) = (
-                corner.beside.get(own),
-                corner.beside.get(other),
-                corner.creases.get(own),
-            ) else {
-                continue;
-            };
-            let (Some(plane), Some(beside)) = (
-                face_ops::surface(b, plane)?.and_then(plane_of),
-                face_ops::surface(b, beside)?.and_then(plane_of),
-            ) else {
-                continue;
-            };
-            if !matches!(
-                edge::curve(b, crease)?.map(crate::curve::curve::Curve::kind),
-                Some(CurveKind::Line(_))
-            ) {
-                continue;
-            }
-            let (Some(start), Some(end)) = edge::start_end_vertices(b, crease)? else {
-                continue;
-            };
-            let along = vertex::point(b, end)? - vertex::point(b, start)?;
-            let across = plane.1.cross(along);
-            let (size, meets) = (across.length(), plane.1.cross(beside.1));
-            let run = meets.dot(to.1);
-            if size <= tolerance || run.abs() <= EFF_ZERO_SQRT {
-                continue;
-            }
-            // `b`'s side of the crease is the side its edge on the moved face runs to
-            let mut inward = across / size;
-            if (far - corner.point).dot(inward) < 0.0 {
-                inward = -inward;
-            }
-            let at = corner.point + meets * ((to.0 - corner.point).dot(to.1) / run);
-            if (far - corner.point).dot(inward) > tolerance
-                && (at - corner.point).dot(inward) > tolerance
-            {
-                found.push(RoundCrease {
-                    moved: to,
-                    beside,
-                    corner: at,
-                    inward: (corner.point, inward),
-                    axis: (placement.origin(), placement.z_axis()),
-                    radius,
-                });
-            }
-        }
-    }
-    Ok(found)
-}
-
-/// (not upstream, #41949) Whether a face of the finished body `b` was carried on along the cylinder
-/// of `round`, past the crease where the cylinder ends: no vertex is in the corner the moved plane
-/// makes with its old neighbours, and one stands on the moved plane where the cylinder would meet
-/// it, past the crease. The gap between the two is closed with a sliver, so the body is closed and
-/// sound, and has the wrong shape.
-fn cylinder_run_past(b: &Brep, round: &RoundCrease) -> Result<bool> {
-    let tolerance = b.tolerance();
-    let on = |p: Vec3, (at, normal): (Vec3, Vec3)| (p - at).dot(normal).abs() <= tolerance;
-    let mut past = false;
-    for v in bp1::vertices(b, None)? {
-        let p = crate::topology::vertex::point(b, v)?;
-        if (p - round.corner).length() <= tolerance {
-            return Ok(false);
-        }
-        let out = p - round.axis.0;
-        let from_axis = (out - round.axis.1 * out.dot(round.axis.1)).length();
-        past |= on(p, round.moved)
-            && on(p, round.beside)
-            && (p - round.inward.0).dot(round.inward.1) > tolerance
-            && (from_axis - round.radius).abs() <= tolerance;
-    }
-    Ok(past)
 }
 
 /// (not upstream, solidcraft#40942) The offset's error `e`, or, where it says that a band of
