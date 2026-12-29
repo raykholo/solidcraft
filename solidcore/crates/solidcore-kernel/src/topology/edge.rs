@@ -844,6 +844,7 @@ pub fn find_radial_sector(
 /// # Errors
 ///
 /// As [`find_radial_sector`].
+#[allow(clippy::print_stderr)] // Unapplied diagnostic replay only.
 pub fn find_radial_sector_between(
     k: &Kernel,
     b: &mut Brep,
@@ -863,6 +864,17 @@ pub fn find_radial_sector_between(
         let shell =
             eu1::shell(b, eu)?.ok_or_else(|| null("FindRadialSector: edge use without shell"))?;
         let r = eu1::shell_region(b, shell)?;
+        eprintln!(
+            "DIAG candidate edge={e:?} classify={classify_eu:?} other={} \
+             use={eu:?} shell={shell:?} region={r:?} wanted_region={region:?} \
+             orientation={:?} wanted_orientation={required_orientation:?} \
+             radial={:?} mate={:?} faceuse={:?}",
+            other.is_some(),
+            eu1::orientation(b, eu),
+            eu1::radial(b, eu),
+            eu1::mate(b, eu),
+            eu1::faceuse(b, eu)
+        );
         if (region.is_none() || r == region) && eu1::orientation(b, eu)? == required_orientation {
             cands.push(eu);
         }
@@ -931,8 +943,16 @@ pub fn find_radial_sector_between(
             };
 
             let Some(sector) = sector_of_class(b, e, eu, class)? else {
+                eprintln!(
+                    "DIAG rejected edge={e:?} classify={classify_eu:?} use={eu:?} \
+                     param={param:?} class={class:?} side={side:?}"
+                );
                 continue;
             };
+            eprintln!(
+                "DIAG accepted edge={e:?} classify={classify_eu:?} use={eu:?} \
+                 param={param:?} class={class:?} side={side:?} sector={sector:?}"
+            );
             match beyond {
                 None if side == SideRead::CrossedBack => beyond = Some(sector),
                 None => return Ok(sector),
@@ -1007,6 +1027,7 @@ fn sector_of_class(
 /// # Errors
 ///
 /// Unported dependencies and cancellations.
+#[allow(clippy::print_stderr)] // Unapplied diagnostic replay only.
 fn sector_at_edge(
     k: &Kernel,
     b: &mut Brep,
@@ -1020,7 +1041,7 @@ fn sector_at_edge(
         let mut inside = None;
         let mut clear = true;
         for &eu in cands {
-            match radial_sector_classify_at_edge(
+            let read = radial_sector_classify_at_edge(
                 k,
                 (&mut *b).into(),
                 e,
@@ -1028,7 +1049,12 @@ fn sector_at_edge(
                 eu,
                 other.as_deref_mut().map(BrepEdit::new),
                 classify_eu,
-            ) {
+            );
+            eprintln!(
+                "DIAG at-edge edge={e:?} classify={classify_eu:?} use={eu:?} \
+                 param={param:?} result={read:?}"
+            );
+            match read {
                 Ok(Some(RadialSectorClass::Inside)) => {
                     inside = Some(eu);
                     break;

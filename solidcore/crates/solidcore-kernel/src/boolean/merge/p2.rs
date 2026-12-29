@@ -879,6 +879,7 @@ pub fn make_faceuse_attempt_with(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::print_stderr)] // Unapplied diagnostic replay only.
 fn make_faceuse_attempt_with_precomputed(
     mut ctx: MergeContext<'_>,
     brep: &mut Brep,
@@ -1105,6 +1106,11 @@ fn make_faceuse_attempt_with_precomputed(
 
     // make the new Brep Face within the classified Brep region
     let orientation = other.faceuse(faceuse)?.orientation;
+    eprintln!(
+        "DIAG copy-face source={face_to_make:?} use={faceuse:?} region={region:?} \
+         orientation={orientation:?} loops={edge_loops:?} edgeuses={face_edgeuses:?} \
+         keeps_parameterization={keeps_parameterization} saved_infinite={saved_infinite_region:?}"
+    );
     // bVerifyRadialSectors = FALSE, bCalculateTrims = FALSE, cpOptUVCurves = NULL
     // MakeFace's own topology records and notifications under the primary
     // identities: the copy's face and edge keys, its entity keys for the rest (no

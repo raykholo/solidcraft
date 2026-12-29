@@ -13,6 +13,38 @@ use crate::history::BodyHistory;
 use crate::history::{Change, EdgeOrigin, FaceOrigin, History, Side};
 use crate::{BoolOp, boolean, box_solid};
 
+/// Diagnostic replay only: requires the reporter's unchanged records in `.lane/`.
+/// No volume is asserted until the missing surfaces and trims can be derived by hand.
+#[test]
+fn a_torus_bounded_box_joins_the_reported_rippling_loft() {
+    let load = |name: &str| -> Body {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.lane")
+            .join(name);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{name}: reporter's record required at {path:?}: {e}"));
+        let record = serde_json::from_str(&text)
+            .unwrap_or_else(|e| panic!("{name}: record JSON: {e}"));
+        Body::from_record(record).unwrap_or_else(|e| panic!("{name}: body: {e}"))
+    };
+    let check = |name: &str, body: &Body| {
+        let checked = crate::validity(body);
+        assert!(checked.record.is_ok(), "{name}: {:?}", checked.record);
+        assert!(
+            matches!(checked.smlib, Some(crate::SmlibCheck::Valid)),
+            "{name}: {:?}",
+            checked.smlib
+        );
+    };
+    let (a, b) = (load("a.json"), load("b.json"));
+    check("a.json", &a);
+    check("b.json", &b);
+    let joined = boolean(&a, &b, BoolOp::Union)
+        .unwrap_or_else(|e| panic!("torus/loft union: {e}"))
+        .unwrap_or_else(|| panic!("torus/loft union: nonempty operands gave an empty union"));
+    check("torus/loft union", &joined);
+}
+
 const fn face(operand: usize, face: usize) -> FaceOrigin {
     FaceOrigin::Face { operand, face }
 }

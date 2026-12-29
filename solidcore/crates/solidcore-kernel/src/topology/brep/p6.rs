@@ -1103,6 +1103,7 @@ struct ConnectInput<'a, 'b> {
 /// the two edge uses connecting the new face to each input edge use's edge, and
 /// link them into the new loop uses. Returns the keeper shell.
 #[allow(clippy::too_many_lines)] // one upstream block
+#[allow(clippy::print_stderr)] // Unapplied diagnostic replay only.
 fn connect_edge_loops(
     k: &mut Kernel,
     brep: &mut Brep,
@@ -1225,6 +1226,13 @@ fn connect_edge_loops(
                         face,
                         surface_key,
                     };
+                    eprintln!(
+                        "DIAG connect face={face:?} edge={edge:?} input={input_eu:?} \
+                         temporary={new_eu1:?} orientation={o1:?} region={region:?} \
+                         loop_index={kk} edge_index={j} repeated={} verify={}",
+                        used_edges.contains(&edge),
+                        options.verify_radial_sectors
+                    );
                     match find_sector(k, brep, env, sector)? {
                         SectorFound::Found(found) => input_eu = found,
                         // Note the problem and carry on.
@@ -1303,6 +1311,7 @@ struct SectorInput {
 /// UV trim curve, and find the radial sector of the edge containing the new face.
 /// Returns the sector's edge use, [`SectorFound::Empty`] when the sectoring found none,
 /// and [`SectorFound::Failed`] with its error when it failed with a native status.
+#[allow(clippy::print_stderr)] // Unapplied diagnostic replay only.
 fn find_sector(
     k: &mut Kernel,
     brep: &mut Brep,
@@ -1330,6 +1339,10 @@ fn find_sector(
 
     // Note: don't exit here (status ignored).
     let created = crate::topology::edgeuse::p3::create_uv_trim_curve(k, brep, tmp, false, None);
+    eprintln!(
+        "DIAG temporary-trim face={face:?} edge={edge:?} use={tmp:?} error={:?}",
+        created.as_ref().err()
+    );
     match created {
         Ok(created) => {
             // TRUE = delete existing UVTrimCurve; `sCleanUV` deletes the curve at the
@@ -1360,6 +1373,7 @@ fn find_sector(
     );
 
     // Reset the temporary field changes
+    eprintln!("DIAG find-sector face={face:?} edge={edge:?} use={tmp:?} result={found:?}");
     let face_ref = (env.key_of)(EntityRef::Face(face));
     set_surface_owner(k, brep, env, face, Some(face_ref), surface_key, true)?;
     {

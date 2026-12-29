@@ -1390,6 +1390,7 @@ fn side_read(steps: Steps, class: RadialSectorClass) -> SideRead {
 /// [`radial_sector_classify_at_edge`] (`step` clear: `None` instead of the first step).
 /// `shown` is given what the steps show, for [`side_read`].
 #[allow(clippy::too_many_arguments)] // upstream's arguments and the step choice
+#[allow(clippy::print_stderr)] // Unapplied diagnostic replay only.
 fn sector_classify(
     k: &Kernel,
     mut brep: BrepEdit<'_>,
@@ -1412,6 +1413,12 @@ fn sector_classify(
         tolerance,
         reach,
     } = point;
+    eprintln!(
+        "DIAG classify edge={edge:?} use={sector_eu:?} radial={eu_radial:?} \
+         classify={classify_eu:?} stepped={step} point={start_point:?} \
+         param={this_param:?} other_param={other_param:?} tolerance={tolerance:?} \
+         reach={reach:?} lamina={lamina_edge}"
+    );
 
     // locals for geometric classification
     let mut done = false;
@@ -1557,6 +1564,12 @@ fn sector_classify(
             }
         }
         let stepped_off_surface = (off1 && !sector_left) || (off2 && !radial_left) || off3;
+        eprintln!(
+            "DIAG vectors edge={edge:?} use={sector_eu:?} classify={classify_eu:?} \
+             round={count} distance={round_step:?} off=({off1},{off2},{off3}) \
+             sector_left={sector_left} radial_left={radial_left} \
+             sector={s1:?} radial={s2:?} classified={s3:?}"
+        );
         let norm1 = s1.tangent.cross(s1.binormal);
         let norm2 = s2.tangent.cross(s2.binormal);
         let norm3 = s3.tangent.cross(s3.binormal);
