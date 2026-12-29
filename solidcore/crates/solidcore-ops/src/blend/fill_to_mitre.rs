@@ -229,6 +229,7 @@ fn piece(fill: &FillToMitre, contract: Contract) -> Result<Option<Body>> {
 /// already be present, but for what one bounded opening takes from it (its exact difference
 /// from the round is empty or certified wholly in that opening). A pocket crossing just part
 /// of a piece, or opening in the middle of it, cannot excuse what is missing beside the pocket.
+/// A round that ends on neither flat ([`kernel::ends_elsewhere`]) lacks none of its pieces.
 ///
 /// # Errors
 /// A typed refusal when a piece is missing and containment is not proved; cancellation,
@@ -257,6 +258,11 @@ fn unfilled_in_openings(
     contract: Contract,
 ) -> Result<bool> {
     for fill in fills {
+        if read_body(CALL, rounded, |k, b| {
+            Ok(Ok::<_, Error>(kernel::ends_elsewhere(k, b, fill)?))
+        })?? {
+            continue;
+        }
         let Some(piece) = piece(fill, contract)? else {
             return Ok(false);
         };
