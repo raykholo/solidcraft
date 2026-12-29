@@ -1580,6 +1580,7 @@ pub(crate) fn first_reaching<K: Copy + PartialEq>(
             .iter()
             .all(|&(apart, far_tol)| g.tolerance + far_tol < apart)
         {
+            eprintln!("DIAG reaches needed={:.17e} reach={reach:?} fits={:?}", g.tolerance, room_left(&reach));
             return Some((g.vertex, g.tolerance, room_left(&reach)));
         }
     }
@@ -2947,6 +2948,10 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             for &v in &finals {
                 let mates: Vec<O> = finals.iter().copied().filter(|&m| m != v).collect();
                 let gaps = certified_vertex_gaps(k, &*brep, v, &mates)?;
+                if let Some((cover, own)) = &gaps.cover {
+                    let point = ClassGeometry::classification_vertex_point(&*brep, v);
+                    eprintln!("DIAG cover exact={exact} point={point:?} needed={:.17e} stored={own:.17e}", cover.tolerance);
+                }
                 if exact {
                     grow.extend(gaps.edges);
                     raises.extend(gaps.raised);

@@ -786,10 +786,12 @@ fn half_space_cut(
     // The box's own construction roles describe no face of the design: the cut face has none.
     let half = |positive| Ok(half(positive)?.with_face_sources(None));
     let tool = half(positive)?;
+    eprintln!("DIAG half_space positive={positive} origin={:?} normal={:?}", plane.origin, plane.normal());
     // A body whose box lies wholly on one side needs no boolean: all of it, or none, is kept.
     // Where a slab of it is past the plane after all, the boolean is asked first.
     if let Some(on_kept_side) = wholly_on_one_side(body, plane, positive)? {
         if let Some(cut) = slab_cut(body, plane, positive, half, &intersect)? {
+            eprintln!("DIAG half_space slab_cut positive={positive}");
             return Ok((Some(cut.0), cut.1));
         }
         if !on_kept_side {
@@ -799,6 +801,7 @@ fn half_space_cut(
         // and none of the box's (its own history describes the step that built it, not this one).
         return Ok((Some(half_space_wholly_on_kept_side(body)?), tool));
     }
+    eprintln!("DIAG half_space intersect positive={positive}");
     Ok((intersect(body, &tool)?, tool))
 }
 

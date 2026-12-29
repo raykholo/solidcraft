@@ -1678,6 +1678,52 @@ fn edge_picks_on_bodies_apart_keep_the_body_they_lie_on() {
 
 mod sketch_face_plane_saved;
 
+/// #38771: the reported 600 x 400 x 250 block, drilled through at radius 80 and turned
+/// 37.41 degrees, split 0.00002 mm below its top. Its cross-section is 240000 - 6400*pi,
+/// so the thin piece is 4.39787614034 mm3 and the rest is that area times 249.99998.
+/// Use the command path: a plane tool intersects two half-space boxes, rather than calling
+/// the kernel's separate sheet-slice operation. Also keep an upright copy and a deeper cut.
+#[test]
+fn a_near_face_split_of_a_turned_drilled_block_keeps_both_pieces() {
+    let origin = [285.96857394398626, 284.5894516956874, 172.42624133231948];
+    let normal = [0.45071885435188025, -0.11108642792834426, 0.8857270007524042];
+    let deeper: [f64; 3] = std::array::from_fn(|i| origin[i] - 1e-5 * normal[i]);
+    let area = 600.0 * 400.0 - PI * 80.0 * 80.0;
+    for (row, angle, origin, normal, depth) in [
+        ("reported", "37.41 deg", origin, normal, 2e-5),
+        ("upright", "0 deg", [300.0, 200.0, 249.99998], [0.0, 0.0, 1.0], 2e-5),
+        ("deeper", "37.41 deg", deeper, normal, 3e-5),
+    ] {
+        let mut s = Session::default();
+        for (command, params) in [
+            ("solid.box", json!({"length": 600, "width": 400, "height": 250, "corner": [0, 0, 0], "operation": "new", "body_name": "A"})),
+            ("solid.cylinder", json!({"base": [300, 200, -1], "radius": 80, "height": 252, "operation": "cut"})),
+            ("solid.move", json!({"bodies": ["A"], "axis": [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0], "origin": [0, 0, 0], "angle": angle})),
+            ("solid.split_body", json!({"body": "A", "plane": {"origin": origin, "normal": normal}})),
+        ] {
+            s.execute(command, &params).unwrap_or_else(|e| panic!("row {row}, {command}: {e:?}"));
+        }
+        let state = s.model.state();
+        assert_eq!(state.bodies.len(), 2, "row {row}: both pieces must remain");
+        let mut volumes: Vec<f64> = state
+            .bodies
+            .iter()
+            .map(|body| {
+                let checked = solidcraft_kernel::failing_check(&body.body).unwrap_or_else(|e| panic!("row {row}, check {}: {e:?}", body.name));
+                assert!(matches!(checked, solidcraft_kernel::Checked::Passed), "row {row}, {}: {checked}", body.name);
+                body.measure().unwrap_or_else(|e| panic!("row {row}, measure {}: {e:?}", body.name)).volume
+            })
+            .collect();
+        volumes.sort_by(f64::total_cmp);
+        let thin = area * depth;
+        // The supplied world coordinates round the depth by about 1e-13 mm. Measure both
+        // errors against the thin piece, so leaving the large piece untrimmed cannot pass.
+        for (got, want) in volumes.iter().zip([thin, area * (250.0 - depth)]) {
+            assert!((got - want).abs() < 1e-4 * thin, "row {row}: volume {got}, expected {want}");
+        }
+    }
+}
+
 /// The halves of a split box share the edges along the cut: a pick on one is refused naming both
 /// halves, and `body` cuts the half named.
 #[test]

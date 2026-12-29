@@ -231,6 +231,10 @@ fn distinct_parallel_planes(k: &Kernel, a: &Brep, b: &Brep) -> Result<f64> {
                 let lean = (m - n).length().min((m + n).length()) + gamma(12);
                 separation -= lean * a_box.max_distance_to_point(bp.origin());
             }
+            eprintln!(
+                "DIAG planes gap={gap:.17e} round={round:.17e} separation={separation:.17e} coincidence={coincidence:.17e} distinct={}",
+                separation > coincidence
+            );
             if separation > coincidence {
                 smallest = smallest.min(separation);
             }
@@ -402,6 +406,10 @@ fn resolve_distinct_corner_feet(
         None
     };
     tighten_for_clearance(k, a, b, feet.min(planes))?;
+    eprintln!(
+        "DIAG clearance feet={feet:.17e} planes={planes:.17e} need={need:.17e} before={before:?} after={:?}",
+        (a.tolerance(), b.tolerance())
+    );
     Ok(kept.filter(|_| (a.tolerance(), b.tolerance()) != before))
 }
 
