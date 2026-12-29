@@ -1,0 +1,4 @@
+solidcore-blend fillet_geom
+solidcore-blend fillet_solver
+solidcore-ops recess
+solidcore-ops tight_corner
