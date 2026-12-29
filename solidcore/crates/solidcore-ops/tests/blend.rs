@@ -46955,6 +46955,170 @@ fn a_loft_s_whole_foot_chamfered_keeps_its_setback_on_every_edge() {
     }
 }
 
+/// A rail pair's setbacks at the intersection of its supports' tangent planes. For inward
+/// unit normals `n0=Z`, `n1`, write `q=n0.n1` and `s=sqrt(1-q^2)`: the distances are
+/// `(P-Q).n1/s` on the foot and `(Q-P).n0/s` on the wall. Read the wall's normal from the
+/// fixture's bilinear patch itself, independently of the chamfer's stored sizes and offsets.
+fn twisted_loft_chamfer_sizes(case: &str, made: &Body, lower: &[Vec3; 4], upper: &[Vec3; 4]) {
+    use solidcore::surface::procedural_blend::chamfer::StationSize;
+
+    let (k, b) = kernel_copy(made);
+    let mut held = 0;
+    for &face in b.face_list() {
+        let surface = b
+            .face(face)
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"))
+            .surface
+            .as_ref()
+            .unwrap_or_else(|| panic!("{case}: no surface"));
+        let Some(BlendRef::Procedural(chord)) = surface.procedural_blend() else {
+            continue;
+        };
+        if !matches!(
+            chord.chamfer().and_then(|c| c.station_size()),
+            Some(StationSize::Setbacks(_))
+        ) {
+            continue;
+        }
+        held += 1;
+        let interval = chord.leader().natural_interval();
+        for fraction in [0.25, 0.5, 0.75] {
+            let s = interval.evaluate(fraction);
+            let feet = [0.0, 1.0].map(|t| {
+                chord
+                    .evaluate_definition(&k, s, t, 0, 0)
+                    .unwrap_or_else(|e| panic!("{case}, face {face:?}, s {s}: {e:?}"))[0][0]
+            });
+            let [p, q] = if feet[0].z.abs() < feet[1].z.abs() {
+                feet
+            } else {
+                [feet[1], feet[0]]
+            };
+            assert!(p.z.abs() < 1e-6, "{case}: foot {p:?}");
+            let v = q.z / 206.23;
+            let (gap, normal) = (0..4)
+                .map(|i| {
+                    let j = (i + 1) % 4;
+                    let e = lower[j] - lower[i];
+                    let w = upper[i] - lower[i];
+                    let d = (upper[j] - upper[i]) - e;
+                    let su = e + d * v;
+                    let base = lower[i] + w * v;
+                    let u = (q - base).dot(su) / su.dot(su);
+                    let sv = w + d * u;
+                    let normal = su
+                        .cross(sv)
+                        .unitize()
+                        .unwrap_or_else(|e| panic!("{case}, wall {i}: {e:?}"));
+                    ((base + su * u).distance(q), normal)
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .unwrap_or_else(|| panic!("{case}: no wall"));
+            assert!(gap < 1e-6, "{case}: wall gap {gap}");
+            let normal = if (p - q).dot(normal) > 0.0 {
+                normal
+            } else {
+                -normal
+            };
+            let sine = (1.0 - normal.z * normal.z).sqrt();
+            let foot = (p - q).dot(normal) / sine;
+            let wall = (q.z - p.z) / sine;
+            // The first size faces +Z: the side wall faces it more than the bottom cap.
+            assert!((foot - 20.0046).abs() < 1e-5, "{case}: foot size {foot}");
+            assert!((wall - 9.093).abs() < 1e-5, "{case}: wall size {wall}");
+        }
+    }
+    assert!(held >= 4, "{case}: {held} held chamfer faces");
+}
+
+/// #41928: the four foot edges of the reported twisted loft, together and reflected in X.
+/// At z=206.23v the uncut section has area
+/// `27100.8542 - 8390.17762203v + 4494.231554594056v^2`, from the determinant of its
+/// two horizontal side vectors. Integrating gives the uncut volume below; the upper polygon
+/// is used literally, including its six-decimal rounding off a perfect rectangle.
+#[test]
+fn a_twisted_rectangle_loft_chamfered_at_its_whole_foot_keeps_both_sizes() {
+    use solidcore_ops::sweep::loft;
+
+    all_fixes();
+    for (case, mirror, twisted) in [
+        ("reported", 1.0, true),
+        ("mirror", -1.0, true),
+        ("untwisted neighbour", 1.0, false),
+    ] {
+        let mut lower = [
+            [-84.595, -80.09, 0.0],
+            [84.595, -80.09, 0.0],
+            [84.595, 80.09, 0.0],
+            [-84.595, 80.09, 0.0],
+        ];
+        let mut upper = if twisted {
+            [
+                [-55.563_466, -74.475_894, 206.23],
+                [87.436_693, -10.748_971, 206.23],
+                [27.103_466, 124.635_894, 206.23],
+                [-115.896_693, 60.908_971, 206.23],
+            ]
+        } else {
+            lower.map(|[x, y, _]| [x, y, 206.23])
+        };
+        for p in lower.iter_mut().chain(&mut upper) {
+            p[0] *= mirror;
+        }
+        if mirror < 0.0 {
+            lower.reverse();
+            upper.reverse();
+        }
+        let sections: [Vec<Curve>; 2] = [lower, upper].map(|points| {
+            points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .map(|(&start, &end)| Curve::Line { start, end })
+                .collect()
+        });
+        let made = loft(&sections, 1, true).unwrap_or_else(|e| panic!("{case}: loft {e:?}"));
+        let before = if twisted {
+            206.23 * (27_100.854_2 - 8_390.177_622_03 / 2.0 + 4_494.231_554_594_056 / 3.0)
+        } else {
+            169.19 * 160.18 * 206.23
+        };
+        let got = made
+            .volume(1e-10)
+            .unwrap_or_else(|e| panic!("{case}: volume {e:?}"));
+        assert!(rel(got, before) < 1e-9, "{case}: volume {got} vs {before}");
+        let edges: Vec<usize> = lower
+            .iter()
+            .zip(lower.iter().cycle().skip(1))
+            .map(|(&a, &b)| edge_at(&made, core::array::from_fn(|i| 0.5 * (a[i] + b[i]))))
+            .collect();
+        chamfer_sides_facing(
+            &made,
+            &edges,
+            9.093,
+            ChamferSecond::Distance(20.0046),
+            [0.0, 0.0, 1.0],
+        )
+        .unwrap_or_else(|e| panic!("{case}: chamfer {e:?}"));
+        let report = made
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{case}: check {e:?}"));
+        assert!(report.is_valid(), "{case}: {report:?}");
+        if twisted {
+            let vectors = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
+            twisted_loft_chamfer_sizes(case, &made, &lower.map(vectors), &upper.map(vectors));
+        } else {
+            // At height z in [0,9.093], the inset is t=20.0046*(1-z/9.093).
+            // Integrating ab-(a-2t)(b-2t) gives d*(D*(a+b)-4D^2/3).
+            let removed = 9.093 * (20.0046 * (169.19 + 160.18) - 4.0 * 20.0046 * 20.0046 / 3.0);
+            let want = before - removed;
+            let got = made
+                .volume(1e-10)
+                .unwrap_or_else(|e| panic!("{case}: volume {e:?}"));
+            assert!(rel(got, want) < 1e-9, "{case}: volume {got} vs {want}");
+        }
+    }
+}
+
 /// A curved blade that leans, lofted through four corners at y = 10, 14 and 18, standing in the
 /// plane z = 0 (#41144).
 fn leaning_blade() -> Body {

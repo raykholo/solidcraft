@@ -1194,43 +1194,10 @@ fn equal_setback_radius<T: GnScalar>(
     setbacks: [f64; 2],
     tr: Trunc,
 ) -> Result<[Ser<T>; 2]> {
-    let [d0, d1] = setbacks;
-    if !(d0.is_finite() && d0 > 0.0 && d1.is_finite() && d1 > 0.0) {
-        return Err(SolidError::invalid_input(
-            OP,
-            "the chamfer's setback is finite and positive",
-        ));
-    }
     let [first, second] = normals;
-    let [side_first, side_second] = side;
-    let q = first
-        .dot(second, tr)
-        .scale(T::of(side_first * side_second), tr);
-    let one = Ser::constant(T::of(1.0));
-    let one_plus = one.add(&q, tr);
-    let one_minus = one.sub(&q, tr);
-    if !(one_plus.at(0, 0).is_positive() && one_minus.at(0, 0).is_positive()) {
-        return Err(SolidError::blend(
-            OP,
-            BlendFailure::SectionNotProved(SectionProof::RadiusPositive),
-        ));
-    }
-    let inv_sqrt = one_plus.mul(&one_minus, tr).inv_sqrt(tr)?;
-    if d0 == d1 {
-        let radius = one_plus.mul(&inv_sqrt, tr).scale(T::of(d0), tr);
-        return Ok([radius.clone(), radius]);
-    }
-    let along = |own: f64, other: f64| -> Result<Ser<T>> {
-        let num = Ser::constant(T::of(other)).add(&q.scale(T::of(own), tr), tr);
-        if !num.at(0, 0).is_positive() {
-            return Err(SolidError::blend(
-                OP,
-                BlendFailure::SectionNotProved(SectionProof::RadiusPositive),
-            ));
-        }
-        Ok(num.mul(&inv_sqrt, tr))
-    };
-    Ok([along(d0, d1)?, along(d1, d0)?])
+    let mut cached = SetbackSeries::new();
+    cached.update([first, second], side, setbacks, tr)?;
+    Ok(cached.radius)
 }
 
 /// The two offsets of a chamfer whose distance and angle hold at the current normals
@@ -1618,6 +1585,92 @@ impl<T: GnScalar> GnFaceSeries<T> {
     }
 }
 
+/// The coupled offsets of [`equal_setback_radius`], keeping every intermediate's lower
+/// coefficients as [`GnFaceSeries`] keeps a face's. Both feet invalidate the same quadrant
+/// of this cache: a setback's offset depends on both unit normals.
+#[derive(Clone, Debug)]
+struct SetbackSeries<T: GnScalar> {
+    dot: Ser<T>,
+    q: Ser<T>,
+    plus: Ser<T>,
+    minus: Ser<T>,
+    square: Ser<T>,
+    inv: InvSqrtSeries<T>,
+    scaled: [Ser<T>; 2],
+    numerator: [Ser<T>; 2],
+    radius: [Ser<T>; 2],
+}
+
+impl<T: GnScalar> SetbackSeries<T> {
+    fn new() -> Self {
+        let zero = Ser::constant(T::of(0.0));
+        Self {
+            dot: zero.clone(),
+            q: zero.clone(),
+            plus: zero.clone(),
+            minus: zero.clone(),
+            square: zero.clone(),
+            inv: InvSqrtSeries::default(),
+            scaled: [zero.clone(), zero.clone()],
+            numerator: [zero.clone(), zero.clone()],
+            radius: [zero.clone(), zero],
+        }
+    }
+
+    /// [`equal_setback_radius`]'s formulas in their original arithmetic order, updating only
+    /// `tr`'s coefficients. The other coefficients of every intermediate remain available
+    /// to the convolutions and the inverse square root. A whole evaluation starts empty.
+    fn update(
+        &mut self,
+        normals: [&VSer<T>; 2],
+        side: [f64; 2],
+        setbacks: [f64; 2],
+        tr: Trunc,
+    ) -> Result<&[Ser<T>; 2]> {
+        let [d0, d1] = setbacks;
+        if !(d0.is_finite() && d0 > 0.0 && d1.is_finite() && d1 > 0.0) {
+            return Err(SolidError::invalid_input(
+                OP,
+                "the chamfer's setback is finite and positive",
+            ));
+        }
+        let [first, second] = normals;
+        let [s0, s1] = side;
+        first.dot_into(second, tr, &mut self.dot);
+        self.dot.scale_into(T::of(s0 * s1), tr, &mut self.q);
+        let one = Ser::constant(T::of(1.0));
+        one.add_into(&self.q, tr, &mut self.plus);
+        one.sub_into(&self.q, tr, &mut self.minus);
+        if !(self.plus.at(0, 0).is_positive() && self.minus.at(0, 0).is_positive()) {
+            return Err(radius_not_positive());
+        }
+        self.plus.mul_into(&self.minus, tr, &mut self.square);
+        let inv = self.inv.update(&self.square, tr)?;
+        if d0 == d1 {
+            let [product, _] = &mut self.numerator;
+            let [r0, r1] = &mut self.radius;
+            self.plus.mul_into(inv, tr, product);
+            product.scale_into(T::of(d0), tr, r0);
+            r1.merge_computed(r0, tr);
+        } else {
+            for ((((own, other), scaled), numerator), radius) in [(d0, d1), (d1, d0)]
+                .into_iter()
+                .zip(&mut self.scaled)
+                .zip(&mut self.numerator)
+                .zip(&mut self.radius)
+            {
+                self.q.scale_into(T::of(own), tr, scaled);
+                Ser::constant(T::of(other)).add_into(scaled, tr, numerator);
+                if !numerator.at(0, 0).is_positive() {
+                    return Err(radius_not_positive());
+                }
+                numerator.mul_into(inv, tr, radius);
+            }
+        }
+        Ok(&self.radius)
+    }
+}
+
 /// Which unit-normal coefficients [`GnIncremental`] should bring up to date.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NeedNormal {
@@ -1648,6 +1701,7 @@ pub struct GnIncremental<'s, 'a, T: GnScalar> {
     /// The kept coefficients of `faces[f].n` still valid.
     n_valid: u64,
     faces: [GnFaceSeries<T>; 2],
+    setbacks: Option<Box<SetbackSeries<T>>>,
     g: [Ser<T>; 4],
     /// `V - leader` (its dot product with the tangent reads all its lower coefficients).
     t: VSer<T>,
@@ -1673,6 +1727,7 @@ impl<'s, 'a, T: GnScalar + PartialEq> GnIncremental<'s, 'a, T> {
             valid: 0,
             n_valid: 0,
             faces: [GnFaceSeries::new(), GnFaceSeries::new()],
+            setbacks: None,
             g: core::array::from_fn(|_| z.clone()),
             t: VSer {
                 a: core::array::from_fn(|_| z.clone()),
@@ -1699,10 +1754,9 @@ impl<'s, 'a, T: GnScalar + PartialEq> GnIncremental<'s, 'a, T> {
     ///
     /// As [`gn_evaluate_vn`].
     pub fn evaluate(&mut self, x: &[Ser<T>; 4], tr: Trunc) -> Result<GnValuesVN<T>> {
-        // With equal setbacks the two faces' offsets depend on both normals, and on a shared
-        // profile G takes the feet's parameters. The per-face cache below assumes each offset
-        // is independent of the other foot and G their difference.
-        if self.sys.rule.is_some() {
+        // A shared profile changes G's equations; a held angle has another offset formula.
+        // Two setbacks use the coupled cache, with the same invalidation as both faces.
+        if !matches!(self.sys.rule, None | Some(StationRule::EqualSetback(_))) {
             self.computed = self
                 .computed
                 .saturating_add(u64::from(tr.computed_mask().count_ones()));
@@ -1727,14 +1781,14 @@ impl<'s, 'a, T: GnScalar + PartialEq> GnIncremental<'s, 'a, T> {
     }
 
     /// Updates `G` up to `tr` in place and returns a borrow of `G` with zero output
-    /// allocations (skipping unit normals, which order-by-order solves do not read).
+    /// allocations (unit normals are computed only where a held setback's `G` reads them).
     /// Every coefficient computed by `tr` matches [`gn_evaluate_vn`] bit for bit.
     ///
     /// # Errors
     ///
     /// As [`gn_evaluate_vn`].
     pub fn evaluate_g(&mut self, x: &[Ser<T>; 4], tr: Trunc) -> Result<&[Ser<T>; 4]> {
-        if self.sys.rule.is_some() {
+        if !matches!(self.sys.rule, None | Some(StationRule::EqualSetback(_))) {
             self.computed = self
                 .computed
                 .saturating_add(u64::from(tr.computed_mask().count_ones()));
@@ -1751,10 +1805,10 @@ impl<'s, 'a, T: GnScalar + PartialEq> GnIncremental<'s, 'a, T> {
         Ok(&self.g)
     }
 
-    /// Completes the incremental evaluation at `tr` (computing unit normals only where
-    /// `need_normal_sigma` is true, and then only to `Trunc(tr.s(), 0)` for
-    /// [`gn_top_jets`]). Follow with [`Self::into_fv`] to move the series out without
-    /// cloning.
+    /// Completes the incremental evaluation at `tr`. Beyond the normals a held setback's
+    /// `G` reads, computes unit normals only where `need_normal_sigma` is true, and then
+    /// only to `Trunc(tr.s(), 0)` for [`gn_top_jets`]. Follow with [`Self::into_fv`] to move
+    /// the series out without cloning.
     ///
     /// # Errors
     ///
@@ -1765,7 +1819,7 @@ impl<'s, 'a, T: GnScalar + PartialEq> GnIncremental<'s, 'a, T> {
         tr: Trunc,
         need_normal_sigma: bool,
     ) -> Result<()> {
-        if self.sys.rule.is_some() {
+        if !matches!(self.sys.rule, None | Some(StationRule::EqualSetback(_))) {
             self.computed = self
                 .computed
                 .saturating_add(u64::from(tr.computed_mask().count_ones()));
@@ -1825,7 +1879,7 @@ impl<'s, 'a, T: GnScalar + PartialEq> GnIncremental<'s, 'a, T> {
         x: &[Ser<T>; 4],
         tr: Trunc,
     ) -> Result<([VSer<T>; 2], VSer<T>, [VSer<T>; 2])> {
-        if self.sys.rule.is_some() {
+        if !matches!(self.sys.rule, None | Some(StationRule::EqualSetback(_))) {
             self.computed = self
                 .computed
                 .saturating_add(u64::from(tr.computed_mask().count_ones()));
@@ -1880,6 +1934,7 @@ impl<'s, 'a, T: GnScalar + PartialEq> GnIncremental<'s, 'a, T> {
             let top = lm.min(tr.degree());
             let zero_s = T::of(0.0);
             let sys = self.sys;
+            let held = sys.rule.and_then(StationRule::station_size);
             let rows = x.chunks_exact(2).zip(sys.p).zip(sys.r.iter().zip(sys.side));
             for (fs, ((xf, pf), (&rf, sidef))) in self.faces.iter_mut().zip(rows) {
                 let (Some(xu), Some(xv)) = (xf.first(), xf.get(1)) else {
@@ -1935,7 +1990,7 @@ impl<'s, 'a, T: GnScalar + PartialEq> GnIncremental<'s, 'a, T> {
                 // degree it is computed to, so [`gn_evaluate_vn`]'s)
                 if fs.joint.is_none() {
                     let d0 = offset_d0(sys, rf, sidef);
-                    let near = offset_near_focal(pf, d0);
+                    let near = held.is_none() && offset_near_focal(pf, d0);
                     if near {
                         fs.wt = Some(offset_taylor(pf, d0, lm)?);
                     }
@@ -1975,6 +2030,12 @@ impl<'s, 'a, T: GnScalar + PartialEq> GnIncremental<'s, 'a, T> {
                 fs.su.cross_into(&fs.sv, btr, &mut fs.nrm);
                 fs.nrm.dot_into(&fs.nrm, btr, &mut fs.nn);
                 let inv_len = fs.inv.update(&fs.nn, btr)?;
+                // A held setback's G reads both unit normals, even where the caller only
+                // asks for G. Build both before computing their coupled offsets below.
+                if held.is_some() {
+                    fs.nrm.times_into(inv_len, btr, &mut fs.n);
+                    continue;
+                }
                 for i in 0..=tr.s() {
                     self.d.set(i, 0, zero_s);
                     if tr.e() >= 1 {
@@ -2006,6 +2067,23 @@ impl<'s, 'a, T: GnScalar + PartialEq> GnIncremental<'s, 'a, T> {
                     inv_len.mul_into(&self.d, btr, &mut fs.w);
                     fs.s.add_times_into(&fs.nrm, &fs.w, btr, &mut fs.v);
                 }
+            }
+            if let Some(StationSize::Setbacks(d)) = held {
+                let [f0, f1] = &self.faces;
+                let cached = self
+                    .setbacks
+                    .get_or_insert_with(|| Box::new(SetbackSeries::new()));
+                let radii = cached.update([&f0.n, &f1.n], sys.side, d, btr)?;
+                let mut tau = Ser::constant(T::of(1.0));
+                if !sys.hold && tr.e() >= 1 {
+                    tau.set(0, 1, T::of(1.0));
+                }
+                for ((face, radius), side) in self.faces.iter_mut().zip(radii).zip(sys.side) {
+                    radius.mul_into(&tau, btr, &mut self.d);
+                    self.d.scale_into(T::of(side), btr, &mut face.w);
+                    face.s.add_times_into(&face.n, &face.w, btr, &mut face.v);
+                }
+                self.n_valid |= all;
             }
             let [f0, f1] = &self.faces;
             for ((g, v0), v1) in self.g.iter_mut().zip(&f0.v.a).zip(&f1.v.a) {
@@ -4309,6 +4387,188 @@ mod tests {
             "{inc} computed, at most twice each of {full}"
         );
         assert_eq!((inc, whole), (19, 35));
+    }
+
+    /// The south wall of the reported twisted loft is
+    /// `A + u e + v w + uv d`, with `e=(169.19,0,0)`, `w=(29.031534,5.614106,206.23)`
+    /// and `d=(-26.189841,63.726923,0)`. Its pure second partials vanish and its mixed
+    /// partial is `d`. The foot is a plane. At its rim the inward normals' dot is
+    /// `q=-(5.614106+63.726923u)/sqrt(206.23^2+(5.614106+63.726923u)^2)`.
+    /// The asked setbacks 9.093 and 20.0046 give offsets `(20.0046+9.093q)/sqrt(1-q^2)`
+    /// and `(9.093+20.0046q)/sqrt(1-q^2)`. Both are positive along the whole rim.
+    ///
+    /// Compare every computed coefficient with the whole evaluation on these actual
+    /// partials, their mirror and the neighbouring untwisted wall, with point, interval
+    /// and Taylor-model coefficients. Changing either foot must invalidate the coupling.
+    #[allow(clippy::too_many_lines)] // The same fixture checks each incremental entry point.
+    fn loft_setback_series_match_whole<T: GnScalar + PartialEq + core::fmt::Debug>(
+        mk: impl Fn(f64) -> T,
+        mirror: f64,
+        twisted: bool,
+        setbacks: [f64; 2],
+        hold: bool,
+        (s, e): (usize, usize),
+    ) {
+        let case =
+            format!("mirror {mirror}, twisted {twisted}, {setbacks:?}, hold {hold}, ({s},{e})");
+        let e0 = [169.19, 0.0, 0.0];
+        let w = if twisted {
+            [29.031_534, 5.614_106, 206.23]
+        } else {
+            [0.0, 0.0, 206.23]
+        };
+        let d = if twisted {
+            [-26.189_841, 63.726_923, 0.0]
+        } else {
+            [0.0; 3]
+        };
+        let vector = |[x, y, z]: [f64; 3]| V3 {
+            x: mk(mirror * x),
+            y: mk(y),
+            z: mk(z),
+        };
+        let mut flat = Partials::default();
+        flat.set(0, 0, vector([0.0, -71.0, 0.0]));
+        flat.set(1, 0, vector([1.0, 0.0, 0.0]));
+        flat.set(0, 1, vector([0.0, 1.0, 0.0]));
+        let mut wall = Partials::default();
+        let a = [-84.595, -80.09, 0.0];
+        wall.set(
+            0,
+            0,
+            vector(core::array::from_fn(|i| {
+                a[i] + 0.5 * e0[i] + 0.05 * w[i] + 0.025 * d[i]
+            })),
+        );
+        wall.set(1, 0, vector(core::array::from_fn(|i| e0[i] + 0.05 * d[i])));
+        wall.set(0, 1, vector(core::array::from_fn(|i| w[i] + 0.5 * d[i])));
+        wall.set(1, 1, vector(d));
+        let sys = GnSystem {
+            p: [&flat, &wall],
+            leader: VSer::constant(vector([0.0, -80.09, 0.0])),
+            tangent: VSer::constant(vector([1.0, 0.0, 0.0])),
+            r: [20.0046, 9.093],
+            side: [mirror, -mirror],
+            hold,
+            law: None,
+            rule: Some(StationRule::EqualSetback(setbacks)),
+        };
+        let tr = Trunc::new(s, e).unwrap_or_else(|err| panic!("{case}: {err:?}"));
+        let mut x = [0.0, -71.0, 0.5, 0.05].map(|v| Ser::constant(mk(v)));
+        let mut inc = GnIncremental::new(&sys);
+        let mut values = GnIncremental::new(&sys);
+        let mut whole = 0;
+        for total in 1..=s + e {
+            let at = tr.computing(total, e.min(total));
+            let want = gn_evaluate_vn(&sys, &x, at)
+                .unwrap_or_else(|err| panic!("{case}, order {total}: {err:?}"));
+            let got = values
+                .evaluate(&x, at)
+                .unwrap_or_else(|err| panic!("{case}, order {total}: {err:?}"));
+            assert_eq!(got, want, "{case}, order {total}");
+            let g = inc
+                .evaluate_g(&x, at)
+                .unwrap_or_else(|err| panic!("{case}, order {total}: {err:?}"));
+            whole += u64::from(at.computed_mask().count_ones());
+            for i in 0..=s {
+                for j in 0..=e {
+                    if at.computes(i, j) {
+                        for (got, want) in g.iter().zip(&want.0) {
+                            assert_eq!(got.at(i, j), want.at(i, j), "{case}, ({i},{j})");
+                        }
+                    }
+                    if i + j == total {
+                        for (c, xc) in x.iter_mut().enumerate() {
+                            xc.set(i, j, mk(0.001 * (total + c + 1) as f64));
+                        }
+                    }
+                }
+            }
+        }
+        let want =
+            gn_evaluate_vn(&sys, &x, tr).unwrap_or_else(|err| panic!("{case}, final: {err:?}"));
+        inc.evaluate_final(&x, tr, false)
+            .unwrap_or_else(|err| panic!("{case}, final: {err:?}"));
+        whole += u64::from(tr.computed_mask().count_ones());
+        let full = u64::from(tr.computed_mask().count_ones());
+        assert!(
+            inc.computed() <= 2 * full,
+            "{case}: {} of {whole}",
+            inc.computed()
+        );
+        // At sigma order 6, the old path computes 2+3+4+5+6+7+7=34 positions.
+        // Keeping the lower orders computes each solved position twice, plus the constant.
+        if (s, e) == (6, 0) {
+            assert_eq!((inc.computed(), whole), (13, 34), "{case}");
+        }
+        let finished = inc
+            .clone()
+            .finish_vn(&x, tr)
+            .unwrap_or_else(|err| panic!("{case}, finish: {err:?}"));
+        assert_eq!(
+            finished,
+            (want.1.clone(), want.2.clone(), want.3.clone()),
+            "{case}"
+        );
+        let (feet, centre, normals) = inc.into_fv(tr, false);
+        assert_eq!((feet, centre), (want.1.clone(), want.2.clone()), "{case}");
+        assert!(normals.is_none(), "{case}");
+        assert_eq!(
+            values
+                .evaluate(&x, tr)
+                .unwrap_or_else(|err| panic!("{case}, all values: {err:?}")),
+            want,
+            "{case}"
+        );
+        let before = values.computed();
+        values
+            .evaluate(&x, tr)
+            .unwrap_or_else(|err| panic!("{case}, unchanged: {err:?}"));
+        assert_eq!(values.computed(), before, "{case}: unchanged input");
+        // A lower coefficient of either foot changes the offsets of both faces.
+        for c in [0, 2] {
+            x[c].set(1, 0, mk(0.02));
+            let got = values
+                .evaluate(&x, tr)
+                .unwrap_or_else(|err| panic!("{case}, foot {c}: {err:?}"));
+            let want = gn_evaluate_vn(&sys, &x, tr)
+                .unwrap_or_else(|err| panic!("{case}, foot {c}: {err:?}"));
+            assert_eq!(got, want, "{case}, foot {c}");
+        }
+    }
+
+    #[test]
+    fn a_twisted_loft_chamfer_keeps_its_series_without_recomputing_lower_orders() {
+        let tm = |v: f64| {
+            crate::blend::fillet_section::feet_tm::Ft::from_points(&[v, 0.001 * v, -0.0005 * v])
+        };
+        for (mirror, twisted) in [(1.0, true), (-1.0, true), (1.0, false)] {
+            for setbacks in [[9.093, 20.0046], [20.0046, 9.093], [9.093; 2]] {
+                for hold in [false, true] {
+                    for orders in [(6, 0), (3, 2)] {
+                        loft_setback_series_match_whole(
+                            |v: f64| v,
+                            mirror,
+                            twisted,
+                            setbacks,
+                            hold,
+                            orders,
+                        );
+                        loft_setback_series_match_whole(
+                            Ivl::from,
+                            mirror,
+                            twisted,
+                            setbacks,
+                            hold,
+                            orders,
+                        );
+                        loft_setback_series_match_whole(
+                            tm, mirror, twisted, setbacks, hold, orders,
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
