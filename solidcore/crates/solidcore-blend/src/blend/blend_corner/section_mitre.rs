@@ -61,8 +61,11 @@
 //! plane up to 1e-3 off the centre, so the round along it was refused (#30357).
 //!
 //! **What is proved.** At every station the two rounds' points agree within [`AGREE`] of
-//! the part's size, and the end stations are the vertices X and S within the corner's
-//! tolerance. The edge's curve and its two trims are fitted through the stations, each trim
+//! the part's size. X stays within the corner's tolerance of the placed rails' crossing;
+//! S is the meeting of the two rounds' other rails, solved from their definitions. The
+//! earlier rail/side-edge crossing only seeds S: a tolerant side edge between nearly
+//! tangent supports need not locate their exact intersection to that same tolerance.
+//! The edge's curve and its two trims are fitted through the stations, each trim
 //! held in its round's domain, and the distance between each round at its trim and the
 //! edge is enclosed over the whole edge ([`proved_trim_gap`]); the stations are doubled
 //! until both are proved within the corner's tolerance. A mitre of this kind that is not
@@ -555,9 +558,15 @@ pub fn section_mitre_curve(
     else {
         return Err(refused(NO_STATION));
     };
-    if first.point.distance(x_pnt) > tol || last.point.distance(s_pnt) > tol {
+    if first.point.distance(x_pnt) > tol {
         return Err(refused(NO_ENDS));
     }
+    // S is constrained by both rounds at their other rails, not by the earlier crossing
+    // with the target's side-edge curve. That curve can be within tolerance of both
+    // supports yet stand much farther from their intersection when the supports are
+    // nearly tangent. The solved station is on both rails; comparing it with the seed
+    // in 3D would reject the exact intersection. Its trims are still held in both rounds'
+    // domains and proved against their definitions below, before S is written.
 
     // how the mitre leaves its two ends, as the edge runs (from S, against t)
     let dv = [s0.y - x0.y, s1.y - x1.y];

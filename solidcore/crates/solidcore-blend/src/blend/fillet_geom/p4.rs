@@ -175,6 +175,46 @@ const OP_RAIL_IDX: &str = "blend::fillet_geom::p4::FilletBrep::rail_index_of_ver
 const OP_INSERT: &str = "blend::fillet_geom::p4::FilletBrep::insert_intersection_topology";
 const OP_BLEND: &str = "blend::fillet_geom::p4::FilletBrep::calc_blending_geom";
 
+/// Diagnostic only: ordered original loops and exact boundary feet of both rail ends.
+///
+/// # Errors
+/// Those of the topology traversal, evaluations and boundary drops.
+pub(crate) fn trace_rail_outline(
+    k: &Kernel,
+    target: &Brep,
+    face: FaceId,
+    ends: [Point3; 2],
+) -> Result<()> {
+    eprintln!("DIAG outline face={face:?} tol={:e} ends={ends:?}", target.face(face)?.tolerance);
+    if let Some(surface) = target.face(face)?.surface.as_ref()
+        && let crate::surface::surface::p2::SurfaceKind::Plane(plane) = surface.kind()
+    {
+        eprintln!("DIAG support face={face:?} origin={:?} normal={:?}", plane.position().origin(), plane.position().z_axis());
+    }
+    for lp in crate::topology::face::p2::loops(target, face, false, None)? {
+        for eu in crate::topology::loopuse::loop_edgeuses(target, lp)? {
+            let vertex = eu1::vertexuse(target, eu)?
+                .map(|vu| target.vertexuse(vu))
+                .transpose()?
+                .and_then(|vu| vu.vertex);
+            let point = vertex.map(|v| vertex::point(target, v)).transpose()?;
+            let Some(bound) = eu1::edge(target, eu)? else { continue };
+            eprintln!("DIAG loop face={face:?} loop={lp:?} eu={eu:?} orient={:?} vertex={vertex:?} point={point:?} edge={bound:?}", eu1::orientation(target, eu)?);
+            let Some(curve) = edge::curve(target, bound)? else { continue };
+            let ivl = edge::interval(target, bound)?;
+            eprintln!("DIAG boundary face={face:?} edge={bound:?} tol={:e} interval={ivl:?} ends={:?}", edge::tolerance(target, bound)?, [curve.evaluate_point(k, ivl.min())?, curve.evaluate_point(k, ivl.max())?]);
+            for (end, p) in ends.into_iter().enumerate() {
+                let foot = curve.drop_point(k, &ivl, p, None, EFF_ZERO, None, SolverOperation::Minimize)?;
+                eprintln!("DIAG foot face={face:?} edge={bound:?} end={end} success={} gap={:e} parameter={:e}", foot.success, foot.distance, foot.parameter);
+                if foot.success {
+                    eprintln!("DIAG foot point={:?}", curve.evaluate_point(k, foot.parameter)?);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The solver of a fillet geometry in the caller's table (index `id.0`).
 pub(crate) fn solver_of<'s>(
     solvers: &'s [FilletSolver],
@@ -2989,6 +3029,12 @@ impl FilletBrep {
                         IntersectionFaceRole::Rail,
                         |context, target, marker| {
                             let tolerance = context.managed_edge_tolerance(managed_edge)?;
+                            let curve = edge::curve(self.brep(), rail)?
+                                .ok_or_else(|| edge_without_curve(OP_INSERT, rail))?;
+                            let ivl = curve.natural_interval();
+                            let ends = [curve.evaluate_point(context.kernel(), ivl.min())?, curve.evaluate_point(context.kernel(), ivl.max())?];
+                            eprintln!("DIAG insert geom={g:?} side={ii} rail={rail:?} managed={managed_edge:?} original={face:?} tol={tolerance:e}");
+                            trace_rail_outline(context.kernel(), target, face, ends)?;
                             let merged = context.merge_curve(
                                 self,
                                 target,

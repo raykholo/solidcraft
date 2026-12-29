@@ -3650,6 +3650,18 @@ impl FilletBrep {
                             // check for faces that 'leaked out' of the closed loop
                             if Some(f) == adj_orig_face {
                                 bad_trim = true;
+                                eprintln!("DIAG leak geom={g:?} side={ii} original={orig_face:?} split={splt_faces:?} fillet_edge={fb_edge:?} target_edge={brep_edge:?} matched={matched_orig_face:?} adjacent={adj_orig_face:?} collected={collected_faces:?} inside={inside:?} pieces={pieces:?}");
+                                let curve = edge::curve(fillet_brep, fb_edge)?
+                                    .ok_or_else(|| broken_link(OP_TRIM, MATED_EDGE_NO_CURVE))?;
+                                let ends = [curve.evaluate_point(k, ivl.min())?, curve.evaluate_point(k, ivl.max())?];
+                                for face in [matched_orig_face, adj_orig_face].into_iter().flatten() {
+                                    super::p4::trace_rail_outline(k, target, face, ends)?;
+                                }
+                                for &face in &collected_faces {
+                                    for boundary in crate::topology::topology_traverser::face_edges(target, face)? {
+                                        eprintln!("DIAG flood face={face:?} edge={boundary:?} marked={} neighbors={:?}", marks.is_marked(k, TrimOriginalBody::Target, Entity::Edge(boundary), orig_mark_type), edge::faces(target, boundary, None)?);
+                                    }
+                                }
                             }
 
                             if !del_faces.contains(&f) {
