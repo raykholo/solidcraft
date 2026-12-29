@@ -449,6 +449,12 @@ pub fn find_infinite_region(
                 }
             }
         }
+        crate::boolean::api_brep::diag_boolean_note(format_args!(
+            "DIAG infinite hit start={ray_start:?} region={:?} class={:?} object={:?}",
+            state.region,
+            state.classification.point_class(),
+            state.classification.object()
+        ));
         return Ok(state.region);
     }
     Err(SolidError::invalid_input(

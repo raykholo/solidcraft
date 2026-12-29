@@ -1585,6 +1585,34 @@ fn merged_vertex_reaches(error: &SolidError) -> bool {
         })
 }
 
+/// Diagnostic only: a closed stderr pipe must not abort the operation being measured.
+pub(crate) fn diag_boolean_note(args: std::fmt::Arguments<'_>) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr().lock(), "{args}");
+}
+
+/// Diagnostic only: measure a separate copy so the live operand keeps its trims.
+pub(crate) fn diag_boolean_brep(k: &Kernel, stage: &str, b: &Brep) {
+    let volume = b.clone_standing_for_self().and_then(|mut copy| {
+        copy.set_editing_enabled(false);
+        crate::mass::integrator::properties::brep_volume_default(k, &mut copy, 1e-8)
+    });
+    let regions: Vec<_> = b
+        .regions()
+        .ids()
+        .map(|r| (r, b.region(r).map(crate::topology::Region::is_void)))
+        .collect();
+    let sides: Vec<_> = b
+        .face_list()
+        .iter()
+        .map(|&f| (f, crate::topology::face::p2::face_side_regions(b, f)))
+        .collect();
+    diag_boolean_note(format_args!(
+        "DIAG {stage}: volume={volume:?} infinite={:?} regions={regions:?} sides={sides:?}",
+        b.infinite_region()
+    ));
+}
+
 /// [`merge_boolean_with_driver`] in its trim refit mode.
 fn merge_boolean_with_driver_in(
     k: &mut Kernel,
@@ -1605,8 +1633,15 @@ fn merge_boolean_with_driver_in(
         BooleanOperation::Difference | BooleanOperation::Intersection => Cracks::Glued,
         _ => Cracks::Left,
     };
-    glue_self_touching_edges(k, &mut brep1, cracks)?;
-    glue_self_touching_edges(k, &mut brep2, cracks)?;
+    diag_boolean_brep(k, "before glue A", &brep1);
+    diag_boolean_brep(k, "before glue B", &brep2);
+    diag_boolean_note(format_args!("DIAG glue A start"));
+    let glued_a = glue_self_touching_edges(k, &mut brep1, cracks)?;
+    diag_boolean_brep(k, "after glue A", &brep1);
+    diag_boolean_note(format_args!("DIAG glue B start"));
+    let glued_b = glue_self_touching_edges(k, &mut brep2, cracks)?;
+    diag_boolean_note(format_args!("DIAG glued A={glued_a} B={glued_b}"));
+    diag_boolean_brep(k, "after glue B", &brep2);
     let primary_orig_slots = u32::try_from(brep1.faces().slot_count()).unwrap_or(u32::MAX);
     let other_orig_slots = u32::try_from(brep2.faces().slot_count()).unwrap_or(u32::MAX);
     let mut primary = Some(brep1);

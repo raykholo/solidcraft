@@ -2016,6 +2016,17 @@ pub fn radial_sector_of_curve_classify(
         let ang1 = vec_status(s1.binormal.angle_between(bin2), OP_RADIAL_CURVE)?;
         let ang2 = vec_status(s1.binormal.angle_between(bin3), OP_RADIAL_CURVE)?;
         let ang3 = vec_status(bin2.angle_between(bin3), OP_RADIAL_CURVE)?;
+        if ang1 < EFF_ZERO_SQRT {
+            let axis = s1.binormal.cross(norm1).unitize_or_z();
+            let raw_angle = axis.ccw_angle_between(s1.binormal, bin2);
+            crate::boolean::api_brep::diag_boolean_note(format_args!(
+                "DIAG curve sector edge={edge:?} eu={sector_eu:?} radial={eu_radial:?} \
+                 count={count} force={force_sectoring} inside={inside} \
+                 raw_angle={raw_angle:?} bound1={:?} normal={norm1:?} \
+                 bound2={bin2:?} curve={bin3:?}",
+                s1.binormal
+            ));
+        }
         if ang1 < 10.0 * PI / 180.0 || ang2 < 10.0 * PI / 180.0 || ang3 < 10.0 * PI / 180.0 {
             if eu1::edge_is_lamina(brep, edge)? && ang2 > 10.0 * PI / 180.0 {
                 return Ok(CurveSectorClass::Inside);

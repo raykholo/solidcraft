@@ -2024,8 +2024,12 @@ pub fn find_and_set_infinite_region(
     mut void_setting: SetRegionVoidType,
     bbox: Option<&Extent3d>,
 ) -> Result<()> {
+    let before = b.infinite_region();
     let region = crate::topology::brep::p9::find_infinite_region(k, b, query, shell, bbox)?
         .ok_or_else(|| named(TopologyFailure::InfiniteRegionNotFound))?;
+    crate::boolean::api_brep::diag_boolean_note(format_args!(
+        "DIAG infinite search shell={shell:?} old={before:?} found={region:?}"
+    ));
     if let Some(shell) = shell {
         if shell_is_faceuse_shell(b, shell)? {
             void_setting = SetRegionVoidType::InfiniteRegionSwap;
