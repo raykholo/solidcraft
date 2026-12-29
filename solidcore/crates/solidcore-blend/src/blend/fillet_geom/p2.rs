@@ -22,6 +22,9 @@
 //! | [`FilletBrep::destroy_geom`]                      | `SmFilletGeom::~SmFilletGeom`                |
 //!
 //! Deviations:
+//! - **A Join's contacts stay on its solver's supports.** Curved contacts use the same
+//!   continuation as the section solve, and planar contacts use the infinite plane.
+//!   Rail ends and mates on that same support use the same evaluation.
 //! - **A rollover's piece ends at a Join on the shared ball (solidcore-native).**
 //!   `CalcRailIntEdgeuse` of a piece of a rollover partway along
 //!   (`FilletGeomType::TangentRollover`), at a Join, takes the other blend's ball there where
@@ -250,7 +253,6 @@ use crate::surface::surface::p2::SurfaceIntersection;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
 use crate::surface::surface::{Surface, SurfaceKind};
-use crate::surface::surface_point_solve::p2::with_out_of_bounds_enabled_in_place;
 use crate::topology::brep_cache::CacheObject;
 use crate::topology::edgeuse::p1::{self as eu1, primary_edgeuse};
 use crate::topology::edgeuse::p3::{
@@ -788,13 +790,22 @@ fn mate_point(
 ) -> Result<Point3> {
     let solver = solvers.solver(RailSolvers::geom_solver(fb, g)?)?;
     if solver.rolled_edges.get(rail).is_some_and(Option::is_some) {
-        let base = solvers
+        let offset = solvers
             .offset_surface(fb, g, rail)?
-            .ok_or_else(|| missing_set_up(OP_RAIL_EU, FilletSetUp::RailOffsetSurface))?
-            .base_surface();
-        return with_out_of_bounds_enabled_in_place(base, || base.evaluate_point(k, uv));
+            .ok_or_else(|| missing_set_up(OP_RAIL_EU, FilletSetUp::RailOffsetSurface))?;
+        return support_foot(k, offset, uv);
     }
     let face = rolled_face_of(fb, solvers, g, rail)?.unwrap_or(face);
+    let support_id = match fb.geom(g)?.off_surfs.get(rail).and_then(Option::as_ref) {
+        Some(offset) => Some(offset.base_id),
+        None => solver.surface(rail)?.map(|slot| slot.surface.base_id),
+    };
+    if support_id == Some(crate::blend::fillet_custom_solver::SurfaceId::Face(face)) {
+        let offset = solvers
+            .offset_surface(fb, g, rail)?
+            .ok_or_else(|| missing_set_up(OP_RAIL_EU, FilletSetUp::RailOffsetSurface))?;
+        return support_foot(k, offset, uv);
+    }
     evaluate_mate(k, target, face, uv)
 }
 
@@ -1402,10 +1413,12 @@ fn point_on_plane_solve(
     Ok((found, tsect))
 }
 
-/// The two contact points in the order of the shared section's vertices. The
-/// continued plane is evaluated beyond the cliff rim, and a curved support keeps
-/// the same extension that its solver used.
-fn cliff_section_feet(
+/// The two contact points in the order of the shared section's vertices, evaluated on
+/// the supports used by the solver. A Join can lie past a curved face's stored domain:
+/// evaluating its original surface there clamps the foot to the old boundary, although
+/// the section was solved on the continuation. Planes continue analytically; other
+/// supports keep the solver's extension, including an offset used as a support itself.
+fn join_section_feet(
     k: &Kernel,
     fs: &FilletSolver,
     tsect: &TsectPnt,
@@ -1413,18 +1426,39 @@ fn cliff_section_feet(
 ) -> Result<[Point3; 2]> {
     let foot = |side: SrfIndex| {
         let offset = solver_surface(fs, side.index(), OP_JOIN)?;
-        let uv = tsect.uv_pos(side);
-        if let SurfaceKind::Plane(plane) = offset.base_surface().kind() {
-            return Ok(plane.evaluate_point(uv));
-        }
-        let support = offset.clone();
-        support.set_offset_distance(0.0);
-        support.evaluate_point(k, uv)
+        support_foot(k, offset, tsect.uv_pos(side))
     };
     Ok([
         foot(srf(first, OP_JOIN)?)?,
         foot(other_srf(first, OP_JOIN)?)?,
     ])
+}
+
+/// A contact on the base of the offset used by the solve. Extrapolating the original
+/// rational patch is not its analytic continuation: outside a circular quarter it can
+/// name a different point at the same parameter. Use the continuation's parameter map.
+fn support_foot(
+    k: &Kernel,
+    offset: &crate::surface::offset_surface::OffsetSurface,
+    uv: Point2,
+) -> Result<Point3> {
+    if let SurfaceKind::Plane(plane) = offset.base_surface().kind() {
+        return Ok(plane.evaluate_point_fast(uv));
+    }
+    let foot = offset.base_point_extending_for_call(k, uv)?;
+    let base = offset.base_surface();
+    let inside = base.natural_uv_domain_with_nurb(k)?.contains_point(uv, 0.0);
+    let clamped_gap = base.evaluate_point(k, uv).map(|p| p.distance(foot));
+    let extrapolated_gap =
+        crate::surface::surface_point_solve::p2::with_out_of_bounds_enabled_in_place(
+            base, || base.evaluate_point(k, uv),
+        ).map(|p| p.distance(foot));
+    #[allow(clippy::print_stderr)] // temporary diagnostic probe
+    eprintln!(
+        "DIAG support-foot kind={} inside_original={inside} offset={} clamped_gap={clamped_gap:?} extrapolated_gap={extrapolated_gap:?}",
+        base.type_string(), offset.offset_distance(),
+    );
+    Ok(foot)
 }
 
 fn check_cliff_section(reference: [Point3; 2], current: [Point3; 2], tol: f64) -> Result<()> {
@@ -1624,11 +1658,10 @@ fn rail_surface_point(
     tsect: &TsectPnt,
 ) -> Result<Point3> {
     let uv = tsect.uv_pos(srf(rail_index, OP_RAIL_EU)?);
-    let base = solvers
+    let offset = solvers
         .offset_surface(fb, g, rail_index)?
-        .ok_or_else(|| missing_set_up(OP_RAIL_EU, FilletSetUp::RailOffsetSurface))?
-        .base_surface();
-    with_out_of_bounds_enabled_in_place(base, || base.evaluate_point(k, uv))
+        .ok_or_else(|| missing_set_up(OP_RAIL_EU, FilletSetUp::RailOffsetSurface))?;
+    support_foot(k, offset, uv)
 }
 
 /// Where a corner's section touches a support ([`corner_section_contact`]).
@@ -6515,6 +6548,31 @@ impl FilletBrep {
                 uv1,
                 &tsect,
             )?;
+            #[allow(clippy::print_stderr)] // temporary diagnostic probe
+            eprintln!(
+                "DIAG join-solve edge={e:?} geom={g:?} found={found} stationwise={stationwise} cliff={at_cliff}"
+            );
+            if found {
+                let fs = solvers.solver(sid)?;
+                for (rail, side) in [(0, SrfIndex::First), (1, SrfIndex::Second)] {
+                    let offset = solver_surface(fs, rail, OP)?;
+                    let base = offset.base_surface();
+                    let at = tsect.uv_pos(side);
+                    let inside = base.natural_uv_domain_with_nurb(k)?.contains_point(at, 0.0);
+                    let old = match base.kind() {
+                        SurfaceKind::Plane(p) => Ok(p.evaluate_point_fast(at)),
+                        _ => base.evaluate_point(k, at),
+                    };
+                    let gap = old.and_then(|p| {
+                        offset.base_point_extending_for_call(k, at).map(|q| p.distance(q))
+                    });
+                    #[allow(clippy::print_stderr)] // temporary diagnostic probe
+                    eprintln!(
+                        "DIAG join-contact edge={e:?} geom={g:?} rail={rail} offset={} inside_original={inside} old_to_continued={gap:?}",
+                        offset.offset_distance(),
+                    );
+                }
+            }
             if !found {
                 if !check_cliff {
                     self.fillet_vertexuse_mut(vu)?.set_tsect_pnt(&tsect);
@@ -6530,7 +6588,7 @@ impl FilletBrep {
             if check_cliff {
                 let fs = solvers.solver(sid)?;
                 let first = self.rail_index_of_vertexuse(g, Some(vu))?;
-                let feet = cliff_section_feet(k, fs, &tsect, first)?;
+                let feet = join_section_feet(k, fs, &tsect, first)?;
                 let tol = fs.approx_tol_3d.max(target.tolerance());
                 let rail_ends = [Some(vu), self.vu_at_rail_end(v, Some(g), Some(vu), None)?];
                 if let Some((reference_ends, reference_tsect, reference, reference_tol)) =
@@ -6594,25 +6652,11 @@ impl FilletBrep {
             if let Some(first) = first {
                 let uv_first = tsect.uv_pos(srf(first, OP)?);
                 let uv_other = tsect.uv_pos(other_srf(first, OP)?);
-                let foot_on_support = |face, uv| -> Result<Point3> {
-                    let surface = face_surface(target, Some(face), OP)?;
-                    // (#32012) a plane's own extent may end at the face's edge (a box's side, a
-                    // face read from a STEP file): a foot past it is on the plane all the same,
-                    // not on that edge
-                    let past_extent = matches!(surface.kind(), SurfaceKind::Plane(_))
-                        && (at_cliff
-                            || !surface
-                                .natural_uv_domain_with_nurb(k)?
-                                .contains_point(uv, 0.0));
-                    if past_extent {
-                        let mut extended = surface.clone_for_evaluation()?;
-                        crate::surface::surface::p3::set_out_of_bounds_enabled(&mut extended, true);
-                        return extended.evaluate_point(k, uv);
-                    }
-                    surface.evaluate_point(k, uv)
-                };
-                let p_first = foot_on_support(first_face, uv_first)?;
-                let p_other = foot_on_support(other_face, uv_other)?;
+                let [p_first, p_other] = join_section_feet(k, fs, &tsect, first)?;
+                #[allow(clippy::print_stderr)] // temporary diagnostic probe
+                eprintln!(
+                    "DIAG join-kept edge={e:?} geom={g:?} first_rail={first} first_face={first_face:?} other_face={other_face:?}"
+                );
                 ends = Some((uv_first, p_first, uv_other, p_other));
             }
         }
@@ -7780,7 +7824,7 @@ mod tests {
                 &TsectPnt::new(),
             )?;
             assert!(found);
-            cliff_section_feet(&k, &fs.solver, &point, usize::from(reversed))
+            join_section_feet(&k, &fs.solver, &point, usize::from(reversed))
         };
         let reference = solve(0.4 * std::f64::consts::SQRT_2, Some(0.25), false)?;
         let exact = [Point3::new(9.75, 0.0, 0.0), Point3::new(10.0, 0.0, 0.25)];
@@ -7796,6 +7840,87 @@ mod tests {
         let [a, mut b] = compatible;
         b.x = f64::NAN;
         assert!(check_cliff_section(reference, [a, b], 1e-7).is_err());
+        Ok(())
+    }
+
+    /// A flange round is a quarter cylinder about Y. A Join's section may end past
+    /// that quarter, while the solver's continuation still lies exactly on the cylinder.
+    /// The larger cylinder below supplies the same rational quarter grid over a half
+    /// turn. Both supports are bounded deliberately, including the plane, so evaluating
+    /// the original faces instead loses the contacts. Reversing the support order must
+    /// reverse only their parameter slots, not the physical section's endpoints.
+    #[test]
+    fn join_contacts_keep_the_curved_continuation_and_the_unbounded_plane() -> Result<()> {
+        use crate::blend::fillet_custom_solver::{OffsetSurface, SurfaceId};
+        use crate::blend::fillet_solver::p1::OffsetSurfaceSlot;
+        use crate::geom::vector2d::Vec2;
+        use crate::surface::offset_surface::SS_UNKNOWN;
+
+        let k = Kernel::default();
+        let frame = Axis2Placement::new(Point3::ZERO, Vec3::X, Vec3::Z);
+        let cylinder = |end| -> Result<Surface> {
+            let mut c = Cone::create_canonical_cylinder(&k, &frame, 7.0)?;
+            c.adjust_step_uv_domain(&k, &Extent2d::from_bounds(0.0, 0.0, end, 13.0))?;
+            Ok(Surface::from(c))
+        };
+        let mut round = cylinder(90.0)?;
+        crate::surface::surface::p3::set_out_of_bounds_enabled(&mut round, false);
+        let whole = cylinder(180.0)?;
+        let domain = round.natural_uv_domain_with_nurb(&k)?;
+        let uv = Point2::new(domain.max().x + 0.125 * domain.size().x, domain.mid().y);
+        assert!(!domain.contains_point(uv, 0.0));
+        assert!(whole.natural_uv_domain_with_nurb(&k)?.contains_point(uv, 0.0));
+        let curved_foot = whole.evaluate_point(&k, uv)?;
+        assert!(
+            (curved_foot.x * curved_foot.x + curved_foot.z * curved_foot.z - 49.0).abs() < 1e-10
+        );
+        assert!(round.evaluate_point(&k, uv)?.distance(curved_foot) > 0.1);
+        let extrapolated =
+            crate::surface::surface_point_solve::p2::with_out_of_bounds_enabled_in_place(
+                &round,
+                || round.evaluate_point(&k, uv),
+            )?;
+        assert!(extrapolated.distance(curved_foot) > 1e-5);
+        let mut plane = Plane::new(
+            Point3::new(0.0, curved_foot.y, 0.0),
+            Vec3::X,
+            Vec3::Z,
+            Vec2::new(1.0, 1.0),
+            &Extent2d::from_bounds(-1.0, -1.0, 1.0, 1.0),
+        );
+        plane.set_out_of_bounds_enabled(false);
+        let plane_uv = Point2::new(2.3, -1.7);
+        let plane_foot = Point3::new(2.3, curved_foot.y, -1.7);
+        assert!(plane.evaluate_point(plane_uv).distance(plane_foot) > 0.1);
+        for reversed in [false, true] {
+            let mut fs = FilletSolver::new(1e-7, 1e-6, 1e-6);
+            let mut point = TsectPnt::new();
+            let mut sides = [
+                (round.clone(), uv, 0.65, SurfaceId::Free(0)),
+                (Surface::from(plane.clone()), plane_uv, 2.8, SurfaceId::Free(1)),
+            ];
+            if reversed {
+                sides.reverse();
+            }
+            for (rail, (surface, at, distance, id)) in sides.into_iter().enumerate() {
+                let mut offset = OffsetSurface::new(&k, distance, surface, id, SS_UNKNOWN)?;
+                offset.set_allow_extension(true);
+                // Make and retain the continuation, as the section solve does.
+                let _centre = offset.surface.evaluate_point_extending(&k, at)?;
+                *point.uv_pos_mut(srf(rail, OP_JOIN)?) = at;
+                fs.set_surface(
+                    rail,
+                    Some(OffsetSurfaceSlot {
+                        key: 0,
+                        surface: offset,
+                    }),
+                )?;
+            }
+            let feet = join_section_feet(&k, &fs, &point, usize::from(reversed))?;
+            for (got, want) in feet.into_iter().zip([curved_foot, plane_foot]) {
+                assert!(got.distance(want) < 1e-9, "{got:?} vs {want:?}");
+            }
+        }
         Ok(())
     }
 

@@ -6025,6 +6025,162 @@ fn a_chamfer_by_sides_keeps_its_sides_along_a_notch_through_a_rounded_rim() {
     assert!(rel(unequal[0], unequal[1]) > 1e-6, "{unequal:?}");
 }
 
+/// A flange extruded along Y, with a rounded rectangular opening in XZ, cut by the two
+/// walls `y = +/-(c + k x)`. The opening's small concave rounds turn from a
+/// flat flange into an upright flange, across the wall. The wall's lean makes the wedge
+/// vary along each round. All dimensions here are independently chosen.
+///
+/// The opening has W = 44, H = 36, R = 5, area A = WH - (4-pi)R^2,
+/// perimeter P = 2(W+H-4R) + 2pi R, and I = integral n_x^2 ds = 2(H-2R)+pi R.
+/// In a 68 by 60 outer rectangle, the remaining area is 2596-25pi. Its symmetry
+/// gives integral x dA = 0, so the input volume is 2c times that area, c = 19.
+///
+/// Take normal offsets r off the flange and d off the wall, k = 1/4, s = sqrt(1+k^2),
+/// t = dk/s. For outline point q with outward normal n and curvature K, the flange
+/// rail's XZ point is q and the wall rail's is q-rn-tX. At chord fraction u their
+/// projection is q-u(rn+tX), with Jacobian (r+t n_x)(1-u r K). The cut's depth along Y
+/// is (1-u)(kr n_x+ds). Integrating u gives 1/2-rK/6. Around the closed outline,
+/// integral n_x ds = integral K n_x ds = 0, integral K ds = -2pi and
+/// integral K n_x^2 ds = -pi: the opening has negative curvature into the material.
+/// Each wall therefore loses exactly
+/// `dsr(P/2+pi r/3) + krt(I/2+pi r/6)`. Here r > |t| and r < R, so the projected
+/// band does not fold. The two bands are disjoint. This is a volume integral of the
+/// chord construction, independent of the kernel's measured output.
+fn chamfers_across_a_rounded_flange(axes: [Vec3; 3], r: f64, d: f64) {
+    use solidcore::blend::fillet_executive::session::FilletSession;
+    use solidcore::blend::fillet_solver::FilletSurfaceGenerator;
+    use solidcore::mass::integrator::properties::brep_volume_default;
+    use solidcore::topology::brep::p2::is_manifold_solid;
+    use solidcore::topology::brep::validation::{check_brep, CheckLevel as KernelCheckLevel};
+    use solidcore::topology::brep::{stitch_and_orient, StitchAndOrientOptions};
+    use solidcore::topology::edgeuse::p1 as eu;
+
+    all_fixes();
+    let tunnel = make_box([-22.0, -55.0, -18.0], [44.0, 110.0, 36.0]).unwrap();
+    let rounds: Vec<_> = [-22.0, 22.0]
+        .into_iter()
+        .flat_map(|x| [-18.0, 18.0].map(|z| edge_at(&tunnel, [x, 0.0, z])))
+        .collect();
+    blend(&tunnel, Blend::Round, &rounds, &[5.0], &[], Corners::Filled).unwrap();
+    let outer = make_box([-34.0, -45.0, -30.0], [68.0, 90.0, 60.0]).unwrap();
+    let flange = solidcore_ops::boolean::boolean(outer, tunnel, solidcore_ops::BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    let outline = [
+        [-40.0, -9.0, -35.0],
+        [40.0, -29.0, -35.0],
+        [40.0, 29.0, -35.0],
+        [-40.0, 9.0, -35.0],
+    ];
+    let profile = [(0, 1), (1, 2), (2, 3), (3, 0)].map(|(a, b)| Curve::Line {
+        start: outline[a],
+        end: outline[b],
+    });
+    let walls = extrude(
+        &profile,
+        [0.0, 0.0, 1.0],
+        70.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let body = solidcore_ops::boolean::boolean(flange, walls, solidcore_ops::BooleanOp::Intersect)
+        .unwrap()
+        .unwrap();
+    let [x, y, z] = axes;
+    body.transform(&[
+        [x.x, x.y, x.z, 0.0],
+        [y.x, y.y, y.z, 0.0],
+        [z.x, z.y, z.z, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+    .unwrap();
+    let (mut k, mut brep) = kernel_copy(&body);
+    let (slope, radius) = (0.25_f64, 5.0);
+    let s = (1.0 + slope * slope).sqrt();
+    let t = d * slope / s;
+    assert!(r > t.abs() && r < radius);
+    let perimeter = 120.0 + 10.0 * PI;
+    let normal_square = 52.0 + 5.0 * PI;
+    let cut = d * s * r * (perimeter / 2.0 + PI * r / 3.0)
+        + slope * r * t * (normal_square / 2.0 + PI * r / 6.0);
+    let mut expected = 38.0 * (2596.0 - 25.0 * PI);
+    let before = brep_volume_default(&k, &mut brep, 1e-9).unwrap();
+    assert!(rel(before, expected) < 1e-8, "input: {before} vs {expected}");
+    for hand in [-1.0, 1.0] {
+        let mut picked = Vec::new();
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        for id in brep.edge_list().to_vec() {
+            let edge = brep.edge(id).unwrap();
+            let p = edge
+                .curve
+                .as_ref()
+                .unwrap()
+                .evaluate_point(&k, edge.interval.evaluate(0.5))
+                .unwrap();
+            if p.dot(x).abs() > 23.0
+                || p.dot(z).abs() > 19.0
+                || (p.dot(y) - hand * (19.0 + slope * p.dot(x))).abs() > 1e-6
+            {
+                continue;
+            }
+            let u = edge::blend_edgeuse(&k, &mut brep, id).unwrap().unwrap();
+            let face = eu::face(&brep, u).unwrap().unwrap();
+            let wall_first = match brep.face(face).unwrap().surface.as_ref().unwrap().kind() {
+                SurfaceKind::Plane(plane) => plane.evaluate_normal().dot(y).abs() > 0.9,
+                _ => false,
+            };
+            picked.push(id);
+            first.push(if wall_first { d } else { r });
+            second.push(if wall_first { r } else { d });
+        }
+        assert_eq!(picked.len(), 8, "one wall's four lines and four rounds");
+        {
+            let mut session = FilletSession::new(&mut k, &mut brep).unwrap();
+            session
+                .prepare_per_edge_two_offsets(
+                    &k,
+                    &picked,
+                    &first,
+                    &second,
+                    &[FilletSurfaceGenerator::Linear],
+                )
+                .unwrap();
+            session.do_fillet(&mut k).unwrap();
+        }
+        stitch_and_orient(&mut k, &mut brep, &StitchAndOrientOptions::default()).unwrap();
+        brep.refresh_cached_topology();
+        assert!(is_manifold_solid(&brep).unwrap());
+        let check = check_brep(&mut k, &mut brep, KernelCheckLevel::Level2).unwrap();
+        assert!(check.lines().is_empty(), "hand {hand}: {:?}", check.lines());
+        expected -= cut;
+        let measured = brep_volume_default(&k, &mut brep, 1e-9).unwrap();
+        assert!(
+            rel(measured, expected) < 1e-8,
+            "hand {hand}: {measured} vs {expected}"
+        );
+    }
+}
+
+#[test]
+fn unequal_chamfers_across_a_small_flange_round_keep_the_join_contacts() {
+    chamfers_across_a_rounded_flange([Vec3::X, Vec3::Y, Vec3::Z], 0.7, 2.6);
+    chamfers_across_a_rounded_flange([Vec3::X, Vec3::Y, Vec3::Z], 2.6, 0.7);
+    // A smaller ratio's band stays the same, alongside the affected case.
+    chamfers_across_a_rounded_flange([Vec3::X, Vec3::Y, Vec3::Z], 0.85, 2.45);
+}
+
+#[test]
+fn unequal_chamfers_across_a_small_flange_round_keep_contacts_when_turned_or_mirrored() {
+    for axes in [[Vec3::X, -Vec3::Y, Vec3::Z], [Vec3::X, Vec3::Z, -Vec3::Y]] {
+        chamfers_across_a_rounded_flange(axes, 0.7, 2.6);
+        chamfers_across_a_rounded_flange(axes, 2.6, 0.7);
+        chamfers_across_a_rounded_flange(axes, 0.85, 2.45);
+    }
+}
+
 /// The chamfers by sides and the variable rounds take the contract in their `_with` forms: on
 /// the block, whose results are valid solids facing out, [`Contract::Proved`] builds the body
 /// [`Contract::Closed`] does (the plain call's), each of the six calls.

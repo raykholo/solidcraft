@@ -1,0 +1,1 @@
+blend: rail ends, mates and joins recover solved contacts on the solver's continued supports instead of clamping or extrapolating the original curved patch (#43086)

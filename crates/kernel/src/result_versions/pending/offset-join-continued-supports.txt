@@ -1,0 +1,1 @@
+offset: restored blends recover rail ends, mates and joins on the solver's continued supports instead of clamping or extrapolating the original curved patch (#43086)
