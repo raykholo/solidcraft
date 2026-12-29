@@ -1,0 +1,5 @@
+solidcore-kernel strip
+solidcore-kernel kernel::tests
+solidcore-ops session::tests
+solidcore-ops coincident
+solidcore-ops coplanar
