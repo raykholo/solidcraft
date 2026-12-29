@@ -22,6 +22,7 @@ use std::path::Path;
 
 use cad_values::Vec3;
 use serde_json::{Value, json};
+use solidcraft_doc::annotations::{ModelControls, PlaneSource};
 use solidcraft_doc::config::Column;
 use solidcraft_doc::metadata::{DESCRIPTION, FINISH, MATERIAL, PART_NUMBER, PART_NUMBER_EXPRESSION, REVISION};
 use solidcraft_doc::{DesignLink, Document, FeatureKind, Metadata, ModelBody, ModelState, PlaneRef};
@@ -234,6 +235,11 @@ fn prune_params(doc: &mut Document) {
             });
         }
         used.extend(doc.occurrences.iter().flat_map(|o| &o.expressed_moves).flat_map(|m| m.exprs()).flat_map(|(_, e)| references(e)));
+        for plane in &doc.annotations.planes {
+            if let PlaneSource::Plane { plane } = &plane.on {
+                used.extend(solidcraft_doc::plane_expressions(plane).iter().flat_map(|e| references(e)));
+            }
+        }
         // A quantity and a built part number name parameters too.
         for m in std::iter::once(&doc.metadata).chain(doc.components.iter().map(|c| &c.metadata)) {
             used.extend(m.bom_quantity().into_iter().flat_map(references));
@@ -1047,6 +1053,210 @@ fn scope(s: &Session, comp: u64, cmd: &str) -> Result<Scope> {
     Ok(Scope { comp, name, subtree, children, own, inner, inside, carried, pulled, bodies, owners, occurrences, along, along_bodies, stay })
 }
 
+/// Motion of a stored design-frame point when its component becomes part of the extracted file.
+/// An explicit reference follows its own placement; a note follows its component's first one.
+fn part_motion(source: &Document, part: &Document, sc: &Scope, component: u64, path: &[u64]) -> Result<solidcraft_doc::Mat> {
+    let was = source.path_transform(component, path).unwrap_or_else(|| source.component_transform(component));
+    let mut path = path.to_vec();
+    local_path(&mut path, &sc.own);
+    let component = if component == sc.comp { 0 } else { component };
+    let now = part.path_transform(component, &path).unwrap_or_else(|| part.component_transform(component));
+    let inverse = solidcraft_doc::mat_inverse(&was).ok_or_else(|| bad(CMD, "an annotation's component frame cannot be inverted"))?;
+    Ok(solidcraft_doc::mat_mul(&now, &inverse))
+}
+
+/// Rebase paths inside a component-local plane without moving its local geometry.
+fn part_plane_paths(plane: &mut PlaneRef, sc: &Scope, depth: usize) -> Result<()> {
+    if depth > 64 {
+        return Err(bad(CMD, "annotation plane reference nesting exceeds 64"));
+    }
+    match plane {
+        PlaneRef::Datum { datum } => local_path(&mut datum.path, &sc.own),
+        PlaneRef::Face { anchor: Some(anchor), .. } => {
+            if anchor.component == sc.comp {
+                anchor.component = 0;
+            }
+            local_path(&mut anchor.path, &sc.own);
+            local_path(&mut anchor.author_path, &sc.own);
+        }
+        PlaneRef::Offset { base, .. } | PlaneRef::Flipped { base, .. } => part_plane_paths(base, sc, depth + 1)?,
+        PlaneRef::ThroughPoint { base, point } => {
+            part_plane_paths(base, sc, depth + 1)?;
+            part_geo_paths(point, sc, depth + 1)?;
+        }
+        PlaneRef::AtAngle { base, line, pivot, .. } => {
+            part_plane_paths(base, sc, depth + 1)?;
+            for reference in [line, pivot].into_iter().flatten() {
+                part_geo_paths(reference, sc, depth + 1)?;
+            }
+        }
+        _ => {
+            for reference in plane.refs_mut() {
+                part_geo_paths(reference, sc, depth + 1)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn part_geo_paths(reference: &mut solidcraft_doc::construct::GeoRef, sc: &Scope, depth: usize) -> Result<()> {
+    use solidcraft_doc::construct::GeoRef;
+    if depth > 64 {
+        return Err(bad(CMD, "annotation geometry reference nesting exceeds 64"));
+    }
+    match reference {
+        GeoRef::Datum { datum } => local_path(&mut datum.path, &sc.own),
+        GeoRef::PlacedEdge { path, author_path, .. } => {
+            local_path(path, &sc.own);
+            local_path(author_path, &sc.own);
+        }
+        GeoRef::Plane { plane } => part_plane_paths(plane, sc, depth + 1)?,
+        GeoRef::Snap { of, .. } => part_geo_paths(of, sc, depth + 1)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Keep the part's annotations in its own file, with the same ids and component-local layout.
+/// Only picked points and cached face planes are in the old design's frame.
+fn take_part_annotations(source: &Document, part: &mut Document, sc: &Scope) -> Result<()> {
+    let goes = |component: u64| sc.subtree.contains(&component) || sc.along.contains(&component);
+    let to_root = |component| if component == sc.comp { 0 } else { component };
+    let body_goes = |body: &str| sc.bodies.contains(body) || sc.along_bodies.contains(body);
+    let mut annotations = source.annotations.clone();
+    annotations.standards = annotations.standards.into_iter().filter(|(c, _)| goes(*c)).map(|(c, s)| (to_root(c), s)).collect();
+    annotations.planes.retain(|p| goes(p.component));
+    let controls = |controls: &mut ModelControls| -> Result<bool> {
+        match controls {
+            ModelControls::Face { face, at } => {
+                if !body_goes(&face.body) {
+                    return Ok(false);
+                }
+                let owner = source.body_component(&face.body, face.origin_feature);
+                *at = solidcraft_doc::apply_point(&part_motion(source, part, sc, owner, &face.path)?, *at);
+                local_path(&mut face.path, &sc.own);
+            }
+            ModelControls::Edge { edge, .. } => {
+                if !body_goes(&edge.body) {
+                    return Ok(false);
+                }
+                local_path(&mut edge.path, &sc.own);
+            }
+            ModelControls::Dimension { .. } => {}
+        }
+        Ok(true)
+    };
+    let mut kept = Vec::new();
+    for mut plane in annotations.planes {
+        match &mut plane.on {
+            PlaneSource::Face { face, plane: cached, .. } => {
+                if !body_goes(&face.body) {
+                    continue;
+                }
+                let owner = source.body_component(&face.body, face.origin_feature);
+                let motion = part_motion(source, part, sc, owner, &face.path)?;
+                *cached = solidcraft_doc::map_plane(&motion, cached).ok_or_else(|| bad(CMD, "an annotation's face plane cannot be transformed"))?;
+                local_path(&mut face.path, &sc.own);
+            }
+            PlaneSource::Plane { plane } => part_plane_paths(plane, sc, 0)?,
+        }
+        let mut datums = Vec::new();
+        for mut datum in plane.datums {
+            if controls(&mut datum.controls)? {
+                datums.push(datum);
+            }
+        }
+        plane.datums = datums;
+        let mut frames = Vec::new();
+        for mut frame in plane.frames {
+            if controls(&mut frame.controls)? {
+                frames.push(frame);
+            }
+        }
+        plane.frames = frames;
+        for link in &mut plane.sketch.links {
+            if let Some(placement) = &mut link.placement {
+                local_path(&mut placement.source, &sc.own);
+                local_path(&mut placement.author, &sc.own);
+            }
+            if let solidcraft_sketch::LinkSource::ViewEdge { path, .. } = &mut link.source {
+                local_path(path, &sc.own);
+            }
+        }
+        plane.component = to_root(plane.component);
+        kept.push(plane);
+    }
+    annotations.planes = kept;
+    let mut notes = Vec::new();
+    for note in source.notes.iter().filter(|n| goes(n.component)) {
+        let mut note = note.clone();
+        note.anchor = solidcraft_doc::apply_point(&part_motion(source, part, sc, note.component, &[])?, note.anchor);
+        note.component = to_root(note.component);
+        note.plane = note.plane.filter(|id| annotations.plane(*id).is_some());
+        notes.push(note);
+    }
+    part.annotations = annotations;
+    part.notes = notes;
+    Ok(())
+}
+
+/// Named selections have no owner. Keep their items that name objects in the extracted file,
+/// translating world body names through their definition and placement identities.
+fn take_part_selections(source: &Session, part: &mut Session, sc: &Scope) -> Result<()> {
+    if source.doc.named_selections.is_empty() {
+        return Ok(());
+    }
+    let old = source.doc.body_frames_with_source(&source.model.state());
+    let now = part.doc.body_frames_with_source(&part.model.state());
+    let mut selections = source.doc.named_selections.clone();
+    for selection in &mut selections {
+        let mut kept = Vec::new();
+        for item in &selection.items {
+            let mut item = item.clone();
+            match item.get("type").and_then(Value::as_str).unwrap_or_default() {
+                "body" | "face" | "edge" | "vertex" => {
+                    let key = if item["type"] == "body" { "name" } else { "body" };
+                    let Some((_, definition, _, path, was)) = old.iter().find(|(name, ..)| Some(name.as_str()) == item[key].as_str()) else {
+                        continue;
+                    };
+                    let mut path = path.clone();
+                    local_path(&mut path, &sc.own);
+                    let Some((name, _, _, _, at)) = now.iter().find(|(_, body, _, p, _)| body == definition && *p == path) else { continue };
+                    if let Some(point) = item.get("point").and_then(|v| serde_json::from_value::<Vec3>(v.clone()).ok()) {
+                        let inverse = solidcraft_doc::mat_inverse(was).ok_or_else(|| bad(CMD, "a selection's body frame cannot be inverted"))?;
+                        let motion = solidcraft_doc::mat_mul(at, &inverse);
+                        item["point"] = serde_json::to_value(solidcraft_doc::apply_point(&motion, point))?;
+                    }
+                    item[key] = Value::String(name.clone());
+                }
+                "feature" if item["id"].as_u64().is_some_and(|id| sc.inside.contains(&id) || sc.carried.contains(&id)) => {}
+                "plane" | "axis" | "construction_point" => {
+                    let feature = item["feature"].as_u64().or_else(|| {
+                        source.doc.features.iter().find(|f| Some(f.name.as_str()) == item["name"].as_str()).map(|f| f.id)
+                    });
+                    if !feature.is_some_and(|id| sc.inside.contains(&id) || sc.carried.contains(&id)) {
+                        continue;
+                    }
+                }
+                "occurrence" => {
+                    let Some(mut path) = item.get("path").and_then(|v| serde_json::from_value::<Vec<u64>>(v.clone()).ok()) else { continue };
+                    local_path(&mut path, &sc.own);
+                    if path.is_empty() || part.doc.path_placement(&path).is_none() {
+                        continue;
+                    }
+                    item["path"] = json!(path);
+                }
+                _ => continue,
+            }
+            kept.push(item);
+        }
+        selection.items = kept;
+    }
+    selections.retain(|selection| !selection.items.is_empty());
+    part.doc_mut().named_selections = selections;
+    Ok(())
+}
+
 /// The design `sc` makes on its own, called `stem`, evaluated and checked to build the bodies it
 /// has here, with notes on what stays behind and where its link belongs in the original timeline.
 fn part_design(s: &Session, sc: &Scope, stem: &str, cmd: &str) -> Result<(Session, Vec<String>, usize)> {
@@ -1215,6 +1425,7 @@ fn part_design(s: &Session, sc: &Scope, stem: &str, cmd: &str) -> Result<(Sessio
     scope.assembly.exploded.retain(|v| v.moves.iter().all(|(o, _)| mapped(o)));
     let (mut notices, joints) =
         super::super::component_clone_assembly::clone_assembly_with_joint_ids(&mut part, &scope, &sc.occurrences, &features, &body_map)?;
+    take_part_annotations(source, &mut part, sc)?;
     // Extracted joints receive new ids. References to joints outside the extracted part go away.
     for group in &mut part.timeline_groups {
         group.joints = group.joints.iter().filter_map(|id| joints.get(id).copied()).collect();
@@ -1310,6 +1521,7 @@ fn part_design(s: &Session, sc: &Scope, stem: &str, cmd: &str) -> Result<(Sessio
             names(sc.stay.iter().collect())
         ));
     }
+    take_part_selections(s, &mut part, sc)?;
     Ok((part, notices, at))
 }
 
@@ -2446,6 +2658,159 @@ mod tests {
                 (b.name.clone(), [c.x, c.y, c.z].map(|v| (v * 1000.0).round() as i64))
             })
             .collect()
+    }
+
+    #[test]
+    fn extract_keeps_annotations_and_selections_in_the_parts_frame() {
+        // Lid: [0,30] x [0,20] x [0,8], volume 30*20*8 = 4800 mm³.
+        // The top pick is (25,5,8); its edge pick is (15,0,8). A quarter turn about Z
+        // followed by (60,40,0) sends them to (55,65,8) and (60,55,8).
+        // The unmoved case protects the component-local planes and layout that already worked.
+        let cases = [
+            ("translated", [[1, 0, 0, 100], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], [125, 5, 8], [115, 0, 8]),
+            ("turned", [[0, -1, 0, 60], [1, 0, 0, 40], [0, 0, 1, 0], [0, 0, 0, 1]], [55, 65, 8], [60, 55, 8]),
+            ("unmoved", [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], [25, 5, 8], [15, 0, 8]),
+        ];
+        for (case, matrix, pick, edge) in cases {
+            let dir = folder(&format!("annotations-{case}"));
+            let file = dir.join("lid.sc");
+            let mut s = Session::default();
+            let made = run(&mut s, "component.create", json!({"name": "Lid", "parent": 0, "grounded": false}));
+            let component = made["component"].as_u64().unwrap_or_else(|| panic!("{case}: {made}"));
+            run(&mut s, "solid.box", json!({"length": 30, "width": 20, "height": 8, "operation": "new", "body_name": "LidBody"}));
+            run(&mut s, "component.activate", json!({"component": 0}));
+            run(&mut s, "occurrence.move", json!({"occurrence": made["occurrence"], "matrix": matrix}));
+            run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "operation": "new", "body_name": "Base"}));
+            run(&mut s, "annotation.standard", json!({"component": 0, "standard": "iso"}));
+            run(&mut s, "annotation.standard", json!({"component": component, "standard": "asme"}));
+            let front = run(&mut s, "annotation.plane.add", json!({"component": component, "name": "Lid front", "on": {"view": "front"}}));
+            let front = front["plane"].as_u64().unwrap_or_else(|| panic!("{case}: {front}"));
+            run(&mut s, "parameters.add", json!({"name": "annotation_offset", "expression": "2 mm"}));
+            // A plane can be the only reader of an offset expression; its parameter must travel too.
+            let plane = s.doc_mut().annotations.plane_mut(front).unwrap_or_else(|| panic!("{case}: no front plane"));
+            let PlaneSource::Plane { plane: base } = &plane.on else { panic!("{case}: expected a view plane") };
+            let on = PlaneSource::Plane {
+                plane: PlaneRef::Offset { base: Box::new(base.clone()), distance: solidcraft_doc::expr::Expr::new("annotation_offset") },
+            };
+            plane.on = on;
+            run(&mut s, "annotation.datum.add", json!({"plane": front, "controls": {"face": pick}, "at": [30, 20], "letters": "A"}));
+            run(&mut s, "annotation.datum.add", json!({"plane": front, "controls": {"edge": {"edge": edge}}, "at": [35, 20], "letters": "C"}));
+            run(
+                &mut s,
+                "annotation.frame.add",
+                json!({"plane": front, "controls": {"face": pick}, "at": [40, 20], "characteristic": "flatness", "tolerance_mm": 0.05}),
+            );
+            let top = run(&mut s, "annotation.plane.add", json!({"component": component, "name": "Lid top", "on": {"face": pick}, "offset_mm": 2}));
+            let top = top["plane"].as_u64().unwrap_or_else(|| panic!("{case}: {top}"));
+            run(&mut s, "note.add", json!({"plane": front, "anchor": pick, "text": "Deburr", "color": "green"}));
+            run(&mut s, "note.add", json!({"component": component, "anchor": pick, "text": "Lid, no plane"}));
+            let assembly = run(&mut s, "annotation.plane.add", json!({"component": 0, "name": "Assembly front", "on": {"view": "front"}}));
+            run(
+                &mut s,
+                "annotation.datum.add",
+                json!({"plane": assembly["plane"], "controls": {"face": [5, 5, 10]}, "at": [30, 20], "letters": "B"}),
+            );
+            run(&mut s, "note.add", json!({"plane": assembly["plane"], "anchor": [5, 5, 10], "text": "Assembly only"}));
+            let lid_pick = json!({"type": "face", "body": "LidBody", "point": pick});
+            let base_pick = json!({"type": "face", "body": "Base", "point": [5, 5, 10]});
+            run(&mut s, "named_selection.save", json!({"name": "Top of lid", "items": [lid_pick.clone()]}));
+            run(&mut s, "named_selection.save", json!({"name": "Top of base", "items": [base_pick.clone()]}));
+            run(&mut s, "named_selection.save", json!({"name": "Both tops", "items": [lid_pick, base_pick]}));
+            let original = s.doc.annotations.clone();
+            let original_notes = s.doc.notes.clone();
+            let original_selections = s.doc.named_selections.clone();
+            let reply = run(&mut s, "component.extract", json!({"component": component, "path": file}));
+            assert_eq!(reply["warnings"], json!([]), "{case}: {reply}");
+            assert_eq!(s.doc.annotations, original, "{case}: the assembly's records stay here");
+            assert_eq!(s.doc.notes, original_notes, "{case}: the assembly's notes stay here");
+            assert_eq!(s.doc.named_selections, original_selections, "{case}: the assembly's selections stay here");
+
+            let mut part = Session::default();
+            run(&mut part, "doc.open", json!({"path": file}));
+            assert!(part.doc.components.is_empty(), "{case}");
+            let planes = &part.doc.annotations.planes;
+            assert_eq!(planes.len(), 2, "{case}: {planes:?}");
+            assert!(planes.iter().all(|p| p.component == 0), "{case}: {planes:?}");
+            assert_eq!((planes[0].id, planes[1].id), (front, top), "{case}");
+            assert_eq!(planes[0].on, original.planes[0].on, "{case}: a view plane is component-local");
+            assert!(part.doc.params.iter().any(|p| p.name == "annotation_offset"), "{case}: the plane keeps its parameter");
+            assert_eq!(planes[0].datums[0].at, [30.0, 20.0], "{case}: layout is plane-local");
+            for controls in planes[0].datums.iter().map(|d| &d.controls).chain(planes[0].frames.iter().map(|f| &f.controls)) {
+                match controls {
+                    ModelControls::Face { face, at } => {
+                        assert!(face.path.is_empty(), "{case}: {face:?}");
+                        assert!(at.dist(Vec3::new(25.0, 5.0, 8.0)) < 1e-9, "{case}: {at:?}");
+                    }
+                    ModelControls::Edge { edge, .. } => assert!(edge.path.is_empty(), "{case}: {edge:?}"),
+                    ModelControls::Dimension { .. } => panic!("{case}: unexpected dimension"),
+                }
+            }
+            let PlaneSource::Face { face, plane, offset_mm } = &planes[1].on else { panic!("{case}: missing face plane") };
+            assert!(face.path.is_empty(), "{case}: {face:?}");
+            assert!((plane.origin.z - 8.0).abs() < 1e-9 && plane.origin.x < 30.0, "{case}: {plane:?}");
+            assert_eq!(*offset_mm, 2.0, "{case}");
+            assert_eq!(part.doc.annotations.standards, BTreeMap::from([(0, original.standards[&component])]), "{case}");
+            assert_eq!(part.doc.notes.len(), 2, "{case}");
+            for (note, original) in part.doc.notes.iter().zip(&original_notes) {
+                assert_eq!((note.id, note.plane, note.color, note.hidden), (original.id, original.plane, original.color, original.hidden), "{case}");
+                assert_eq!(note.component, 0, "{case}");
+                assert!(note.anchor.dist(Vec3::new(25.0, 5.0, 8.0)) < 1e-9, "{case}: {note:?}");
+            }
+            let listed = run(&mut part, "annotation.list", json!({}));
+            let items = listed["items"].as_array().unwrap_or_else(|| panic!("{case}: {listed}"));
+            assert_eq!(items.len(), 3, "{case}: {listed}");
+            assert!(items.iter().all(|item| item["status"] == "ok"), "{case}: {listed}");
+            let check = run(&mut part, "annotation.check", json!({}));
+            assert_eq!(check["findings"], json!([]), "{case}: {check}");
+            assert_eq!(part.doc.named_selections.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Top of lid", "Both tops"], "{case}");
+            assert_eq!(part.doc.named_selections[0].items[0]["made_by"], original_selections[0].items[0]["made_by"], "{case}");
+            assert_eq!(part.doc.named_selections[0].items[0]["name"], original_selections[0].items[0]["name"], "{case}");
+            for name in ["Top of lid", "Both tops"] {
+                let applied = run(&mut part, "named_selection.apply", json!({"selection": name}));
+                assert_eq!((applied["selected"].as_u64(), applied["skipped"].as_u64()), (Some(1), Some(0)), "{case}: {applied}");
+                let crate::Sel::Face { point, .. } = &part.selection[0] else { panic!("{case}: expected a face") };
+                assert!(point.dist(Vec3::new(25.0, 5.0, 8.0)) < 1e-9, "{case}: {point:?}");
+            }
+            assert_eq!(shapes(&part), [[4800, 1500, 1000, 400]], "{case}: the same box at its own origin");
+        }
+    }
+
+    #[test]
+    fn extract_keeps_annotation_owners_and_selection_paths_inside_a_subassembly() {
+        // A 30*20*8 = 4800 mm³ lid sits 40 mm along Y inside a holder placed 100 mm along X.
+        // Removing the holder's placement takes (125,45,8) to (25,45,8), retaining the lid's Y offset.
+        let mut s = Session::default();
+        let holder = run(&mut s, "component.create", json!({"name": "Holder", "parent": 0, "grounded": false}));
+        let holder_id = holder["component"].as_u64().unwrap();
+        let lid = run(&mut s, "component.create", json!({"name": "Lid", "parent": holder_id, "grounded": false}));
+        let lid_id = lid["component"].as_u64().unwrap();
+        let body = run(&mut s, "solid.box", json!({"length": 30, "width": 20, "height": 8, "body_name": "LidBody"}));
+        run(&mut s, "component.activate", json!({"component": 0}));
+        run(&mut s, "occurrence.move", json!({"occurrence": lid["occurrence"], "translate": [0, 40, 0]}));
+        run(&mut s, "occurrence.move", json!({"occurrence": holder["occurrence"], "translate": [100, 0, 0]}));
+        let front = run(&mut s, "annotation.plane.add", json!({"component": lid_id, "name": "Lid front", "on": {"view": "front"}}));
+        run(&mut s, "annotation.datum.add", json!({"plane": front["plane"], "controls": {"face": [125, 45, 8]}, "at": [30, 20], "letters": "A"}));
+        run(&mut s, "note.add", json!({"component": lid_id, "anchor": [125, 45, 8], "text": "Inside the holder"}));
+        run(
+            &mut s,
+            "named_selection.save",
+            json!({"name": "Lid objects", "items": [
+                {"type": "face", "body": "LidBody", "point": [125, 45, 8]},
+                {"type": "occurrence", "path": [holder["occurrence"], lid["occurrence"]]},
+                {"type": "feature", "id": body["feature"]}
+            ]}),
+        );
+        let scope = scope(&s, holder_id, CMD).unwrap();
+        let (mut part, _, _) = part_design(&s, &scope, "holder", CMD).unwrap();
+        assert_eq!(part.doc.annotations.planes[0].component, lid_id);
+        let ModelControls::Face { face, at } = &part.doc.annotations.planes[0].datums[0].controls else { panic!("expected a face") };
+        assert_eq!(face.path, [lid["occurrence"].as_u64().unwrap()]);
+        assert!(at.dist(Vec3::new(25.0, 45.0, 8.0)) < 1e-9, "{at:?}");
+        assert_eq!(part.doc.notes[0].component, lid_id);
+        assert!(part.doc.notes[0].anchor.dist(Vec3::new(25.0, 45.0, 8.0)) < 1e-9);
+        let applied = run(&mut part, "named_selection.apply", json!({"selection": "Lid objects"}));
+        assert_eq!((applied["selected"].as_u64(), applied["skipped"].as_u64()), (Some(3), Some(0)), "{applied}");
+        assert_eq!(shapes(&part), [[4800, 1500, 5000, 400]]);
     }
 
     /// Where the bodies are, whatever they are called: volumes to the mm³ and centres to 0.01 mm,
