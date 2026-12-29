@@ -1762,6 +1762,26 @@ impl FilletBrep {
                 .point;
             let mut dir = filleted_pnt - other_pnt;
             let skip_two_pnts_intersection = true;
+            eprintln!(
+                "DIAG triple-pair v={v:?} edge={curr_edge:?} start={other_pnt:?} toward={filleted_pnt:?} tol={approx_tol}"
+            );
+            for (name, surface) in [("first", fillet_surface1), ("second", fillet_surface2)] {
+                eprintln!(
+                    "DIAG triple-surface {name} kind={} domain={:?}",
+                    surface.type_string(),
+                    surface.natural_uv_domain_with_nurb(k),
+                );
+                if let Ok(domain) = surface.natural_uv_domain_with_nurb(k) {
+                    for u in [domain.u_min(), domain.u_max()] {
+                        for w in [domain.v_min(), domain.v_max()] {
+                            eprintln!(
+                                "DIAG triple-surface-corner {name} uv={u},{w} point={:?}",
+                                surface.evaluate_point(k, Point2::new(u, w)),
+                            );
+                        }
+                    }
+                }
+            }
 
             let result = srf_srf_intersection(
                 k,
@@ -1777,6 +1797,9 @@ impl FilletBrep {
                 skip_two_pnts_intersection,
                 None,
             );
+            if let Err(error) = &result {
+                eprintln!("DIAG triple-pair-failed edge={curr_edge:?} cause={error:?}");
+            }
             let (mut new_3d_curve, uv_curve1, uv_curve2) = match result {
                 Ok(SrfSrfCurves {
                     curve_3d: Some(c),
@@ -1798,6 +1821,9 @@ impl FilletBrep {
             // upstream reverses the stored objects in place)
             let crv_ivl = new_3d_curve.natural_interval();
             let (mut ivl, pnt1, pnt2) = curve_ends(k, &new_3d_curve)?;
+            eprintln!(
+                "DIAG triple-curve edge={curr_edge:?} interval={crv_ivl:?} ends={pnt1:?},{pnt2:?}"
+            );
             let near_start = other_pnt.distance(pnt1) < other_pnt.distance(pnt2);
             let reverse_curves = if edge::vertex(self.brep(), curr_edge)? == Some(v) {
                 near_start
@@ -1869,6 +1895,18 @@ impl FilletBrep {
                 analytic_handles: [handle(2, ivl1), handle(3, ivl2)],
             },
         )?;
+        eprintln!(
+            "DIAG triple-crossings v={v:?} count={} edges={curve1:?},{curve2:?}",
+            solutions.len(),
+        );
+        for solution in solutions.as_slice() {
+            k.check_cancelled(OP_INT2)?;
+            eprintln!(
+                "DIAG triple-crossing parameters={:?} point={:?}",
+                solution.start.parameters,
+                solution.start.parameters.first().map(|&t| c1.evaluate_point(k, t)),
+            );
+        }
         // (one crossing exactly: `get(0)` is `None` only for none)
         let sol = match solutions.get(0) {
             Some(sol) if solutions.len() == 1 => sol,

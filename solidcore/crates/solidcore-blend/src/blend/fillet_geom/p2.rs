@@ -4831,6 +4831,9 @@ impl FilletBrep {
         // the vertex uses' points are written in place, also on a failure
         self.fillet_vertexuse_mut(vu1)?.set_tsect_pnt(&tsect1);
         self.fillet_vertexuse_mut(vu2)?.set_tsect_pnt(&tsect2);
+        eprintln!(
+            "DIAG rail-rail v={v:?} face={face:?} guess={uv_guess:?} result={found:?}"
+        );
         let found = found?;
         if !found {
             self.fillet_vertex_mut(v)?
@@ -4847,6 +4850,7 @@ impl FilletBrep {
         // Save the SolutionPoints
         let uv_pt = tsect1.uv_pos(srf(rail_index1, OP)?);
         let pnt = face_surface(target, face, OP)?.evaluate_point(k, uv_pt)?;
+        eprintln!("DIAG rail-rail-point v={v:?} point={pnt:?}");
         self.set_processed(v, uv_pt, pnt)?;
 
         // Calculate Mate if needed

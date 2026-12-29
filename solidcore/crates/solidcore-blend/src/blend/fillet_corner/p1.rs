@@ -1678,6 +1678,7 @@ impl FilletCorner {
                 }
                 // the calculator's error is kept as the cause (#13790)
                 Err(e) => {
+                    eprintln!("DIAG vertex-failed fv={fv:?} cause={e:?}");
                     return Err(Failure::new(
                         OP_VERT_GEOM,
                         BlendFailure::CornerPatchNotMade(

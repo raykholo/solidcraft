@@ -5305,3 +5305,114 @@ fn facet_chamfer_without_all_picked_corner_matches_mitre_on_boss_rim_and_roof() 
         "roof facet vol {rvol_f} vs mitre {rvol_m}"
     );
 }
+
+/// Diagnostic reproduction of the plate's mixed corner beside its round lobe.
+/// In the xz section, `s = sqrt(176)` and `alpha = pi + acos(5/6)`. The union's area is
+/// `1936 + 288 alpha - 10 s`, extruded 8: 23014.3290328 mm^3.
+/// At a cap's inward offset `t` the section has radius `24-t`, left side `x=-20+t`,
+/// bottom `z=-44+t`, and area `A(t)=(44-2t)(44-t) + ((24-t)^2 alpha_t
+/// - (20-t) sqrt(176-8t))/2`, `alpha_t=pi+acos((20-t)/(24-t))`.
+/// The side-only bevel volume is `(8-2d) A(0) + 2 integral_0^d A(t) dt`.
+/// Nine-edge success is checked for closure, without using another kernel's volume.
+#[test]
+#[allow(clippy::too_many_lines)] // one diagnostic construction, with both orientations
+fn a_lobed_plate_s_mixed_chamfer_corner_diagnosis() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    use solidcore_ops::make_cylinder;
+
+    all_fixes();
+    let s = 176.0_f64.sqrt();
+    let area = 1936.0 + 288.0 * (std::f64::consts::PI + (5.0_f64 / 6.0).acos()) - 10.0 * s;
+    // A primitive after substituting r=24-t, s_r=sqrt(8r-16).
+    let primitive = |r: f64| {
+        let sr = (8.0 * r - 16.0).sqrt();
+        let alpha = std::f64::consts::PI + (1.0 - 4.0 / r).acos();
+        2.0 * r * r * r / 3.0 + 18.0 * r * r - 80.0 * r + r * r * r * alpha / 6.0
+            - sr.powi(5) / 384.0 + sr.powi(3) / 9.0 + 2.0 * sr / 3.0
+    };
+    let mut failures = Vec::new();
+    for mirrored in [false, true] {
+        let plate = make_box([-20.0, 22.0, -44.0], [44.0, 8.0, 44.0])
+            .unwrap_or_else(|e| panic!("mirror {mirrored}, plate: {e:?}"));
+        let disc = make_cylinder([0.0, 0.0, -4.0], 24.0, 8.0)
+            .unwrap_or_else(|e| panic!("mirror {mirrored}, disc: {e:?}"));
+        disc.transform(&[
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 26.0, 0.0, 1.0],
+        ])
+        .unwrap_or_else(|e| panic!("mirror {mirrored}, turn disc: {e:?}"));
+        let part = boolean(plate, disc, BooleanOp::Union)
+            .unwrap_or_else(|e| panic!("mirror {mirrored}, union: {e:?}"))
+            .unwrap_or_else(|| panic!("mirror {mirrored}, empty union"));
+        if mirrored {
+            part.transform(&[
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("mirror {mirrored}, reflect: {e:?}"));
+        }
+        let before = part.volume(1e-9)
+            .unwrap_or_else(|e| panic!("mirror {mirrored}, original volume: {e:?}"));
+        assert!((before - 8.0 * area).abs() < 1e-5, "mirror {mirrored}: {before}");
+        // Pick known points on the exact curves, in the body's own order, as the report does.
+        let point = |x: f64, y: f64, z: f64| [if mirrored { -x } else { x }, y, z];
+        let order = part.own_order();
+        let mut picked = Vec::new();
+        for y in [22.0, 30.0] {
+            for p in [
+                point(2.0, y, -44.0),
+                point(24.0, y, -22.0),
+                point(0.0, y, 24.0),
+                point(-20.0, y, -(44.0 + s) * 0.5),
+            ] {
+                eprintln!("DIAG pick mirror={mirrored} point={p:?}");
+                picked.push(edge_at(&part, p));
+            }
+        }
+        picked.push(edge_at(&part, point(-20.0, 26.0, -s)));
+        assert!(
+            picked.iter().enumerate().all(|(i, e)| !picked[..i].contains(e)),
+            "mirror {mirrored}, duplicate picks: {picked:?}"
+        );
+        for d in [1.2, 0.5, 0.1] {
+            for count in [8, 9] {
+                let (body, order) = part.copy_with_order(&order)
+                    .unwrap_or_else(|e| panic!("mirror {mirrored}, d {d}, {count} edges, copy: {e:?}"));
+                eprintln!("DIAG case mirror={mirrored} d={d} edges={count}");
+                let made = blend_ordered(
+                    &body,
+                    &order,
+                    Blend::Chamfer,
+                    &picked[..count],
+                    &[d],
+                    &[],
+                    Corners::Filled,
+                    BlendOptions::default(),
+                );
+                match made {
+                    Err(error) => failures.push(format!(
+                        "mirror {mirrored}, d {d}, {count} edges: {error:?}"
+                    )),
+                    Ok(_) => {
+                        let checked = body.check(CheckLevel::All)
+                            .unwrap_or_else(|e| panic!("mirror {mirrored}, d {d}, {count} edges, check: {e:?}"));
+                        assert!(checked.is_valid(), "mirror {mirrored}, d {d}, {count} edges: {checked:?}");
+                        let got = body.volume(1e-9)
+                            .unwrap_or_else(|e| panic!("mirror {mirrored}, d {d}, {count} edges, volume: {e:?}"));
+                        eprintln!("DIAG made mirror={mirrored} d={d} edges={count} volume={got}");
+                        if count == 8 {
+                            let want = (8.0 - 2.0 * d) * area
+                                + 2.0 * (primitive(24.0) - primitive(24.0 - d));
+                            assert!((got - want).abs() < 1e-5, "mirror {mirrored}, d {d}: {got} vs {want}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

@@ -1470,6 +1470,12 @@ fn live_corner_vert_geom(
     depth: usize,
 ) -> Result<()> {
     let vertex = pseudo.fillet_vertex(fv)?;
+    eprintln!(
+        "DIAG vertex fv={fv:?} type={:?} processed={} point={:?}",
+        vertex.fillet_vertex_type(),
+        vertex.is_processed(),
+        pseudo.vertex_point(fv),
+    );
     if vertex.is_processed() {
         return Ok(());
     }
@@ -3685,7 +3691,9 @@ impl<'target> FilletSession<'target> {
                                 refusal: None,
                             });
                         }
-                        ChamferClass::Declined(_) => {}
+                        ChamferClass::Declined(why) => {
+                            eprintln!("DIAG chamfer-declined vertex={vertex:?} why={why}");
+                        }
                     }
                 }
                 // The fork's (WR-697, 79d4763): three equal rounds of one convexity, every
