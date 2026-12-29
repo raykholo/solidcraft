@@ -5415,6 +5415,11 @@ fn editing_stages(
             faces,
         )?;
     }
+    eprintln!(
+        "DIAG selection keep={:?} delete={:?} other_keep={:?} other_delete={:?}",
+        faces.keep, faces.delete, faces.other_keep, faces.other_delete
+    );
+    crate::boolean::api_brep::diag_boolean_brep(kernels.primary, "after face copies", primary);
     let infinite_current = update_infinite(primary, intersector, attributes)?;
     if operation == BooleanOperation::Intersection {
         let (edges, _) = intersector.common_edges(primary, other)?;
@@ -5454,6 +5459,11 @@ fn editing_stages(
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
         }
     }
+    crate::boolean::api_brep::diag_boolean_brep(
+        kernels.primary,
+        "after delete and flags",
+        primary,
+    );
     if !infinite_current
         || void(
             primary,
@@ -5473,6 +5483,11 @@ fn editing_stages(
             None,
         )?;
     }
+    crate::boolean::api_brep::diag_boolean_brep(
+        kernels.primary,
+        "after infinite search",
+        primary,
+    );
     // Not upstream (tangency-labs/solidcraft#33520): the nesting pass below sets void flags
     // by alternating parity from the infinite region, which flips inner solid regions of a
     // multi-region operand (two adjacent solid regions sharing a face) into voids. Preserve
@@ -5553,7 +5568,9 @@ fn editing_stages(
                 | BooleanOperation::Slice
         )
     {
+        crate::boolean::api_brep::diag_boolean_brep(kernels.primary, "before cleanup", primary);
         intersector.post_process(kernels, primary, attributes, state, false)?;
+        crate::boolean::api_brep::diag_boolean_brep(kernels.primary, "after cleanup", primary);
     }
     for leak in &leaks {
         if !leak_stays_solid(primary, leak)? {
@@ -6101,6 +6118,8 @@ fn manifold_boolean_translated(
         b.set_editing_enabled(edit_b);
         return Err(error);
     }
+    crate::boolean::api_brep::diag_boolean_brep(kernels.primary, "after intersect A", a);
+    crate::boolean::api_brep::diag_boolean_brep(kernels.other(), "after intersect B", b);
     let mut faces = Faces::default();
     let result = editing_stages(
         kernels,

@@ -40,6 +40,94 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-7 * b.abs().max(1.0)
 }
 
+/// Diagnostic reproduction of the turned, zero-width slit and adjacent controls.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn turned_slanted_slit_cut_diagnostic() {
+    // The report names the ops API without a fixes override. Reset this thread's
+    // fixes explicitly so an earlier test cannot supply one.
+    session::set_thread_fixes(std::iter::empty::<&str>()).unwrap();
+    // The slit has zero area. The tool misses it (x >= 6.630134 > 5.2), and
+    // removes (8 - 6.630134) * 0.620781 * 9 = 7.653481068114 from 432.
+    // Rigid motions and the mirror preserve that volume.
+    let expected = 424.346_518_931_886;
+    let c = det::cos(0.9);
+    let h = det::sin(0.9) / 2.0_f64.sqrt();
+    let a = (1.0 + c) * 0.5;
+    let b = (1.0 - c) * 0.5;
+    // Row vectors: the rows are the images of X, Y and Z under Rodrigues' formula
+    // about (-1, 1, 0); the last row is the translation.
+    let turned = [
+        [a, -b, -h, 0.0],
+        [-b, a, -h, 0.0],
+        [h, h, c, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mirror = [
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mut failures = Vec::new();
+    for (label, tip, rotate, reflect) in [
+        ("issue", Some([5.2, 2.1]), true, false),
+        ("mirror", Some([5.2, 2.1]), true, true),
+        ("unturned", Some([5.2, 2.1]), false, false),
+        ("no slit", None, true, false),
+    ] {
+        eprintln!("DIAG row {label}");
+        let mut points = vec![[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [8.0, 6.0, 0.0]];
+        if let Some([x, y]) = tip {
+            points.extend([[3.0, 6.0, 0.0], [x, y, 0.0], [3.0, 6.0, 0.0]]);
+        }
+        points.extend([[0.0, 6.0, 0.0], [0.0, 0.0, 0.0]]);
+        let profile: Vec<_> = points
+            .iter()
+            .zip(points.iter().skip(1))
+            .map(|(&start, &end)| Curve::Line { start, end })
+            .collect();
+        let block = extrude(
+            &profile,
+            [0.0, 0.0, 1.0],
+            9.0,
+            0.0,
+            DraftCorner::Curvature,
+            true,
+        )
+        .unwrap_or_else(|e| panic!("row {label}: extrude: {e:?}"));
+        let tool = make_box([6.630_134, 4.564_832, -0.5], [3.479_014, 0.620_781, 10.0])
+            .unwrap_or_else(|e| panic!("row {label}: box: {e:?}"));
+        for body in [&block, &tool] {
+            if rotate {
+                body.transform(&turned)
+                    .unwrap_or_else(|e| panic!("row {label}: turn: {e:?}"));
+            }
+            if reflect {
+                body.transform(&mirror)
+                    .unwrap_or_else(|e| panic!("row {label}: mirror: {e:?}"));
+            }
+        }
+        let before = block
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("row {label}: input volume: {e:?}"));
+        eprintln!("DIAG row {label} input volume={before}");
+        assert!(near(before, 432.0), "row {label}: input volume={before}");
+        match boolean(block, tool, BooleanOp::Subtract) {
+            Ok(Some(cut)) => {
+                let measured = cut.volume(1e-8);
+                eprintln!("DIAG row {label} result={measured:?} expected={expected}");
+                if !measured.as_ref().is_ok_and(|&v| near(v, expected)) {
+                    failures.push(format!("row {label}: volume={measured:?}"));
+                }
+            }
+            Ok(None) => failures.push(format!("row {label}: empty")),
+            Err(e) => failures.push(format!("row {label}: {e:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// The body in a gzipped `.smb` file.
 fn smb_gz(gz: &[u8]) -> Body {
     let mut smb = Vec::new();
