@@ -3482,6 +3482,13 @@ pub fn extend(body: &Body, at: &[Vec3], distance: f64) -> Result<Body> {
         sources.push(Some(i));
     }
     let count = parts.vertices.len();
+    // A side that keeps its full length can reach a part of the outline that a shorter one missed.
+    if sources.contains(&None) {
+        let outline: Vec<Vec3> = parts.vertices.iter().map(|v| v3(v.point)).collect();
+        if cad_geom::simple_region::outline_meets_itself(&outline, n, r.tolerance) {
+            return Err(invalid("the extended side would run into another side of the surface: use a smaller distance"));
+        }
+    }
     for i in 0..count {
         let (Some(a), Some(z)) = (parts.vertices.get(i), parts.vertices.get((i + 1) % count)) else { continue };
         let curve = b::Curve::Line { start: a.point, end: z.point };
@@ -11100,6 +11107,24 @@ mod tests {
                     assert_eq!(joins, outline.len() - 5, "{label}");
                 }
             }
+        }
+    }
+
+    /// The first half of the side y = 0 stands over a slot whose far wall is y = -2, from x = 8.
+    /// Moved out by d it adds 10 d to the area of 300, until it reaches that wall.
+    #[test]
+    fn extend_a_split_side_stops_before_the_rest_of_the_outline() {
+        let outline = [[0.0, 0.0], [10.0, 0.0], [18.0, 0.0], [18.0, -2.0], [8.0, -2.0], [8.0, -10.0], [20.0, -10.0], [20.0, 10.0], [0.0, 10.0]];
+        let region = Region2 { outer: Loop2::polygon(&outline.map(Vec2::from)), holes: vec![] };
+        let sheet = patch_region(&Plane::XY, &region).unwrap();
+        let extended = |d: f64| extend(&sheet, &[Vec3::new(5.0, 0.0, 0.0)], d);
+        for d in [0.5, 1.9, 1.999] {
+            let area = measure(&extended(d).unwrap()).unwrap().area;
+            assert!((area - (300.0 + 10.0 * d)).abs() < 1e-9, "{d}: {area}");
+        }
+        for d in [2.0, 3.0, 9.0] {
+            let refused = extended(d).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(refused.contains("run into another side"), "{d}: {refused}");
         }
     }
 
