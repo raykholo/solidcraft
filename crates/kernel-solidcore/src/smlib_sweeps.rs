@@ -133,7 +133,7 @@ pub(crate) fn refuse(what: &str) -> KernelError {
 
 mod imp {
     use cad_geom::det::DetMath;
-    use cad_geom::path_corner::{CornerSide, PathCorner, SectionReach};
+    use cad_geom::path_corner::{CollapsedMitre, CornerSide, MitreAdjustment, PathCorner, SectionReach};
     use std::collections::BTreeSet;
 
     use solidcore_ops::sweep::Curve as SkinCurve;
@@ -1681,6 +1681,33 @@ mod imp {
         Brep::extrude(&outline, p(cut.direction), cut.height, 0.0, DraftCorner::default(), true).map(Some).map_err(|e| failed("mitre", e))
     }
 
+    /// Continue a plane cutter on the direct mitre of the outer runs
+    /// after the middle offset run disappears. The kernel computes the event and change;
+    /// this only selects its three runs and sequences the two exact booleans.
+    fn adjusted_mitre_cutter(
+        cut: Brep,
+        runs: Option<[&[crate::PathSeg]; 3]>,
+        side: CornerSide,
+        section: &Plane,
+        pieces: &[Piece],
+    ) -> Result<Brep> {
+        let Some([[a], [b], [c]]) = runs else { return Ok(cut) };
+        let Some(corner) = CollapsedMitre::new([a, b, c]).filter(|c| c.is_square(section, side)) else { return Ok(cut) };
+        let at = corner.at(side);
+        let reach = |d: Vec3| reach_along(section.origin, section.x, section.y, pieces, at, d);
+        let (inward, axis) = (corner.inward(side), corner.axis());
+        let reach = SectionReach { inner: reach(inward), outer: reach(-inward), up: reach(axis), down: reach(-axis) };
+        let Some(change) = corner.adjustment(side, &reach) else { return Ok(cut) };
+        let (prism, op) = match change {
+            MitreAdjustment::Remove(p) => (p, solidcraft_smlib::BooleanOp::Subtract),
+            MitreAdjustment::Add(p) => (p, solidcraft_smlib::BooleanOp::Union),
+        };
+        let outline = prism.outline.segs.iter().map(|s| curve(&prism.plane, s)).collect::<Result<Vec<_>>>()?;
+        let prism = Brep::extrude(&outline, p(prism.direction), prism.height, 0.0, DraftCorner::default(), true)
+            .map_err(|e| failed("mitre adjustment", e))?;
+        combined(&cut, &prism, op, "mitre adjustment")
+    }
+
     /// Center, axis, and sweep angle of `s` when it is a circular arc, else `None`.
     fn arc_spec(s: &crate::PathSeg) -> Option<(Vec3, Vec3, f64)> {
         match *s {
@@ -2235,6 +2262,8 @@ mod imp {
                         Some(cut) => cut,
                         None => mitre_cutter(pose.origin, pose.x, pose.y, pieces, m.at, -t0, -m.normal, m.axis, pre, arc_spec(first))?,
                     };
+                    let neighbours = ri.checked_sub(2).and_then(|i| Some([run_at(i)?, run_at(i + 1)?, segs]));
+                    let cut = adjusted_mitre_cutter(cut, neighbours, CornerSide::After, &pose, pieces)?;
                     piece = combined(&piece, &cut, solidcraft_smlib::BooleanOp::Subtract, "sweep mitre")?;
                 }
                 if let Some(m) = exit {
@@ -2243,6 +2272,8 @@ mod imp {
                         Some(cut) => cut,
                         None => mitre_cutter(exit_pose.origin, exit_pose.x, exit_pose.y, pieces, m.at, t1, m.normal, m.axis, post, arc_spec(last))?,
                     };
+                    let neighbours = run_at(ri + 1).zip(run_at(ri + 2)).map(|(b, c)| [segs, b, c]);
+                    let cut = adjusted_mitre_cutter(cut, neighbours, CornerSide::Before, &exit_pose, pieces)?;
                     piece = combined(&piece, &cut, solidcraft_smlib::BooleanOp::Subtract, "sweep mitre")?;
                 }
                 (piece, exit_pose)
