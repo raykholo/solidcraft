@@ -952,7 +952,10 @@ pub(crate) fn noting_local_sections<T>(attempt: impl FnOnce() -> T) -> (T, bool)
     }
     let _restore = Restore(UNASKED_LOCAL_SECTION.with(|s| s.replace(Some(false))));
     let answer = attempt();
-    (answer, UNASKED_LOCAL_SECTION.with(Cell::get).unwrap_or(false))
+    (
+        answer,
+        UNASKED_LOCAL_SECTION.with(Cell::get).unwrap_or(false),
+    )
 }
 
 /// `first`, an operation's answer, or where it does not stand (`stands`) the answer of `second`,

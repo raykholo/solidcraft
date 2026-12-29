@@ -2979,7 +2979,15 @@ pub fn draft_with(
 ) -> Result<()> {
     settling_local(|rules| {
         draft_once(
-            body, order, faces, neutral_origin, neutral_normal, pull, angle, contract, rules,
+            body,
+            order,
+            faces,
+            neutral_origin,
+            neutral_normal,
+            pull,
+            angle,
+            contract,
+            rules,
         )
     })
 }

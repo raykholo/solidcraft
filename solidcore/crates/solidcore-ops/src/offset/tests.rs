@@ -31665,7 +31665,10 @@ fn a_local_second_attempt_keeps_success_and_stopped_work() {
 #[test]
 fn a_refused_local_second_attempt_keeps_the_first_words_and_code() {
     let first: crate::Result<()> = run("first local attempt", |_| {
-        Err(solidcore::SolidError::invalid_input("first support", "first refusal"))
+        Err(solidcore::SolidError::invalid_input(
+            "first support",
+            "first refusal",
+        ))
     });
     let failure = session::failed_so_far();
     let mut calls = 0;
@@ -31675,12 +31678,18 @@ fn a_refused_local_second_attempt_keeps_the_first_words_and_code() {
             // A kernel failure still hands its gap observation to the complete attempt.
             let _: crate::Result<()> = run("first local attempt", |k| {
                 k.note_unasked_local_section();
-                Err(solidcore::SolidError::invalid_input("first support", "first refusal"))
+                Err(solidcore::SolidError::invalid_input(
+                    "first support",
+                    "first refusal",
+                ))
             });
             first.clone()
         } else {
             run("second local attempt", |_| {
-                Err(solidcore::SolidError::invalid_input("other support", "other refusal"))
+                Err(solidcore::SolidError::invalid_input(
+                    "other support",
+                    "other refusal",
+                ))
             })
         }
     });

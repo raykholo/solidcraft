@@ -1723,9 +1723,8 @@ impl OffsetExecutive {
                 Held::One(piece) => {
                     if self.operation() == OffsetOperation::LocalOperation
                         && kernel.local_shared_sections()
-                        && !self.section_before_folds(
-                            kernel, original, g, f, v0, ends, &piece, tol,
-                        )?
+                        && !self
+                            .section_before_folds(kernel, original, g, f, v0, ends, &piece, tol)?
                     {
                         return Err(self.loop_gap_uncertified(original, f));
                     }
@@ -1918,9 +1917,8 @@ impl OffsetExecutive {
                 Held::One(piece) => {
                     if self.operation() == OffsetOperation::LocalOperation
                         && kernel.local_shared_sections()
-                        && !self.section_before_folds(
-                            kernel, original, g, f, v0, ends, &piece, tol,
-                        )?
+                        && !self
+                            .section_before_folds(kernel, original, g, f, v0, ends, &piece, tol)?
                     {
                         return Err(self.loop_gap_uncertified(original, f));
                     }
@@ -2010,8 +2008,7 @@ impl OffsetExecutive {
             }
             let length = projection_interval(&boundary, from, along)?;
             let side = projection_interval(&boundary, from, across)?;
-            if !separated_intervals(&length, &span, tol)
-                && !separated_intervals(&side, &width, tol)
+            if !separated_intervals(&length, &span, tol) && !separated_intervals(&side, &width, tol)
             {
                 return Ok(false);
             }
@@ -3452,8 +3449,10 @@ fn positive_control_polygon(curve: &BSplineCurve) -> Result<Option<Vec<Point3>>>
     let finite = points
         .iter()
         .all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite());
-    Ok((finite && !points.is_empty() && weights.iter().all(|w| w.is_finite() && *w > 0.0))
-        .then_some(points))
+    Ok(
+        (finite && !points.is_empty() && weights.iter().all(|w| w.is_finite() && *w > 0.0))
+            .then_some(points),
+    )
 }
 
 /// Linear projection of a positive-weight control hull, with no tessellation or probes.

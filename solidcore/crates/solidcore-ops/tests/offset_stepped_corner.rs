@@ -448,16 +448,19 @@ fn roof_integral(curved_left: bool, lo: f64, hi: f64, a: f64, b: f64) -> f64 {
     }
 }
 
-/// Moving `y=m(x-corner)` out by d gives `y=m(x-corner)-q`, q=d sqrt(1+m^2).
-/// Its new meeting with y=0 is c=corner+q/m. The volume is therefore
-/// `30 integral[0..c] h + integral[c..40] (30+m(corner-20)+q-m(x-20)) h`.
-/// For B, d=0.5: q=sqrt(5)/4, c=20+sqrt(5)/2. Writing s=c-20, its straight half is
-/// `30(40s+s^2/20) + 40(30+q)(20-s) + ((30+q)/10-20)(400-s^2)/2
-/// - (8000-s^3)/60`. Its curved half is `30 integral[0..20] h`, using H above.
-/// Their sum rounds to 44,038.3559 mm^3, independently of the kernel.
-/// For A, d=2: q=sqrt(17)/2, c=20-2sqrt(17)=11.7537887488; split at c and 20.
-/// The same primitives give 28,643.0741 mm^3. Extending its circle left of 20 instead
-/// gives the review's wrong 28,633.9693 mm^3; a valid-looking solid is insufficient.
+/// Moving `y = m (x - corner)` out by `d` gives `y = m (x - corner) - q`, `q = d sqrt(1 + m^2)`.
+/// Its new meeting with `y = 0` is `c = corner + q / m`. The volume is the roof's height `h` over
+/// the outline: 30 deep up to `c`, and `30 + m (corner - 20) + q - m (x - 20)` deep from there on.
+///
+/// For B, with `d` = 0.5, `q = sqrt(5) / 4` and `c = 20 + sqrt(5) / 2`. With `s = c - 20` the
+/// straight half is the sum of `30 (40 s + s^2 / 20)`, `40 (30 + q) (20 - s)`,
+/// `((30 + q) / 10 - 20) (400 - s^2) / 2`, and `(s^3 - 8000) / 60`. The curved half is 30 times
+/// the roof's own area over 0 to 20. Together they round to 44,038.3559 mm^3, worked out without
+/// the kernel.
+///
+/// For A, with `d` = 2, `q = sqrt(17) / 2` and `c = 20 - 2 sqrt(17)`, split at `c` and at 20. The
+/// same sums give 28,643.0741 mm^3. Carrying its circle on left of 20 instead gives 28,633.9693,
+/// so a solid that only looks valid is not enough.
 fn folded_roof_volume(curved_left: bool, corner: f64, distance: f64) -> f64 {
     let m: f64 = if curved_left { 0.5 } else { -0.25 };
     let q = distance * (1.0 + m * m).sqrt();
@@ -484,21 +487,15 @@ fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
             "roof {curved_left} x={x}"
         );
     }
-    assert!((folded_roof_volume(false, 20.0, 2.0) - 28_643.0741).abs() < 1e-4);
-    assert!((folded_roof_volume(true, 20.0, 0.5) - 44_038.3559).abs() < 1e-4);
+    assert!((folded_roof_volume(false, 20.0, 2.0) - 28_643.074_1).abs() < 1e-4);
+    assert!((folded_roof_volume(true, 20.0, 0.5) - 44_038.355_9).abs() < 1e-4);
     for (name, curved_left, corner, distance, must_build) in [
         ("A", false, 20.0, 2.0, false),
         ("B", true, 20.0, 0.5, true),
         ("B smaller", true, 20.0, 0.25, true),
         ("B larger", true, 20.0, 1.0, true),
         // q=1, so the corner at 24 moves left by exactly four, ending at the fold.
-        (
-            "ends at fold",
-            false,
-            24.0,
-            1.0 / 1.0625_f64.sqrt(),
-            true,
-        ),
+        ("ends at fold", false, 24.0, 1.0 / 1.0625_f64.sqrt(), true),
     ] {
         for mirror in [1.0, -1.0] {
             for floor in [false, true] {
@@ -535,10 +532,7 @@ fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
                         ),
                         "{row}: {result:?}"
                     );
-                    let after = b
-                        .to_record()
-                        .unwrap_or_else(|e| panic!("{row}: {e:?}"))
-                        .0;
+                    let after = b.to_record().unwrap_or_else(|e| panic!("{row}: {e:?}")).0;
                     assert_eq!(before, after, "{row}: refusal changed the body");
                     continue;
                 }
