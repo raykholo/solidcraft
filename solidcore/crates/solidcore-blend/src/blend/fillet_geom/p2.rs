@@ -5407,6 +5407,7 @@ impl FilletBrep {
                 }
                 self.fillet_vertexuse_mut(vu1)?.set_tsect_pnt(&tsect1);
 
+                eprintln!("DIAG rail_piece edge={curr_edge1:?} near={curr_near1:?} depth={depth} step={step1} found={found} t={edgeuse_parameter} interval=[{},{}] closed={curr_closed1}", curr_ivl1.min(), curr_ivl1.max());
                 // Not upstream (#10876): in the Roll-over's second pass (its corner at V), a
                 // rail's end found on a straight side edge's line continued past its far end (the
                 // end away from the corner's vertex) is not on the side edge: it is looked for
@@ -5467,7 +5468,24 @@ impl FilletBrep {
                             }
                             _ => false,
                         };
-                        if (past_far && corners.corner(corner)?.roll_over) || runs_on {
+                        // A trim's natural domain can extend past this edge's interval.
+                        // Such a crossing belongs to the next piece of a smooth side-edge
+                        // chain, even when the solve succeeded on this piece's curve. Keeping
+                        // its classification here makes the cap stop at a leftover split
+                        // vertex instead of at the rail. Walk the same continuation used for
+                        // an unsuccessful solve below; a side edge with no continuation keeps
+                        // its existing overflow handling.
+                        let continues = match far {
+                            Some(far) => {
+                                crate::blend::blend_corner::end::side_edgeuse_across_seam_or_split_vertex(
+                                    k, target, curr_eu1, far, tol_deg,
+                                )?
+                                .is_some()
+                            }
+                            None => false,
+                        };
+                        eprintln!("DIAG rail_past_piece edge={curr_edge1:?} far={far:?} past={past_far} misses={misses_far} run_on={runs_on} continues={continues}");
+                        if (past_far && corners.corner(corner)?.roll_over) || runs_on || continues {
                             found = false;
                         }
                     }
@@ -5496,6 +5514,7 @@ impl FilletBrep {
                         }
                         None => None,
                     };
+                    eprintln!("DIAG rail_next edge={curr_edge1:?} far={far:?} next={next:?} two_blends={two_distinct}");
                     if let (true, Some(seam_next), Some(far)) = (two_distinct, next, far) {
                         if depth + step1 >= crate::blend::blend_corner::end::SIDE_EDGE_CHAIN_STEPS {
                             return Err(SolidError::blend(

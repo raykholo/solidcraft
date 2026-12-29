@@ -1984,6 +1984,7 @@ fn side_edgeuse_across_vertex(
         return Ok(None);
     }
     let edges = vertex::edges(target, at, None)?;
+    eprintln!("DIAG continuation edge={e:?} at={at:?} point={:?} degree={} faces=({f:?},{g:?}) split={allow_split}", vertex::point(target, at)?, edges.len());
     let n = if allow_split && edges.len() == 2 {
         let Some(&other) = edges.iter().find(|&&x| x != e) else {
             return Ok(None);
@@ -2035,9 +2036,10 @@ fn side_edgeuse_across_vertex(
         }
     }
     let Some(next) = next else {
+        eprintln!("DIAG continuation_faces edge={e:?} other={n:?} faces={:?}", edge::faces(target, n, None)?);
         return Ok(None);
     };
-    let (g1, _) = crate::blend::fillet_corner::p1::test_g1_continuity(
+    let (g1, angle) = crate::blend::fillet_corner::p1::test_g1_continuity(
         k,
         target,
         Some(at),
@@ -2045,6 +2047,7 @@ fn side_edgeuse_across_vertex(
         Some(n),
         ang_tol_deg,
     )?;
+    eprintln!("DIAG continuation_g1 edge={e:?} other={n:?} next={next:?} g1={g1} angle={angle:?} tol={ang_tol_deg}");
     Ok(g1.then_some(next))
 }
 

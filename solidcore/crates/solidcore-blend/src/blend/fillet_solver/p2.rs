@@ -3243,6 +3243,9 @@ impl FilletSolver {
             .surface2_index;
         let x = &sol.x;
         let edgeuse_parameter = sol_at(x, 0)?;
+        let piece = edge::interval(b, side_id)?;
+        let trim = uv_trim.natural_interval();
+        eprintln!("DIAG rail_solve edge={side_id:?} guess={guess_edge_parameter} t={edgeuse_parameter} piece=[{},{}] trim=[{},{}] seam={}", piece.min(), piece.max(), trim.min(), trim.max(), seam_uv.is_some());
 
         // set intersection point
         *tsect.uv_pos_mut(rail_srf) =

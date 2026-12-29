@@ -50971,6 +50971,99 @@ fn an_inside_edge_rounds_past_a_leftover_vertex_on_the_next_edge() {
     }
 }
 
+/// #41967: the cap centred at (0, 19.5) leaves two nearby splits on the boss rim:
+/// y = (19.2 + 19.5)/2 = 19.35 and
+/// y = (20^2 - 5^2 + 19.2^2)/(2 * 19.2) = 19.365625, both at z = 16.
+/// They change no boundary surface. Both mirrored inside edges must round just as on
+/// the plain boss and the neighbouring cap at 19.8 (the single-split regression above).
+#[test]
+fn inside_rounds_cross_two_nearby_splits_on_the_boss_rim() {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp;
+
+    all_fixes();
+    let (rd, rb, d, height) = (19.0_f64, 5.0_f64, 19.2_f64, 16.0_f64);
+    let y0 = (rd * rd - rb * rb + d * d) / (2.0 * d);
+    let x0 = (rd * rd - y0 * y0).sqrt();
+    let td0 = x0.atan2(y0);
+    let tb0 = x0.atan2(d - y0);
+    // In a horizontal section, C is the intersection of the circles of radii
+    // rd+r and rb+r. Subtract triangle Od Ob P from triangle Od Ob C, then the
+    // drum, boss and round sectors: A = d(cx-x0)/2 - rd^2(td-td0)/2
+    // - rb^2(tb-tb0)/2 - r^2(pi-td-tb)/2. The prism adds height*A;
+    // at r=2 this is 6.103 mm^3 (rounded), independent of either split.
+    let added_by_hand = |r: f64| {
+        let cy = ((rd + r) * (rd + r) - (rb + r) * (rb + r) + d * d) / (2.0 * d);
+        let cx = ((rd + r) * (rd + r) - cy * cy).sqrt();
+        let td = cx.atan2(cy);
+        let tb = cx.atan2(d - cy);
+        height
+            * (0.5 * d * (cx - x0)
+                - 0.5 * rd * rd * (td - td0)
+                - 0.5 * rb * rb * (tb - tb0)
+                - 0.5 * r * r * (PI - td - tb))
+    };
+    assert!((added_by_hand(2.0) - 6.103).abs() < 0.001);
+
+    for (case, cap_y, radii) in [
+        ("close splits", Some(19.5), &[1.0, 2.0, 3.0, 5.0][..]),
+        ("one split", Some(19.8), &[2.0, 5.0][..]),
+        ("plain boss", None, &[2.0, 5.0][..]),
+    ] {
+        let combine = |a, b, how| {
+            boolean(a, b, how)
+                .unwrap_or_else(|err| panic!("{case}: boolean: {err}"))
+                .unwrap_or_else(|| panic!("{case}: boolean kept no body"))
+        };
+        let drum = make_cylinder([0.0; 3], rd, 24.0)
+            .unwrap_or_else(|err| panic!("{case}: drum: {err}"));
+        let boss = make_cylinder([0.0, d, 0.0], rb, height)
+            .unwrap_or_else(|err| panic!("{case}: boss: {err}"));
+        let base = combine(drum, boss, BooleanOp::Union);
+        let base_vol = volume(&base);
+        let start = if let Some(cap_y) = cap_y {
+            let outer = make_cylinder([0.0, 0.0, height], 20.0, 8.0)
+                .unwrap_or_else(|err| panic!("{case}: cap outer: {err}"));
+            let cap = make_cylinder([0.0, cap_y, height], rb, 8.0)
+                .unwrap_or_else(|err| panic!("{case}: cap: {err}"));
+            let lens = combine(outer, cap, BooleanOp::Intersect);
+            let joined = combine(base, lens, BooleanOp::Union);
+            let outer = make_cylinder([0.0, 0.0, height], 20.0, 8.0)
+                .unwrap_or_else(|err| panic!("{case}: ring outer: {err}"));
+            let inner = make_cylinder([0.0, 0.0, height], rd, 8.0)
+                .unwrap_or_else(|err| panic!("{case}: ring inner: {err}"));
+            let ring = combine(outer, inner, BooleanOp::Subtract);
+            combine(joined, ring, BooleanOp::Subtract)
+        } else {
+            base
+        };
+        assert!(
+            (volume(&start) - base_vol).abs() < 1e-6,
+            "{case}: the cap and cut change no volume"
+        );
+        for &r in radii {
+            for sign in [1.0, -1.0] {
+                let b = start
+                    .copy()
+                    .unwrap_or_else(|err| panic!("{case}, r={r}, side={sign}: copy: {err}"));
+                let e = edge_at(&b, [sign * x0, y0, 8.0]);
+                blend(&b, Blend::Round, &[e], &[r], &[], Corners::Filled)
+                    .unwrap_or_else(|err| panic!("{case}, r={r}, side={sign}: blend: {err}"));
+                let report = b
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|err| panic!("{case}, r={r}, side={sign}: check: {err}"));
+                assert!(report.is_valid(), "{case}, r={r}, side={sign}: {}", report.text);
+                let got = volume(&b) - base_vol;
+                let want = added_by_hand(r);
+                assert!(
+                    (got - want).abs() < 1e-3,
+                    "{case}, r={r}, side={sign}: added {got:.6}, want {want:.6}"
+                );
+            }
+        }
+    }
+}
+
 /// A round of radius `r` at the foot of a wall whose top edge stands at (`x`, `h`) from it, too
 /// low for the round to touch: the ball rolls on the floor and the top edge, and adds the area
 /// between the foot, the floor's contact, the arc and the wall, on a body `length` long.

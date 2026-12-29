@@ -1505,6 +1505,7 @@ impl FilletBrep {
             if !reached {
                 return Err(defect(OP_ON_EDGE, CHAIN_SHORT));
             }
+            eprintln!("DIAG cap_chain original={orig_edge:?} end_edge={fv_edge:?} pieces={}", pieces.len());
             let joined_curve = BSplineCurve::create_by_joining(&mut pieces, Some(&senses))?;
             new_3d_curve = Curve::from(joined_curve);
             joined = true;
