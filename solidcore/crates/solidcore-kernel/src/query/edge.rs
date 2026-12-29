@@ -1705,6 +1705,16 @@ fn sector_classify(
         ang2 = vec_status(s1.binormal.angle_between(bin3), OP_RADIAL)?;
         ang3 = vec_status(s2.binormal.angle_between(bin3), OP_RADIAL)?;
 
+        if count == 0 {
+            eprintln!(
+                "DIAG sector edge={edge:?} candidate={sector_eu:?} radial={eu_radial:?} \
+                 classified={classify_eu:?} point={start_point:?} planes={all_planes} \
+                 lamina={lamina_edge} tolerance={tolerance:e} reach={reach:e} \
+                 s1={s1:?} s2={s2:?} s3={s3:?} \
+                 angles=({ang1:e},{ang2:e},{ang3:e}) inside={inside} step={step}"
+            );
+        }
+
         // the side at the edge, where the binormals show one: faces closer than this are
         // parallel there, as for the zero sector above
         if count == 0 && !lamina_edge && ang2.min(ang3) > EFF_ZERO_SQRT {
@@ -1849,6 +1859,7 @@ fn sector_classify(
                         diff2,
                     ))
             {
+                eprintln!("DIAG coincidence sector={sector_eu:?} classified={classify_eu:?}");
                 return Ok(Some(if norm1.dot(norm3) < 0.0 {
                     RadialSectorClass::CoincidentSectorMate
                 } else {
@@ -1868,6 +1879,7 @@ fn sector_classify(
                         diff3,
                     ))
             {
+                eprintln!("DIAG coincidence radial={eu_radial:?} classified={classify_eu:?}");
                 let norm4 = s2.tangent.cross(s2.binormal);
                 let norm5 = s3.tangent.cross(bin3);
                 return Ok(Some(if norm4.dot(norm5) < 0.0 {
@@ -1897,6 +1909,10 @@ fn sector_classify(
     if lamina_edge {
         return Ok(Some(RadialSectorClass::Inside));
     }
+    eprintln!(
+        "DIAG sector-result edge={edge:?} candidate={sector_eu:?} \
+         classified={classify_eu:?} inside={inside} rounds={count}"
+    );
     Ok(Some(if inside {
         RadialSectorClass::Inside
     } else {

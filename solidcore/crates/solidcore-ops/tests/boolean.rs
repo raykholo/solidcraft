@@ -49,6 +49,111 @@ fn smb_gz(gz: &[u8]) -> Body {
     Body::from_smb(smb, false).unwrap()
 }
 
+/// Diagnostic reproduction of #43110 using the app's rectangle extrusion topology.
+/// In the `XZ` section, for h = 2 and a positive turn t, the overlap vertices are
+/// (0,0), (-h sin t,-h cos t), (-h tan(t/2),-h), (0,-h). Their shoelace area is
+/// `h^2/2 * (sin t + (1 - cos t) * tan(t/2)) = h^2 * tan(t/2)`.
+/// Over the width 60 this removes `240 * tan(abs(t)/2)` from the two boxes' combined
+/// 24000 cubic millimetres. Negative turns reflect that section in z = 0; swapping
+/// operands preserves the union. The 0.003 and 0.3 degree rows are reported working
+/// neighbours, and the flat row has no overlap volume. These are diagnostic controls;
+/// the run must establish which rows reproduce a refusal before they become regressions.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn two_boxes_turned_a_small_angle_about_their_shared_face() {
+    all_fixes();
+    let mut failures = Vec::new();
+    for degrees in [0.002_f64, -0.002, 0.007, -0.007, 0.2, -0.2, 0.003, 0.3, 0.0] {
+        for swapped in [false, true] {
+            let angle = degrees.to_radians();
+            let half = 0.5 * angle.abs();
+            let want = 24_000.0 - 240.0 * det::sin(half) / det::cos(half);
+            eprintln!("DIAG case degrees={degrees} swapped={swapped} expected-volume={want:.12}");
+            let box_at = |x: f64| -> Result<Body, Error> {
+                let points = [
+                    [x, 0.0, -2.0],
+                    [x + 50.0, 0.0, -2.0],
+                    [x + 50.0, 60.0, -2.0],
+                    [x, 60.0, -2.0],
+                ];
+                let profile: Vec<Curve> = (0..4)
+                    .map(|i| Curve::Line {
+                        start: points[i],
+                        end: points[(i + 1) % 4],
+                    })
+                    .collect();
+                let body = extrude(
+                    &profile,
+                    [0.0, 0.0, 1.0],
+                    4.0,
+                    0.0,
+                    DraftCorner::Curvature,
+                    true,
+                )?;
+                let (mut record, _) = body.to_record()?;
+                // The portable face has no local tolerance field. Match the app's body,
+                // edge and vertex tolerances as the existing pocket test below does.
+                record.tolerance = 2e-5;
+                for edge in &mut record.edges {
+                    edge.tolerance = 2e-5;
+                }
+                for vertex in &mut record.vertices {
+                    vertex.tolerance = 2e-5;
+                }
+                Ok(Body::from_record(&record, true)?.0)
+            };
+            let result = (|| {
+                let (a, b) = (box_at(-50.0)?, box_at(0.0)?);
+                let turn = solidcore_ops::affine::rotation([0.0; 3], [0.0, 1.0, 0.0], angle)?;
+                b.transform(&turn)?;
+                let joined = if swapped {
+                    boolean(b, a, BooleanOp::Union)?
+                } else {
+                    boolean(a, b, BooleanOp::Union)?
+                };
+                let Some(joined) = joined else {
+                    return Ok::<_, Error>(None);
+                };
+                Ok(Some((
+                    joined.volume(1e-8)?,
+                    joined.solid_count()?,
+                    joined.check(CheckLevel::All)?,
+                )))
+            })();
+            match result {
+                Ok(Some((got, solids, check))) => {
+                    eprintln!(
+                        "DIAG result degrees={degrees} swapped={swapped} volume={got:.12} \
+                         solids={solids} valid={} findings={}",
+                        check.is_valid(),
+                        check.text
+                    );
+                    if !got.is_finite()
+                        || (got - want).abs() > 2e-5
+                        || solids != 1
+                        || !check.is_valid()
+                    {
+                        failures.push(format!(
+                            "degrees={degrees}, swapped={swapped}: volume={got}, \
+                             expected={want}, solids={solids}: {}",
+                            check.text
+                        ));
+                    }
+                }
+                Ok(None) => {
+                    eprintln!("DIAG empty degrees={degrees} swapped={swapped}");
+                    failures.push(format!("degrees={degrees}, swapped={swapped}: empty join"));
+                }
+                Err(error) => {
+                    eprintln!("DIAG error degrees={degrees} swapped={swapped}: {error:?}");
+                    failures.push(format!("degrees={degrees}, swapped={swapped}: {error:?}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn two_overlapping_boxes() {
     all_fixes();
