@@ -3757,6 +3757,32 @@ pub fn face_intersect_breps_cached(
                 Some(approx_tol_3d),
                 Some(ang_tol_rad),
             )?;
+            eprintln!(
+                "DIAG SSI faces={f:?}/{other:?} curves={} types={:?} deviations={:?}",
+                r.curves_3d.len(), r.curve_types, r.deviations,
+            );
+            for (index, curve) in r.curves_3d.iter().enumerate() {
+                k.check_cancelled("DIAG SSI endpoints")?;
+                let ends = |c: &Curve| {
+                    let interval = c.natural_interval();
+                    [
+                        c.evaluate_point(k, interval.min()),
+                        c.evaluate_point(k, interval.max()),
+                    ]
+                };
+                eprintln!(
+                    "DIAG SSI curve={index} 3d={:?} uv1={:?} uv2={:?}",
+                    ends(curve),
+                    r.surface1_uv_curves
+                        .get(index)
+                        .and_then(Option::as_ref)
+                        .map(ends),
+                    r.surface2_uv_curves
+                        .get(index)
+                        .and_then(Option::as_ref)
+                        .map(ends),
+                );
+            }
             curves_3d = r.curves_3d;
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
@@ -4167,6 +4193,18 @@ pub fn face_intersect_breps_cached(
         out.cc_curves_3d = Some(curves_3d);
         out.cc_this_uv_curves = Some(uv_curves1);
         out.cc_other_uv_curves = Some(uv_curves2);
+    }
+    eprintln!(
+        "DIAG classified faces={f:?}/{other:?} curves={} points={:?}",
+        out.curves_3d.len(), out.points_3d,
+    );
+    for (index, curve) in out.curves_3d.iter().enumerate() {
+        k.check_cancelled("DIAG classified endpoints")?;
+        let interval = curve.natural_interval();
+        eprintln!(
+            "DIAG classified curve={index} ends={:?}",
+            [curve.evaluate_point(k, interval.min()), curve.evaluate_point(k, interval.max())],
+        );
     }
     Ok(out)
 }

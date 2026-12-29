@@ -20747,6 +20747,122 @@ fn a_form_resting_on_a_box_joins_with_trims_that_run_straight_into_its_corner_po
     assert!(report.is_valid(), "{}", report.text);
 }
 
+/// #24394: the R2.5 ball less an R0.4 sketch circle extruded from z = 0 to 5 (blind)
+/// or from -5 to 5 (symmetric). On the wall, `z² = 6.09 - d² - 0.8 d sin(t)`;
+/// a nonzero offset d therefore needs a nonplanar intersection, however small d is.
+///
+/// For a centred through bore of radius q, integrate the spherical annuli:
+/// `V(q) = 4 pi/3 (2.5² - q²)^(3/2)`. A displaced radius-0.4 disc contains the
+/// centred disc of radius `0.4 - |d|` and lies in the one of radius `0.4 + |d|`.
+/// The remaining volume is consequently between V(0.4 + |d|) and V(0.4 - |d|).
+/// A blind bore removes half as much, so its bounds are `(V(ball) + V(q))/2`.
+/// The centred and 0.001/0.01 cases are neighbours reported to build already.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn a_cylinder_beside_a_spheres_centre_cuts_blind_and_through() {
+    all_fixes();
+    let ball_volume = 4.0 * PI / 3.0 * 2.5 * 2.5 * 2.5;
+    let through_volume = |q: f64| {
+        let h2 = 2.5 * 2.5 - q * q;
+        4.0 * PI / 3.0 * h2 * h2.sqrt()
+    };
+    for cy in [1.2e-5_f64, 1.9e-5, -1.2e-5, 2e-5, 5e-5, 1e-4, 0.0, 0.001, 0.01] {
+        for (end, z0, height, faces) in [("blind", 0.0, 5.0, 3), ("through", -5.0, 10.0, 2)] {
+            for (axis, turn) in [
+                (
+                    "Z",
+                    [
+                        [1.0, 0.0, 0.0, 0.0],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ],
+                ),
+                (
+                    "X",
+                    [
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0],
+                        [1.0, 0.0, 0.0, 0.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ],
+                ),
+            ] {
+                let case = format!("cy {cy:e}, {end}, axis {axis}");
+                eprintln!("DIAG case {case}");
+                let ball = make_sphere([0.0; 3], 2.5)
+                    .unwrap_or_else(|e| panic!("{case}: sphere: {e:?}"));
+                let profile = [Curve::Arc {
+                    center: [0.0, cy, z0],
+                    axis: [0.0, 0.0, 1.0],
+                    reference: [1.0, 0.0, 0.0],
+                    radius: 0.4,
+                    start: 0.0,
+                    end: TAU,
+                }];
+                let tool = extrude(
+                    &profile,
+                    [0.0, 0.0, 1.0],
+                    height,
+                    0.0,
+                    DraftCorner::Curvature,
+                    true,
+                )
+                .unwrap_or_else(|e| panic!("{case}: extrude: {e:?}"));
+                ball.transform(&turn)
+                    .unwrap_or_else(|e| panic!("{case}: turn sphere: {e:?}"));
+                tool.transform(&turn)
+                    .unwrap_or_else(|e| panic!("{case}: turn tool: {e:?}"));
+                let cut = boolean(ball, tool, BooleanOp::Subtract)
+                    .unwrap_or_else(|e| panic!("{case}: cut: {e:?}"))
+                    .unwrap_or_else(|| panic!("{case}: no material left"));
+                let report = cut
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{case}: check: {e:?}"));
+                assert!(report.is_valid(), "{case}: {report}");
+                assert_eq!(
+                    cut.solid_count()
+                        .unwrap_or_else(|e| panic!("{case}: solids: {e:?}")),
+                    1,
+                    "{case}"
+                );
+                assert_eq!(
+                    cut.counts()
+                        .unwrap_or_else(|e| panic!("{case}: counts: {e:?}"))[0],
+                    faces,
+                    "{case}: sphere, bore wall, and blind end only"
+                );
+                let remaining = |q: f64| {
+                    let v = through_volume(q);
+                    if end == "blind" {
+                        (ball_volume + v) * 0.5
+                    } else {
+                        v
+                    }
+                };
+                let (low, high) = (remaining(0.4 + cy.abs()), remaining(0.4 - cy.abs()));
+                let v = cut
+                    .volume(1e-9)
+                    .unwrap_or_else(|e| panic!("{case}: volume: {e:?}"));
+                let numerical = 1e-6 * ball_volume;
+                assert!(
+                    (low - numerical..=high + numerical).contains(&v),
+                    "{case}: volume {v}, expected [{low}, {high}]"
+                );
+                let (record, _) = cut
+                    .to_record()
+                    .unwrap_or_else(|e| panic!("{case}: record: {e:?}"));
+                let (back, _) = Body::from_record(&record, true)
+                    .unwrap_or_else(|e| panic!("{case}: read record: {e:?}"));
+                let report = back
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{case}: record check: {e:?}"));
+                assert!(report.is_valid(), "{case}: record: {report}");
+            }
+        }
+    }
+}
+
 /// A cylinder of `radius` along X from x = -20 to 20 with its axis at height `z`.
 fn x_rod(z: f64, radius: f64) -> Body {
     let c = solidcore_ops::make_cylinder([0.0, 0.0, 0.0], radius, 40.0).unwrap();

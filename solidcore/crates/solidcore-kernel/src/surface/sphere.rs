@@ -2156,6 +2156,8 @@ impl Sphere {
         let param = line_closest_point(cone_orig, cone_axis, sph_cent);
         let closest_pt = cone_orig + param * cone_axis;
         let dist = closest_pt.distance(sph_cent);
+        eprintln!("DIAG sphere-cone distance={dist:e} approx={tol:e} centre={sph_cent:?}");
+        eprintln!("DIAG cone origin={cone_orig:?} axis={cone_axis:?}");
 
         // Is Sphere too far away for intersetions
         if dist - tol > self.radius + max2(cone.bot_radius(), cone.top_radius()) {
@@ -2171,8 +2173,10 @@ impl Sphere {
         // If the sphere center is not on the axis of the cone then just use the
         // traditional intersector.
         if dist > tol {
+            eprintln!("DIAG sphere-cone branch=general");
             return Ok(true);
         }
+        eprintln!("DIAG sphere-cone branch=circles");
 
         // eliminate intersections using bounding boxes.
         let bbox1 = self.normal_box(k, uv_domain)?;

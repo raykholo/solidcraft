@@ -1017,6 +1017,16 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
         self.base.put_starts_on_knot_lines(k)?;
         prioritize_grazing_cylinder_starts(k, &mut self.base)?;
         self.base.set_trace_budget(true);
+        for &start in &self.base.start_points {
+            k.check_cancelled(OP_DI)?;
+            let point = self.base.point(start)?;
+            eprintln!(
+                "DIAG start type={:?} point={:?} uv={:?}",
+                point.point_type,
+                point.crv_pos(),
+                [point.uv_pos(SrfIndex::First), point.uv_pos(SrfIndex::Second)],
+            );
+        }
         while let Some(&start) = self.base.start_points.last() {
             k.check_cancelled(OP_DI)?;
             // keep a copy of the start point (operator= into a fresh element)
@@ -1034,6 +1044,11 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
             self.base.boundary_start = Some(start);
             let traced = self.base.trace_curve(k, start, &out.curves_3d);
             self.base.boundary_start = None;
+            eprintln!(
+                "DIAG trace {start:?}: {traced:?}, points={} closed={}",
+                self.base.curve_points.len(),
+                self.base.curve_is_closed,
+            );
             let traced_ok = ignored(traced)?;
             // (the bound is no status upstream ignores)
             self.base.check_trace_budget()?;

@@ -569,6 +569,10 @@ fn face_seams(k: &mut Kernel, b: &mut Brep, cx: &mut Cx<'_>, f: FaceId) -> Resul
     // Test = FALSE when pFace->Edges intersects pFace->PeriodicSurface->Seam (run at
     // every level; status ignored)
     let problem = face_seam_problem(k, b, f)?;
+    eprintln!(
+        "DIAG check face={f:?} crossed={:?} missing={:?} near={:?}",
+        problem.crossed, problem.missing, problem.near_miss,
+    );
     // 29: Face OuterLoop boundaries cannot cross a periodic surface seam
     let ok = !cx.rep.need(2) || problem.crossed == SurfParamType::Neither;
     rtn &= cx.rep.this_bool(b, C, this, 29, ok)?;
