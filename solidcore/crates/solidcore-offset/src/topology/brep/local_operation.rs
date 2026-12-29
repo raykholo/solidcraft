@@ -2178,8 +2178,9 @@ fn attempted_once(
     }
 }
 
-/// A cylinder's placement and radius: an analytic cylinder, or a cone of semi-angle 0.
-pub(super) fn cylinder_axis(s: &Surface) -> Option<(Axis2Placement, f64)> {
+/// A cylinder's placement and radius: an analytic cylinder, or a cone of semi-angle 0, which is
+/// what a cylinder is read back as once its body was mirrored.
+pub(crate) fn cylinder_axis(s: &Surface) -> Option<(Axis2Placement, f64)> {
     match AnalyticSupport::of(s)? {
         AnalyticSupport::Cylinder { placement, radius } => Some((placement, radius)),
         AnalyticSupport::Cone {

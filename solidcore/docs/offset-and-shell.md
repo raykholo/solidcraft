@@ -583,7 +583,8 @@ corner off the fourth face's normals can't tell the two apart where the fold is 
 past the crease, a round roof of radius r is only s² / 2r off at a distance s. A finished body with
 its corner on such an extension is refused, and the move is made a second time with the corner put
 on the right face. It is done for planes and cylinders; a fold of two planes has its own check
-(`kept_creases_crossed`).
+(`kept_creases_crossed`). A mirrored body's cylinder is a cone of angle 0, and counts as the cylinder
+it is.
 
 The corner of a boss's foot round goes past its own axis in an inset thicker than the round of the
 boss's upright edge (`offset_executive/foot_corner.rs`). The corner is a piece of the torus of

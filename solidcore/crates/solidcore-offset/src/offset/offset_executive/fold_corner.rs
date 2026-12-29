@@ -37,6 +37,7 @@ use crate::query::edge_turn;
 use crate::surface::implicit::AnalyticSupport;
 use crate::surface::surface::p2::SurfaceKind;
 use crate::surface::surface::Surface;
+use crate::topology::brep::local_operation::cylinder_axis;
 use crate::topology::face::{p2 as face2, p4 as face4};
 use crate::topology::{edge, vertex, Brep, EdgeId, FaceId, VertexId};
 
@@ -54,17 +55,24 @@ enum Support {
 impl Support {
     /// The support of face `f` of `b`; `None` where it is neither a plane nor a cylinder.
     fn of(b: &Brep, f: FaceId) -> Result<Option<Self>> {
-        Ok(match face2::surface(b, f)?.and_then(AnalyticSupport::of) {
-            Some(AnalyticSupport::Plane { placement, .. }) => {
-                Some(Self::Flat((placement.origin(), placement.z_axis())))
-            }
-            Some(AnalyticSupport::Cylinder { placement, radius }) => Some(Self::Round(
+        Ok(face2::surface(b, f)?.and_then(Self::of_surface))
+    }
+
+    /// The support `surface` is a part of. A cylinder is one by its shape, not by its label: a
+    /// mirrored body's cylinder is a cone of semi-angle 0 ([`cylinder_axis`]), and a floor made by
+    /// mirroring a roof folds where the roof did.
+    fn of_surface(surface: &Surface) -> Option<Self> {
+        if let Some((placement, radius)) = cylinder_axis(surface) {
+            return Some(Self::Round(
                 placement.origin(),
                 placement.z_axis(),
                 radius.abs(),
-            )),
-            _ => None,
-        })
+            ));
+        }
+        let Some(AnalyticSupport::Plane { placement, .. }) = AnalyticSupport::of(surface) else {
+            return None;
+        };
+        Some(Self::Flat((placement.origin(), placement.z_axis())))
     }
 
     /// The plane, where it is one.
@@ -459,5 +467,47 @@ mod tests {
         let clear = Point3::new(151.0, 0.0, 0.0);
         assert!(round.meets(clear, Vec3::new(0.0, 0.0, 1.0), v).is_none());
         assert!(round.meets(foot, Vec3::new(0.0, 1.0, 0.0), v).is_none());
+    }
+
+    /// The cylinder of radius 150 about the line x = 0, z = -150 is `150 - sqrt(150^2 - 9^2)` under
+    /// z = 0 at x = 9. Its mirror image in z = 0, made as a body's mirror makes it, is as far over
+    /// z = 0 there, and is a cylinder as well. A cone is none.
+    #[test]
+    fn a_mirrored_cylinder_is_a_cylinder() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::surface::cone::Cone;
+
+        let k = Kernel::default();
+        let (up, right) = (Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, 0.0, 0.0));
+        let frame = Axis2Placement::new(Point3::new(0.0, 0.0, -150.0), up, right);
+        let roof = Surface::from(
+            Cone::create_canonical_bounded_cylinder(&k, &frame, 150.0, 0.0, 10.0, 300.0).unwrap(),
+        );
+        let floor = roof
+            .create_mirror_surface(&k, &Axis2Placement::IDENTITY)
+            .unwrap()
+            .copy_and_add_analytics(&k)
+            .unwrap();
+        let low = 150.0 - (150.0_f64 * 150.0 - 81.0).sqrt();
+        for (surface, z) in [(&roof, -low), (&floor, low)] {
+            let support = Support::of_surface(surface).unwrap();
+            assert!(support.flat().is_none(), "{support:?}");
+            assert!(support.holds(Point3::new(9.0, 5.0, z), 1e-9), "{support:?}");
+            assert!(!support.holds(Point3::new(9.0, 5.0, -z), 1e-1));
+        }
+        let cone = Cone::new_bounded(
+            Point3::new(0.0, 0.0, 0.0),
+            right,
+            up,
+            10.0,
+            12.0,
+            0.0,
+            90.0,
+            5.0,
+            false,
+            false,
+            false,
+        );
+        assert!(Support::of_surface(&Surface::from(cone)).is_none());
     }
 }
