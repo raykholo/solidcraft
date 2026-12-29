@@ -776,6 +776,7 @@ pub(super) fn gap_bound(
         k.check_cancelled(GAP_OP)?;
         pieces += 1;
         if pieces > MAX_ENCLOSURE_PIECES {
+            eprintln!("DIAG gap exhausted budget={MAX_ENCLOSURE_PIECES}");
             return Ok(None);
         }
         if let Some(gap) = gap_over(a, b).filter(|&g| g <= tol_3d) {
@@ -789,6 +790,7 @@ pub(super) fn gap_bound(
         stack.push((mid, b));
         stack.push((a, mid));
     }
+    eprintln!("DIAG gap within pieces={pieces}");
     Ok(Some(max_gap))
 }
 

@@ -2350,6 +2350,7 @@ impl Surface {
         // not upstream: a B-spline surface's net bounds the boundary fix-up's moves
         // (`boundary_moves`); its budget is set before each use
         let mut move_bound = MoveBound::of(k, this, approx_tol_3d);
+        eprintln!("DIAG drop bound={} definition={} tol={approx_tol_3d}", move_bound.is_some(), this.procedural_definition().is_some());
         // A net cannot bound a move on a surface evaluated from its definition.
         // Keep its traced Hermite jets instead of flattening a merely nearby,
         // oblique boundary crossing into a tiny-radius UV bend (#17016).
