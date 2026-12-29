@@ -5335,6 +5335,7 @@ fn editing_stages(
             .copied()
             .zip(state.other_edges.iter().copied())
             .collect();
+        eprintln!("DIAG merge edge_classify begin pairs={}", edge_pairs.len());
         for (e, oe) in edge_pairs {
             state.against = Against::default();
             if !classify_edge_faces(
@@ -5368,6 +5369,7 @@ fn editing_stages(
                 break;
             }
         }
+        eprintln!("DIAG merge edge_classify end done={done}");
         if done {
             settled = true;
             break;
@@ -5384,6 +5386,7 @@ fn editing_stages(
     // hair apart are drawn as one, the loop closes round one piece and the other goes with the
     // wrong side. There only a point clear of the other operand by [`LOST_PIECE_DEPTH`] counts.
     let closed = state.intersection_loop_closed;
+    eprintln!("DIAG merge evidence begin settled={settled} closed={closed}");
     let proofs = if settled {
         let clear = if closed { LOST_PIECE_DEPTH } else { 0.0 };
         open_loop_evidence(kernels, primary, other, state, operation, faces, clear)?
@@ -5395,8 +5398,12 @@ fn editing_stages(
     } else {
         proofs.first().map(|p| p.conflict)
     };
+    eprintln!("DIAG merge evidence end");
     resolve_tangent_patches(kernels, state, faces, marks);
+    eprintln!("DIAG merge remaining_classify begin");
     let candidates = classify_remaining(kernels, primary, other, state, operation, marks, faces)?;
+    eprintln!("DIAG merge remaining_classify end");
+    eprintln!("DIAG merge select_copy_cleanup begin");
     if ((solid_operands && manifold) || touching_operands)
         && !options.cookie_cutter
         && !options.imprint_and_classify_faces
@@ -6143,6 +6150,7 @@ fn manifold_boolean_translated(
     let lock = caller_lock.unwrap_or(&mut local_lock);
     let second = usize::from(kernels.other.is_some());
     // Intersections precede binding the classification mark lock upstream.
+    eprintln!("DIAG merge intersect_imprint begin");
     let intersect = intersector
         .intersect_insert_relate(kernels, a, b, attributes)
         .and_then(|()| {
@@ -6152,6 +6160,7 @@ fn manifold_boolean_translated(
                 .extend(intersector.mapped_vertices()?);
             Ok(())
         });
+    eprintln!("DIAG merge intersect_imprint end");
     if let Err(error) = intersect {
         a.set_editing_enabled(edit_a);
         b.set_editing_enabled(edit_b);
@@ -6167,6 +6176,7 @@ fn manifold_boolean_translated(
         return Err(error);
     }
     let mut faces = Faces::default();
+    eprintln!("DIAG merge editing begin");
     let result = editing_stages(
         kernels,
         a,
@@ -6181,6 +6191,7 @@ fn manifold_boolean_translated(
         &mut faces,
         orig_slots,
     );
+    eprintln!("DIAG merge editing end");
     let left_out = intersector.take_dropped_definition();
     let result = result.map_err(|error| rooted_in_left_out_edge(error, left_out));
     if matches!(result, Ok(true)) {

@@ -434,8 +434,10 @@ mod smlib {
     fn passes(r: std::result::Result<Option<&Body>, &KernelError>, operands: &[&Body]) -> bool {
         match r {
             Ok(Some(body)) => {
+                eprintln!("DIAG validation begin");
                 let kept = crate::validation::step() != Step::Defer
                     || crate::validation::would_keep("SMLib boolean", body, operands).unwrap_or_else(|e| stopped(&e));
+                eprintln!("DIAG validation end");
                 kept && measures(body)
             }
             Ok(None) => true,
@@ -447,14 +449,20 @@ mod smlib {
     /// measures 0. Its volume is integrated, and kept with the body, only where the cheap answer
     /// does not settle it. `true` for stopped work, which is not to be tried again.
     fn measures(body: &Body) -> bool {
-        crate::blend::clearly_encloses_volume(body) || integrates(body)
+        eprintln!("DIAG measure enclosure begin");
+        let enclosed = crate::blend::clearly_encloses_volume(body);
+        eprintln!("DIAG measure enclosure end enclosed={enclosed}");
+        enclosed || integrates(body)
     }
 
     /// Whether the volume of `body` integrates. Beside a pole a trim within its tolerance can
     /// still sweep far round it, and a body that passes the check then has no measure (#29854).
     /// `true` for stopped work, which is not to be tried again.
     fn integrates(body: &Body) -> bool {
-        body.measured_volume().map_or_else(|e| stopped(&e), |_| true)
+        eprintln!("DIAG measure integral begin");
+        let measured = body.measured_volume().map_or_else(|e| stopped(&e), |_| true);
+        eprintln!("DIAG measure integral end measured={measured}");
+        measured
     }
 
     /// Whether `made` is in no more pieces than `of`, the body it was made from (or is no body).
@@ -500,6 +508,7 @@ mod smlib {
 
     /// One try of [`boolean_as_read`].
     fn boolean_once(a: &Body, b: &Body, op: BoolOp, turn: Option<BallTurn>) -> Result<Option<Body>> {
+        eprintln!("DIAG prepare begin faces={}/{} ball={}", a.face_count(), b.face_count(), has_ball_face(a) || has_ball_face(b));
         #[cfg(test)]
         TRIES.set(TRIES.get() + 1);
         a.require_brep("a boolean")?;
@@ -538,11 +547,13 @@ mod smlib {
     /// [`boolean`] of `a` and `b` as SMLib's `sa` and `sb`, each with its numbering and [`turned`]
     /// by `turn` already.
     fn combine(a: &Body, b: &Body, (sa, oa): Operand, (sb, ob): Operand, op: BoolOp, turn: Option<BallTurn>) -> Result<Option<Body>> {
+        eprintln!("DIAG prepare end");
         let kind = kind(op);
         // The operands tagged and combined, the tagged copies consumed (solidcore#3359). Where the
         // step is not checked now, an operand made for this operation alone (not a body's kept
         // form) is handed over and tagged itself, not copied first: nothing reads it after.
         let step = crate::validation::step();
+        eprintln!("DIAG raw boolean begin checked={}", step == Step::Check);
         let (r, check_operands) = if step == Step::Check {
             let Some(r) = sa.boolean_tagged(&sb, kind).map_err(|e| failed("operation", e))? else { return Ok(None) };
             (r, Some((sa, sb)))
@@ -604,7 +615,11 @@ mod smlib {
             };
             (r, None)
         };
+        eprintln!("DIAG raw boolean end");
+        eprintln!("DIAG export begin");
         let (body, or) = body_from_smlib_ordered(&r)?;
+        eprintln!("DIAG export end");
+        eprintln!("DIAG history begin");
         let body = body.sharing_geometry_with(&[a, b]);
         let history = match (oa, ob, or) {
             (Some(oa), Some(ob), Some(or)) => r.history().map_err(|e| failed("history", e))?.history(&[oa, ob], &or).map(Some).unwrap_or_else(|e| {
@@ -614,8 +629,11 @@ mod smlib {
             _ => None,
         };
         let body = with_history(body, history, a, b);
+        eprintln!("DIAG history end");
         if let Some((sa, sb)) = check_operands {
+            eprintln!("DIAG decoded_check begin");
             checked_decoded(&body, &[&sa, &sb], &[a, b], (op == BoolOp::Cut).then_some((a, b)))?;
+            eprintln!("DIAG decoded_check end");
         }
         if step == Step::Defer && op == BoolOp::Cut {
             return Ok(Some(body.left_cut_unchecked("SMLib boolean", &[a, b], a.solid_id())));

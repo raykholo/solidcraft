@@ -512,7 +512,9 @@ pub fn boolean(a: Body, b: Body, op: BooleanOp) -> Result<Option<Body>> {
 /// As [`boolean`]; under [`Contract::Proved`], [`Error::NotSolidBecause`] too for a result of
 /// proved solids that is not proved valid and facing out.
 pub fn boolean_with(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result<Option<Body>> {
+    eprintln!("DIAG touching preflight begin");
     let taken = touching::few_at_a_time(&a, &b, op, contract)?;
+    eprintln!("DIAG touching preflight end");
     touching::kept(taken, || boolean_as_one(a, b, op, contract))
 }
 

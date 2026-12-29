@@ -160,6 +160,7 @@ pub(crate) fn tools(
         },
     };
     let loops: Vec<cad_values::Loop2> = regions.iter().flat_map(|r| r.loops().cloned()).collect();
+    eprintln!("DIAG grid plan begin");
     let plan = match cell_sketch {
         None => solidcraft_feature_cell_grid::route::plan_cell_grid(&loops, &spec),
         Some(id) => {
@@ -191,6 +192,7 @@ pub(crate) fn tools(
         }
     }
     .map_err(refused)?;
+    eprintln!("DIAG grid plan end cells={}", plan.cells.len());
     if plan.cells.is_empty() {
         return Err(DocError::Invalid("no cell fits inside the profiles: use smaller cells, a thinner web or `clip: free`".into()));
     }
@@ -205,6 +207,7 @@ pub(crate) fn tools(
         append_warning(warning, note.clone());
     }
     // How far the cells go, measured where the targets are shown.
+    eprintln!("DIAG grid depth begin");
     let shown = targets_as_shown(st, f, &crate::plain(targets))?;
     let reach = if *through_all {
         exact_reach(&shown, &ss.plane, &scope)?
@@ -224,6 +227,8 @@ pub(crate) fn tools(
         crate::Direction::Symmetric => (-reach / 2.0, reach / 2.0),
     };
     extrude_within_reach([lo, hi])?;
+    eprintln!("DIAG grid depth end through_all={} lo={lo} hi={hi}", through_all);
+    eprintln!("DIAG grid extrude_pack begin");
     let mut tools: Vec<Traced> = Vec::new();
     for cell in &plan.cells {
         let pieces = solidcraft_feature_cell_grid::route::cell_regions(cell).map_err(refused)?;

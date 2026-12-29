@@ -440,6 +440,93 @@ fn a_raised_cell_that_bridges_two_plates_joins_them() {
     assert!((volume(&s) - (60.0 * 62.0 * 3.0 + 25.0 * 100.0 * 1.5)).abs() < 1e-6, "{}", volume(&s));
 }
 
+/// A public-safe diagnostic for the unshared design in #33108, not its exact reproduction.
+/// Twenty separate snapped hexagon fields cut the same shelled, rounded box, then rebuild cold.
+#[test]
+fn twenty_hexagon_fields_on_a_rounded_shell_rebuild_without_a_saved_model() {
+    let execute = |s: &mut Session, step: &str, command: &str, params: Value| {
+        eprintln!("DIAG {step} {command} begin");
+        let reply = s.execute(command, &params).unwrap_or_else(|e| panic!("{step} {command} {params}: {e:?}"));
+        eprintln!("DIAG {step} {command} end");
+        reply
+    };
+    let mut s = crate::session();
+    execute(&mut s, "box", "solid.box", json!({"length": 225, "width": 90, "height": 40, "body_name": "Tray"}));
+    execute(&mut s, "shell", "solid.shell", json!({"body": "Tray", "faces": [[112.5, 45, 40]], "thickness": 1.8}));
+    // Round the four outer upright edges and the four bottom edges, leaving the top rim sharp.
+    // Radius 1 is less than the wall, so the inner cavity [1.8,223.2] x [1.8,88.2] x [1.8,40]
+    // stays rectangular. The bottom corners have spherical patches as well as cylindrical rounds.
+    execute(
+        &mut s,
+        "round",
+        "solid.fillet",
+        json!({"body": "Tray", "radius": 1, "type": "constant", "corner": "rolling", "tangent_chain": false, "edges": [
+            [0, 0, 20], [225, 0, 20], [225, 90, 20], [0, 90, 20],
+            [112.5, 0, 0], [225, 45, 0], [112.5, 90, 0], [0, 45, 0]
+        ]}),
+    );
+    execute(&mut s, "pad", "sketch.create", json!({"plane": "XY", "offset": 1.8, "name": "Pad"}));
+    execute(&mut s, "pad", "sketch.rectangle.two_point", json!({"p0": [100, 41], "p1": [125, 49]}));
+    execute(&mut s, "pad", "sketch.finish", json!({}));
+    execute(&mut s, "pad", "solid.extrude", json!({"sketch": "Pad", "distance": 3, "operation": "join", "targets": ["Tray"]}));
+
+    // For a radius-1 outer box with no round on its top edges, the removed volume is
+    // (4-pi)H + (2-pi/2)(L+W) - (8-7pi/3). Integrate its bottom radius-1 cross sections:
+    // (L-2)(W-2) + 2(L+W-4)q + pi*q^2, q = sqrt(1-(z-1)^2), for z in [0,1].
+    // Above z=1 its area is LW-(4-pi). Subtract the rectangular cavity and add the 25x8x3 pad.
+    let pi = std::f64::consts::PI;
+    let rounded_off = (4.0 - pi) * 40.0 + (2.0 - pi / 2.0) * 315.0 - (8.0 - 7.0 * pi / 3.0);
+    let uncut = 225.0 * 90.0 * 40.0 - 221.4 * 86.4 * 38.2 - rounded_off + 25.0 * 8.0 * 3.0;
+    let measured = volume(&s);
+    assert!((measured - uncut).abs() < 1e-7 * uncut, "uncut: {measured} vs {uncut}");
+
+    // Size is the INSCRIBED DIAMETER: s=4, web=2, pitch=6, column step h=3sqrt(3), r=4/sqrt(3).
+    // The field x=+/-11/sqrt(3), y=+/-6 already lies on snap lines. Column i=0 has one whole
+    // cell and two halves (centres y=0,+/-6); each of i=+/-1 has two 5/6 pentagons (y=+/-3).
+    // No other cell reaches the field: 7 pieces, total (1+2/2+4*5/6)*8sqrt(3)=128sqrt(3)/3.
+    // Fields are disjoint and clear of the walls, rounds and pad. Ten start at z=-0.2 and cut
+    // 1.8 deep (1.6 of the floor); ten cut 10 deep (the full 1.8 floor), so the total is 34A.
+    let root3 = 3.0_f64.sqrt();
+    let half_width = 11.0 / root3;
+    for column in 0..5 {
+        for row in 0..4 {
+            let (x, y) = (22.5 + 45.0 * f64::from(column), 11.25 + 22.5 * f64::from(row));
+            let field = format!("Field{column}_{row}");
+            // Both plane encodings from the report: offset XY and an explicitly placed frame.
+            let (plane, p0, p1) = if row < 2 {
+                (json!({"plane": "XY", "offset": -0.2}), [x - half_width, y - 6.0], [x + half_width, y + 6.0])
+            } else {
+                let plane = json!({"plane": {"origin": [x, y, -0.2], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}});
+                (plane, [-half_width, -6.0], [half_width, 6.0])
+            };
+            execute(&mut s, &field, "sketch.create", with(plane, json!({"name": field.as_str()})));
+            execute(&mut s, &field, "sketch.rectangle.two_point", json!({"p0": p0, "p1": p1}));
+            execute(&mut s, &field, "sketch.finish", json!({}));
+            let depth = if row < 2 { 1.8 } else { 10.0 };
+            execute(
+                &mut s,
+                &field,
+                "solid.cell_grid",
+                json!({"sketch": field.as_str(), "shape": "hexagon", "dot_grid": "hexagonal", "size": 4, "web": 2,
+                    "clip": "snap", "anchor": [x, y, -0.2], "depth": depth, "direction": "positive", "targets": ["Tray"]}),
+            );
+        }
+    }
+    let expected = uncut - 34.0 * 128.0 * root3 / 3.0;
+    let measured = volume(&s);
+    assert!((measured - expected).abs() < 1e-7 * expected, "edited: {measured} vs {expected}");
+    // No saved model or shared evaluation cache: take the same rebuild branch as a cold CLI load.
+    eprintln!("DIAG cold rebuild begin");
+    let reopened = Session::opened((*s.doc).clone(), None);
+    eprintln!("DIAG cold rebuild end");
+    for result in &reopened.model.results {
+        assert!(result.error.is_none(), "cold feature {}: {:?}", result.name, result.error);
+    }
+    assert_eq!(reopened.model.state().bodies.len(), 1);
+    let measured = volume(&reopened);
+    assert!((measured - expected).abs() < 1e-7 * expected, "cold: {measured} vs {expected}");
+}
+
 /// Cuts grids of square cells (10 mm on a 12 mm pitch) through a 3 mm plate, from 250 to 1000
 /// cells (a tool of more than 1024 cells fails in the kernel: 39 x 38 ended in "shell count"), and prints what each took. Cells are whole, so a `cols` x `rows` plate cuts exactly that many.
 /// Run by hand, on a quiet machine: `cargo test --profile ci -p solidcraft-engine cell_grid_speed -- --ignored --nocapture`.

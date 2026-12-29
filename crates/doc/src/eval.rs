@@ -18971,13 +18971,16 @@ fn apply_traced_with(
             // many faces costs the kernel minutes (#18821: 347 s for the cup of the report,
             // against 30 s for the cut the box was measured for). Nor is a tool that meets the
             // box of the body's vertices, which lies inside its exact box.
+            eprintln!("DIAG cut tool_bounds begin");
             let reach: Option<Vec<Option<solidcraft_geom::Aabb3>>> =
                 (op == Operation::Cut && !tools.iter().any(|t| t.body.is_mesh())).then(|| tools.iter().map(|t| more::exact_box(&t.body)).collect());
+            eprintln!("DIAG cut tool_bounds end");
             let mut jobs: Vec<(usize, Option<Mat>)> = Vec::new();
             for &ti in &target_idx {
                 let Some(target) = state.bodies.get(ti) else { continue };
                 // The tools meet the target where it is shown: in its frame (#3383).
                 let into = tool_frame(&target.name);
+                eprintln!("DIAG cut target_reach begin target={}", ti);
                 if let Some(reach) = &reach
                     && into.is_none()
                     && !reach.is_empty()
@@ -18990,8 +18993,10 @@ fn apply_traced_with(
                 {
                     continue;
                 }
+                eprintln!("DIAG cut target_reach end target={}", ti);
                 jobs.push((ti, into));
             }
+            eprintln!("DIAG cut target_reach done jobs={}", jobs.len());
             // Each outcome carries the material the cut took from the target, when it keeps it.
             enum CutOutcome {
                 Replace(Box<Traced>, Option<Traced>),
@@ -41896,7 +41901,9 @@ fn eval_feature_kind(
             st.slow_cuts.remove(&f.id);
             let mut cells = 0;
             let resolved_targets = resolve_target_inputs(doc, st, f, targets, target_features, warning)?;
+            eprintln!("DIAG grid tools begin feature={}", f.id);
             let tools = cell_grid::tools(doc, vals, f, st, warning, &mut cells)?;
+            eprintln!("DIAG grid tools end feature={} cells={} tools={}", f.id, cells, tools.len());
             if cells > cell_grid::SLOW_CUT_CELLS {
                 st.slow_cuts.insert(f.id, cells);
             }
@@ -41905,7 +41912,9 @@ fn eval_feature_kind(
             // to join they are a new body, and one that stands inside the body changes nothing,
             // with no warning.
             let before: Option<Vec<Body>> = (op == Operation::Cut).then(|| st.bodies.iter().map(|b| b.body.clone()).collect());
+            eprintln!("DIAG grid apply begin feature={}", f.id);
             apply_traced(doc, st, f, tools, op, &resolved_targets)?;
+            eprintln!("DIAG grid apply end feature={}", f.id);
             if before.as_deref().is_some_and(|before| cut_left_bodies_unchanged(before, st)) {
                 append_warning(warning, "the cut removes no material; check where its profile lies, the direction and the depth".into());
             }

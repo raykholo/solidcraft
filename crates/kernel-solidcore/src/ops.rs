@@ -28,7 +28,10 @@ pub fn boolean(a: &Body, b: &Body, op: BoolOp) -> Result<Option<Body>> {
     crate::profile::timed(crate::profile::Kind::Boolean, "boolean", || {
         // A tool apart from the body (their exact boxes, grown by the tolerances, do not meet)
         // leaves a cut the body itself and an intersection nothing, with no intersection work.
-        if matches!(op, BoolOp::Cut | BoolOp::Intersect) && apart(a, b)? {
+        eprintln!("DIAG adapter apart begin faces={}/{}", a.face_count(), b.face_count());
+        let separated = matches!(op, BoolOp::Cut | BoolOp::Intersect) && apart(a, b)?;
+        eprintln!("DIAG adapter apart end separated={separated}");
+        if separated {
             return Ok(match op {
                 BoolOp::Cut => Some(crate::boolean_record::operand(a, 0, &crate::record::counts(&[a, b]))),
                 _ => None,
