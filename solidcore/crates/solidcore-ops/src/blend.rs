@@ -10440,10 +10440,10 @@ fn blend_session(
         limit.set(all);
         let made = ran??;
         // (not upstream, #33887) an asked edge a larger blend took off whole, its own blend
-        // missing: both built. Where that fails, the blend without it stands, and says so
+        // missing: both built. Where that fails, refuse the incomplete blend with its reason.
         match trim.left_without.take() {
             Some(left) if setbacks.is_empty() && corners == Corners::Filled => {
-                or_without_them(body, kind, options, made, left)
+                restore_taken_edges(body, kind, options, made, left)
             }
             _ => Ok(made),
         }
@@ -10541,21 +10541,20 @@ fn blend_session(
 }
 
 /// `made`, the blend on `body` that an overflowing blend took the edges of `left` out of, with
-/// their own blends too ([`taken_whole::with_taken_edges`]); as it is, `body` untouched, where
-/// those do not build.
+/// their own blends too ([`taken_whole::with_taken_edges`]). Refuses the blend where those
+/// rounds cannot be restored: the partial body does not fulfil the requested operation.
 ///
 /// # Errors
-/// A cancellation, the fuel run out, or the body changed meanwhile.
+/// A restoration failure, a cancellation, the fuel run out, or the body changed meanwhile.
 /// `body` then holds the blend without those edges' own, not what the caller gave: SolidCraft
 /// blends a copy it drops on any error.
-fn or_without_them(
+fn restore_taken_edges(
     body: &Body,
     kind: Blend,
     options: BlendOptions,
     mut made: Blended,
     left: LeftWithout,
 ) -> Result<Blended> {
-    let (note, failed) = (crate::session::note(), crate::session::failed_so_far());
     let places: Vec<usize> = left.edges.iter().map(|&(place, ..)| place).collect();
     match crate::attempts::run_opt("ops.blend.with_taken_edges", || {
         taken_whole::with_taken_edges(body, kind, &made.made, left, options)
@@ -10568,12 +10567,13 @@ fn or_without_them(
                 }
             }
         }
-        Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
-            return Err(e);
-        }
-        Ok(None) | Err(_) => {
-            crate::session::note_back(note);
-            crate::session::failure_back(failed);
+        Err(e) => return Err(e),
+        Ok(None) => {
+            return Err(Error::Refused {
+                operation: "blend::restore_taken_edges",
+                reason: "the rounds removed by the larger round could not be restored without \
+                         losing material or leaving an incomplete blend",
+            });
         }
     }
     Ok(made)

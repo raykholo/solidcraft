@@ -276,7 +276,13 @@ pub(super) fn with_taken_edges(
         }
     }
     for (_, edge, size) in left.edges {
-        let (alone, blended) = alone_at(edge, size)?;
+        eprintln!("DIAG restore_alone edge={edge} size={size:.17e}");
+        let built = alone_at(edge, size);
+        if let Err(error) = &built {
+            eprintln!("DIAG restore_alone error={error:?}");
+        }
+        let (alone, blended) = built?;
+        eprintln!("DIAG restore_alone dropped={:?}", blended.dropped);
         mark_made(&alone, &blended.made)?;
         out = match intersected(out, alone)? {
             Some(both) => both,
@@ -325,7 +331,16 @@ fn mark_made(body: &Body, made: &[usize]) -> Result<()> {
 /// The intersection of two blended copies of one part; `None` where nothing is left.
 fn intersected(a: Body, b: Body) -> Result<Option<Body>> {
     crate::attempts::run_opt("ops.blend.taken_whole_intersect", || {
-        crate::boolean::boolean(a, b, BooleanOp::Intersect)
+        let answer = crate::boolean::boolean(a, b, BooleanOp::Intersect);
+        match &answer {
+            Ok(Some(_)) => eprintln!("DIAG restore_intersection body"),
+            Ok(None) => eprintln!("DIAG restore_intersection empty"),
+            Err(error) => eprintln!(
+                "DIAG restore_intersection error={error:?} detail={:?}",
+                crate::session::failed_so_far().1,
+            ),
+        }
+        answer
     })
 }
 
@@ -337,6 +352,7 @@ fn finished(body: &Body, expect: Expect, contract: Contract) -> Result<Option<Ve
             done(k, b, expect, contract)
         })?;
         if let Err(e) = finished {
+            eprintln!("DIAG restore_check error={e:?}");
             return Ok(Err(e));
         }
         let mut made = Vec::new();

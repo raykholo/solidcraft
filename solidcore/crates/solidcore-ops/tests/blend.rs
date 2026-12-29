@@ -41116,20 +41116,108 @@ fn an_edge_a_larger_overflowing_round_takes_off_whole_has_its_own_round_too() {
     }
 }
 
+/// Three top rounds on a block `L x W x H`. At height `t` above `H-r`, put
+/// `a = sqrt(r^2-t^2)`. The retained section is `(L-2r+2a)(W-r+a)`, up to
+/// `T = r` for `r <= W`, otherwise `T = sqrt(2rW-W^2)`. The antiderivatives are
+/// `integral(a) = (t*a + r^2*asin(t/r))/2` and `integral(a^2) = r^2*t-t^3/3`.
+/// Adding the unchanged base `LW(H-r)` gives the volume below, independently of the build.
+/// At `R5.3265`, the issue's block keeps 4600.684988 cubic mm, while the long round
+/// alone keeps 4636.248024. At the working neighbours `R5.247` and `R5.459` the same
+/// integral gives 4607.109581 and 4589.808867 respectively. Losing the original short
+/// edges above `R5.3` does not remove the material their rounds must cut away.
+fn assert_three_top_rounds(dims: [f64; 3], radii: &[f64], cyclic: bool) {
+    all_fixes();
+    let orient = |[x, y, z]: [f64; 3]| if cyclic { [z, x, y] } else { [x, y, z] };
+    let [l, w, h] = dims;
+    for &r in radii {
+        let (t, a) = if r <= w {
+            (r, 0.0)
+        } else {
+            ((2.0 * r * w - w * w).sqrt(), r - w)
+        };
+        let want = l * w * (h - r)
+            + ((l - 2.0 * r) * (w - r) + 2.0 * r * r) * t
+            - 2.0 * t * t * t / 3.0
+            + (l + 2.0 * w - 4.0 * r) * (t * a + r * r * (t / r).asin()) / 2.0;
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let b = make_box([0.0; 3], orient(dims)).unwrap();
+            let at = [[0.0, w / 2.0, h], [l, w / 2.0, h], [l / 2.0, w, h]];
+            let edges = order.map(|i| edge_at(&b, orient(at[i])));
+            let made = blend_with(
+                &b,
+                Blend::Round,
+                &edges,
+                &[r],
+                &[],
+                Corners::Filled,
+                BlendOptions {
+                    turn: Turn::Auto,
+                    ..BlendOptions::default()
+                },
+            )
+            .unwrap_or_else(|e| panic!("{dims:?} r={r} cyclic={cyclic} {order:?}: {e:?}"));
+            assert_eq!(made.dropped, [false; 3], "r={r} {order:?}");
+            assert_eq!(made.made.len(), 3, "r={r} {order:?}");
+            assert_eq!(b.solid_count().unwrap(), 1);
+            let report = b.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "r={r} {order:?}: {}", report.text);
+            let got = b.volume(1e-10).unwrap();
+            assert!(rel(got, want) < 1e-7, "r={r} {order:?}: {got} vs {want}");
+        }
+    }
+}
+
+/// All six pick orders of #43426, together with both working neighbouring radii.
+/// Without the fix the middle row leaves two picks out and has the long round's volume.
+#[test]
+fn three_top_rounds_just_above_the_block_width() {
+    assert_three_top_rounds([32.1, 5.3, 28.4], &[5.247, 5.3265, 5.459], false);
+}
+
+/// A proper cyclic turn `(x,y,z) -> (z,x,y)` preserves the section integral above.
+/// This orientation also lost both short rounds in the diagnostic run.
+#[test]
+fn three_top_rounds_past_the_width_after_a_cyclic_turn() {
+    assert_three_top_rounds([32.1, 5.3, 28.4], &[5.247, 5.3265, 5.459], true);
+}
+
+/// The larger reported block at `r = 1.001 W`, also measured with two rounds missing.
+/// The same integral gives 8310157.775253 cubic mm, for each of the six pick orders.
+#[test]
+fn three_top_rounds_past_the_width_of_a_large_block() {
+    let dims = [365.8866, 110.8625, 236.6949];
+    assert_three_top_rounds(dims, &[110.973_362_5], false);
+}
+
 /// Three rounds on a 12.74 x 8.64 x 5.8 block: R7 and R3.37 on the two long bottom edges, 8.64 apart, so
 /// they run through each other, and R2.7 on the front left upright, which the R7 takes off whole. The
 /// two together already come out wrong (tangency-labs/solidcraft#40783: 454.63, where the block less all three rounds' regions
-/// is 471.86). The upright's own round on top of that is further off (452.44), so it is not added and is
-/// still reported as left out. Its volume is not pinned: it is wrong.
+/// is 471.86). The upright's own round on top of that is further off (452.44), so the
+/// complete blend is refused. A partial body with a requested edge sharp is not success.
+/// Its volume is not pinned: it is wrong. At R1.6 the two bottom bands are disjoint
+/// (`7 + 1.6 < 8.64`), and all three rounds must still build.
 #[test]
-fn an_edge_taken_by_rounds_that_run_through_each_other_is_still_reported_left_out() {
+fn an_edge_taken_by_rounds_that_run_through_each_other_refuses_an_incomplete_blend() {
     all_fixes();
     let b = make_box([0.0; 3], [12.74, 8.64, 5.8]).unwrap();
     let at = [[0.0, 0.0, 2.9], [6.37, 0.0, 0.0], [6.37, 8.64, 0.0]];
     let edges = at.map(|p| nearest_edge(&b, p));
     let sizes = [2.7, 7.0, 3.37];
-    let made = blend(&b, Blend::Round, &edges, &sizes, &[], Corners::Filled).unwrap();
-    assert_eq!(made.dropped, [true, false, false]);
+    let error = blend(&b, Blend::Round, &edges, &sizes, &[], Corners::Filled).unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Refused {
+            operation: "blend::restore_taken_edges",
+            ..
+        }
+    ));
     // the R3.37 made to clear the R7 (7 + 1.6 < 8.64): the upright's round is built
     let b = make_box([0.0; 3], [12.74, 8.64, 5.8]).unwrap();
     let edges = at.map(|p| nearest_edge(&b, p));

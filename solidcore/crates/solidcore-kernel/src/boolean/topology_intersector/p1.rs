@@ -1444,6 +1444,12 @@ fn certified_vertex_gaps<O: ClassObject>(
             } else {
                 min2(rounded(point, ends[0]), rounded(point, ends[1]))
             };
+            eprintln!(
+                "DIAG certified_edge vertex={vid:?} point={point:?} incident_vertex={ovid:?} \
+                 incident_point={:?} edge={e:?} kind={} interval={:?} ends={ends:?} \
+                 start={start:?} end={end:?} gap={edge_gap:.17e} stored={:.17e}",
+                ob.vertex(ovid)?.point, curve.class_string(), ed.interval, ed.tolerance,
+            );
             if edge_gap > ed.tolerance {
                 if let Some(h) = brep.topology_handle_in(ob, EntityRef::Edge(e)) {
                     out.push((h, edge_gap));
@@ -1471,6 +1477,11 @@ fn certified_vertex_gaps<O: ClassObject>(
             let w = point - position.origin();
             let face_gap = (w.dot(normal) / length).abs()
                 + gamma(8) * (point.length() + position.origin().length() + w.length());
+            eprintln!(
+                "DIAG certified_plane vertex={vid:?} point={point:?} face={f:?} \
+                 origin={:?} normal={normal:?} gap={face_gap:.17e}",
+                position.origin(),
+            );
             gap = max2(gap, face_gap);
         }
     }
@@ -2926,6 +2937,15 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                         finals.push(v);
                     }
                 }
+                eprintln!(
+                    "DIAG certified_definition pv={pv:?} vd={vd:?} exact={exact} \
+                     source_kinds={:?} proto={:?} definition={:?}",
+                    [def.src_topo(1), def.src_topo(2)].map(|o| o.map(|o| o.class_kind())),
+                    proto_vertex.position(), def.position(),
+                );
+                for &v in &finals {
+                    eprintln!("DIAG certified_final point={:?}", brep.vertex_point(v)?);
+                }
                 definitions.push((exact, finals));
             }
         }
@@ -2980,7 +3000,24 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         growths.extend(raise_growths(&raises, &merged_with, |m, mates| {
             merged_reach(&*brep, m, mates)
         })?);
-        if let Some((_, needed, fits_below)) = first_reaching(&growths) {
+        if let Some((v, needed, fits_below)) = first_reaching(&growths) {
+            eprintln!(
+                "DIAG certified_refusal point={:?} needed={needed:.17e} fits={fits_below:?}",
+                ClassGeometry::classification_vertex_point(&*brep, v),
+            );
+            for g in growths.iter().filter(|g| g.vertex == v) {
+                for &(far, apart, stored) in &g.reach {
+                    let grown = growths.iter().filter(|h| far == Some(h.vertex))
+                        .fold(stored, |t, h| t.max(h.tolerance));
+                    eprintln!(
+                        "DIAG certified_reach point={:?} far={:?} apart={apart:.17e} \
+                         own={:.17e} far_stored={stored:.17e} far_grown={grown:.17e}",
+                        ClassGeometry::classification_vertex_point(&*brep, g.vertex),
+                        far.and_then(|f| ClassGeometry::classification_vertex_point(&*brep, f)),
+                        g.tolerance,
+                    );
+                }
+            }
             return Err(Failure::new(
                 OP_CERTIFIED_GAPS,
                 BooleanFailure::MergedVertexReaches { needed, fits_below },

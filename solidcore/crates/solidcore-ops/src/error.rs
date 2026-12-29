@@ -646,6 +646,16 @@ pub enum Error {
         /// of `union_copies` leaks the same way.
         by_rule: bool,
     },
+    /// A Boolean's merged vertex would cover another vertex when grown to its certified
+    /// gaps (`BooleanFailure::MergedVertexReaches`). The bound is on the representation's
+    /// tolerance, not on a fillet radius. Still a generic kernel failure, as before it was
+    /// named, so other callers retain their construction choices.
+    MergedVertexReaches {
+        /// The tolerance needed to cover the vertex's gaps.
+        needed: f64,
+        /// A tolerance strictly below this stays clear; `None` where none fits.
+        fits_below: Option<f64>,
+    },
     /// A record the conversion cannot carry to the kernel, and why.
     Record(String),
     /// The kernel panicked; the session caught it: the call, then the panic's message.
@@ -842,7 +852,8 @@ impl Error {
     /// status (a measure that is not finite, an unclassified locate). A caller that treats every such failure
     /// alike (for example as one a thinner wall may cure) asks this rather than matching the
     /// variant, so it stays correct when the status leaves the error (RFC 0024 §7.2, §7.4).
-    /// Also true for [`Error::NoSectorForNewEdgeuse`] and [`Error::SolidLeaks`], kernel failures
+    /// Also true for [`Error::NoSectorForNewEdgeuse`], [`Error::SolidLeaks`] and
+    /// [`Error::MergedVertexReaches`], kernel failures
     /// that name where the kernel stopped and were a bare status before they were named: naming
     /// them changes no caller's path.
     #[must_use]
@@ -850,20 +861,26 @@ impl Error {
     pub const fn is_generic_kernel_failure(&self) -> bool {
         matches!(
             self,
-            Error::Status(_) | Error::NoSectorForNewEdgeuse | Error::SolidLeaks { .. }
+            Error::Status(_)
+                | Error::NoSectorForNewEdgeuse
+                | Error::SolidLeaks { .. }
+                | Error::MergedVertexReaches { .. }
         )
     }
 
     /// The kernel status a generic kernel failure ([`Error::is_generic_kernel_failure`])
     /// stands for: a bare status's own number, and `SM_ERR` (1001) for
-    /// [`Error::NoSectorForNewEdgeuse`] and [`Error::SolidLeaks`]; `None` for every other error. For a caller that still
+    /// [`Error::NoSectorForNewEdgeuse`], [`Error::SolidLeaks`] and
+    /// [`Error::MergedVertexReaches`]; `None` for every other error. For a caller that still
     /// reads the number; it goes with the status (RFC 0024 §7.4).
     #[must_use]
     #[allow(deprecated)] // the status variant's number
     pub const fn generic_status(&self) -> Option<i32> {
         match self {
             Error::Status(s) => Some(*s),
-            Error::NoSectorForNewEdgeuse | Error::SolidLeaks { .. } => Some(FAILED),
+            Error::NoSectorForNewEdgeuse
+            | Error::SolidLeaks { .. }
+            | Error::MergedVertexReaches { .. } => Some(FAILED),
             _ => None,
         }
     }
@@ -931,7 +948,7 @@ impl Error {
         match self {
             Error::Status(status) => Some(*status),
             // passed on as this before it was named, and still
-            Error::SolidLeaks { .. } => Some(FAILED),
+            Error::SolidLeaks { .. } | Error::MergedVertexReaches { .. } => Some(FAILED),
             _ => None,
         }
     }
@@ -1037,6 +1054,7 @@ impl Error {
             Error::ResultBoundsNoMaterial => "ResultBoundsNoMaterial",
             Error::NoSectorForNewEdgeuse => "NoSectorForNewEdgeuse",
             Error::SolidLeaks { .. } => "SolidLeaks",
+            Error::MergedVertexReaches { .. } => "MergedVertexReaches",
             Error::Record(..) => "Record",
             Error::Internal(..) => "Internal",
             Error::Unported(..) => "Unported",
@@ -1288,6 +1306,7 @@ impl Error {
             | Error::OperandSelfIntersects { .. }
             | Error::NoSectorForNewEdgeuse
             | Error::SolidLeaks { .. }
+            | Error::MergedVertexReaches { .. }
             | Error::LawCornerWhereItCloses { .. }
             | Error::Record(..)
             | Error::EdgeNotBlendable { .. }
@@ -2641,6 +2660,16 @@ impl std::fmt::Display for Error {
             Error::ResultBoundsNoMaterial => f.write_str(
                 solidcore::error::boolean::BooleanFailure::RESULT_BOUNDS_NO_MATERIAL,
             ),
+            Error::MergedVertexReaches { needed, fits_below } => {
+                use solidcore::error::boolean::BooleanFailure;
+                std::fmt::Display::fmt(
+                    &BooleanFailure::MergedVertexReaches {
+                        needed: *needed,
+                        fits_below: *fits_below,
+                    },
+                    f,
+                )
+            }
             // the status stays in the words: it is what the bare status said before
             Error::NoSectorForNewEdgeuse => write!(
                 f,
@@ -2900,6 +2929,16 @@ fn typed(e: SolidError) -> Error {
                 reason: MassFailure::MESH_VOLUME_SIGN_UNCERTAIN_REASON,
             }
         }
+        // Keep the reason and the measured bounds when restoration cannot place its vertices.
+        e if matches!(
+            e.boolean_failure(),
+            Some(BooleanFailure::MergedVertexReaches { .. })
+        ) => match e.boolean_failure() {
+            Some(&BooleanFailure::MergedVertexReaches { needed, fits_below }) => {
+                Error::MergedVertexReaches { needed, fits_below }
+            }
+            _ => Error::Status(e.sm_status().unwrap_or(SM_ERR)),
+        },
         // a Boolean of two solids that kept faces bounding no material (#31708)
         e if matches!(
             e.boolean_failure(),
@@ -3733,6 +3772,34 @@ mod no_answer_tests {
         assert!(!status(SolidError::invalid_input(OP, "x")).is_generic_kernel_failure());
     }
 
+    /// A restoration's vertex-cover refusal keeps the kernel's two measured tolerances
+    /// and its words, while every predicate used by other Boolean callers stays as for
+    /// the old `SM_ERR`. Naming the failure must not suppress their construction paths.
+    #[test]
+    fn a_merged_vertex_refusal_keeps_its_bounds_and_generic_failure_behaviour() {
+        for fits_below in [Some(1e-5), None] {
+            let cause = BooleanFailure::MergedVertexReaches {
+                needed: 3e-5,
+                fits_below,
+            };
+            let words = cause.to_string();
+            let named = status(Failure::new(OP, cause).into_error());
+            assert_eq!(
+                named,
+                Error::MergedVertexReaches {
+                    needed: 3e-5,
+                    fits_below,
+                }
+            );
+            assert_eq!(named.to_string(), words);
+            assert!(named.is_generic_kernel_failure());
+            assert!(named.is_failed_operation());
+            assert_eq!(named.generic_status(), Some(SM_ERR));
+            assert_eq!(named.passed_status(), Some(SM_ERR));
+            assert_eq!(named.remedy(), None);
+        }
+    }
+
     /// The kernel's face building stopped at an edge (`NoSectorForNewEdgeuse`) is named, and is
     /// still a generic kernel failure standing for `SM_ERR`, as the bare status it replaced; a
     /// bare status stands for its own number, and a named refusal for none.
@@ -4446,6 +4513,13 @@ mod remedy_tests {
             // face building stopped at an edge: a generic failure, no way out named
             (Error::NoSectorForNewEdgeuse, None),
             (Error::SolidLeaks { by_rule: true }, None),
+            (
+                Error::MergedVertexReaches {
+                    needed: 4e-5,
+                    fits_below: Some(2e-5),
+                },
+                None,
+            ),
             (Error::Record("why".into()), None),
             // a panic: the kernel's fault
             (Error::Internal("fillet: panicked".into()), REPORT),

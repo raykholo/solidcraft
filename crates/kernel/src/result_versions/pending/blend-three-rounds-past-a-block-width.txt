@@ -1,0 +1,1 @@
+blend: restore rounds taken whole by an overflowing round using analytic cylinder intersections and common imprinted endpoints; refuse an incomplete blend when restoration fails (#43426)

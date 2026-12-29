@@ -5882,6 +5882,8 @@ mod tests {
         curves: Vec<Curve>,
         edge_ivl: Vec<(usize, Extent1d, f64, usize)>,
         points: Vec<Point3>,
+        /// Stored final vertex points after imprinting (empty: the original stand-in).
+        imprinted_points: Vec<Point3>,
         /// the zone tolerance of every vertex handle, when set (`None`: unresolved)
         vertex_tol: Option<f64>,
         /// whether the point classification fails (a status the split ignores)
@@ -6023,8 +6025,12 @@ mod tests {
             }
             Ok(None)
         }
-        fn vertex_point(&self, _vertex: H) -> Result<Point3> {
-            Ok(Point3::new(0.0, 0.0, 0.0))
+        fn vertex_point(&self, vertex: H) -> Result<Point3> {
+            Ok(self
+                .imprinted_points
+                .get(vertex.0)
+                .copied()
+                .unwrap_or(Point3::ZERO))
         }
         fn edge_brep(&self, _edge: H) -> Result<Option<crate::geom::attribute::ObjectKey>> {
             Ok(None)
@@ -6219,6 +6225,83 @@ mod tests {
         let e = Brep::new();
         ProtoTopologyManager::new(&Kernel::default(), (b, &e), (b, &e), b, 1e-5, 1e-3, -1.0)
             .unwrap()
+    }
+
+    /// Imprinting snapped both operands' endpoints onto the same stored points A and B.
+    /// The curve already ends at A and B, so its endpoint gaps are exactly zero. A proto
+    /// mean displaced along AB must not shorten it and introduce gaps of that displacement.
+    /// The zero-displacement row is the unchanged neighbour; reversing and turning AB and
+    /// swapping the operand handles preserve the same zero-gap construction.
+    #[test]
+    fn end_fitting_keeps_the_common_imprinted_vertices_instead_of_the_proto_mean() {
+        let k = Kernel::default();
+        for axis in [Vec3::X, -Vec3::X, Vec3::Z] {
+            for displacement in [0.0, 4e-5] {
+                for swapped in [false, true] {
+                    let (a, b) = (Point3::ZERO, axis);
+                    let mut geo = Geo {
+                        curves: vec![line(a.to_array(), b.to_array())],
+                        imprinted_points: vec![a, a, b, b],
+                        ..Geo::default()
+                    };
+                    let mut m = manager();
+                    let ivl = geo.curves[0].natural_interval();
+                    let mut ends = Vec::new();
+                    for (at, pair) in [
+                        (a + displacement * axis, [0, 1]),
+                        (b - displacement * axis, [2, 3]),
+                    ] {
+                        let pv = m.new_proto_vertex(at, 1e-4).unwrap();
+                        let mut vd = VertexDefinition::new(
+                            &k,
+                            &geo,
+                            &region_pc(R0),
+                            &region_pc(R1),
+                            at,
+                            1e-5,
+                            1e-6,
+                            None,
+                        )
+                        .unwrap();
+                        let [first, second] = if swapped { [pair[1], pair[0]] } else { pair };
+                        let finals = (
+                            H(first, ClassObjectKind::Vertex),
+                            H(second, ClassObjectKind::Vertex),
+                        );
+                        vd.set_final_vertex(1, Some(finals.0));
+                        vd.set_final_vertex(2, Some(finals.1));
+                        let vd = m.insert_vertex_definition(vd).unwrap();
+                        m.add_vertex_definition(pv, vd).unwrap();
+                        ends.push((pv, finals));
+                    }
+                    let pe = m
+                        .new_proto_edge(&k, Some(ends[0].0), Some(ends[1].0), ivl)
+                        .unwrap();
+                    let ed = m
+                        .insert_edge_definition(EdgeDefinition::new(
+                            Some(H(0, ClassObjectKind::Curve)),
+                            ivl,
+                            R0,
+                            R1,
+                            1e-5,
+                            None,
+                            None,
+                            Some(pe),
+                        ))
+                        .unwrap();
+                    m.fit_edge_def_ends_to_proto_vertices(
+                        &k,
+                        &mut geo,
+                        ed,
+                        ends[0].0,
+                        ends[1].0,
+                        [ends[0].1, ends[1].1],
+                    )
+                    .unwrap();
+                    assert_eq!(m.edge_def(ed).unwrap().xsect_interval(), ivl);
+                }
+            }
+        }
     }
 
     /// fork bcc6f01 (`SmProtoEdge::CombineProtoEdge` returns `SmStatus`,
