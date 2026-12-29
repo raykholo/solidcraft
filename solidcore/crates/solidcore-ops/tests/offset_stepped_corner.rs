@@ -322,6 +322,372 @@ fn a_sector_top_moves_past_its_chamfer_corner_with_one_shared_curved_edge() {
     }
 }
 
+/// The review of #42611: an outline extruded 400 symmetrically, intersected with
+/// a front profile extruded 300 symmetrically. A's roof is the line `28 - 0.4 x`
+/// followed by the lower circle `(x-20)^2 + (z-220)^2 = 200^2`.
+/// B's roof is the upper circle of radius 150, tangent to `z = 40 + (x-20)/10`
+/// at x = 20, followed by that line. Thus its centre is
+/// `(20 + 150/sqrt(101), 40 - 1500/sqrt(101))`.
+fn folded_curved_roof(curved_left: bool, corner: f64) -> Body {
+    use solidcore_record::Seg2;
+
+    let (cx, cz, radius, sign) = roof_circle(curved_left);
+    let height = |x: f64| roof_height(curved_left, x);
+    let point = |x: f64, y: f64| Vec2::new(x, y);
+    let line = |a: Vec2, b: Vec2| Seg2::Line { a, b };
+    let left = point(-6.0, height(-6.0));
+    let fold = point(20.0, height(20.0));
+    let right = point(46.0, height(46.0));
+    let angle = |x: f64| (sign * (radius * radius - (x - cx).powi(2)).sqrt()).atan2(x - cx);
+    let arc = if curved_left {
+        Seg2::Arc {
+            center: point(cx, cz),
+            radius,
+            start: angle(20.0),
+            sweep: angle(-6.0) - angle(20.0),
+        }
+    } else {
+        Seg2::Arc {
+            center: point(cx, cz),
+            radius,
+            start: angle(46.0),
+            sweep: angle(20.0) - angle(46.0),
+        }
+    };
+    let roof = if curved_left {
+        [line(right, fold), arc]
+    } else {
+        [arc, line(fold, left)]
+    };
+    let region = Region2 {
+        outer: Loop2 {
+            segs: vec![
+                line(point(-6.0, 0.0), point(46.0, 0.0)),
+                line(point(46.0, 0.0), right),
+                roof[0],
+                roof[1],
+                line(left, point(-6.0, 0.0)),
+            ],
+        },
+        holes: vec![],
+    };
+    let front = Plane {
+        origin: Vec3::new(0.0, 0.0, 0.0),
+        x: Vec3::X,
+        y: Vec3::Z,
+    };
+    let m = if curved_left { 0.5 } else { -0.25 };
+    let outline = [
+        [0.0, 0.0],
+        [corner, 0.0],
+        [40.0, m * (40.0 - corner)],
+        [40.0, 30.0],
+        [0.0, 30.0],
+    ];
+    combine(
+        prism(&Plane::XY, &outline, -200.0, 200.0),
+        extrude_planar_regions(&front, &[region], -150.0, 150.0).unwrap(),
+        BooleanOp::Intersect,
+    )
+}
+
+fn roof_circle(curved_left: bool) -> (f64, f64, f64, f64) {
+    if curved_left {
+        let unit = 101.0_f64.sqrt();
+        (20.0 + 150.0 / unit, 40.0 - 1500.0 / unit, 150.0, 1.0)
+    } else {
+        (20.0, 220.0, 200.0, -1.0)
+    }
+}
+
+fn roof_height(curved_left: bool, x: f64) -> f64 {
+    if (x < 20.0) == curved_left {
+        let (cx, cz, r, sign) = roof_circle(curved_left);
+        cz + sign * (r * r - (x - cx).powi(2)).sqrt()
+    } else if curved_left {
+        40.0 + 0.1 * (x - 20.0)
+    } else {
+        20.0 - 0.4 * (x - 20.0)
+    }
+}
+
+/// Integral of `(a + b (x-20)) h(x)` from lo to hi. Each primitive is elementary:
+/// for the circular half use u=x-cx, `H(u)=(u sqrt(r^2-u^2)+r^2 asin(u/r))/2`,
+/// `integral u sqrt(r^2-u^2) du = -(r^2-u^2)^(3/2)/3`.
+fn roof_integral(curved_left: bool, lo: f64, hi: f64, a: f64, b: f64) -> f64 {
+    let (cx, cz, r, sign) = roof_circle(curved_left);
+    let circle = |x: f64| {
+        let u = x - cx;
+        let root = (r * r - u * u).sqrt();
+        let h = (u * root + r * r * (u / r).asin()) / 2.0;
+        let c = a + b * (cx - 20.0);
+        cz * (c * u + b * u * u / 2.0) + sign * (c * h - b * root.powi(3) / 3.0)
+    };
+    let line = |x: f64| {
+        let t = x - 20.0;
+        let (h, k) = if curved_left {
+            (40.0, 0.1)
+        } else {
+            (20.0, -0.4)
+        };
+        a * h * t + (a * k + b * h) * t * t / 2.0 + b * k * t.powi(3) / 3.0
+    };
+    let half = |l: f64, h: f64, left: bool| {
+        if left == curved_left {
+            circle(h) - circle(l)
+        } else {
+            line(h) - line(l)
+        }
+    };
+    if hi <= 20.0 {
+        half(lo, hi, true)
+    } else if lo >= 20.0 {
+        half(lo, hi, false)
+    } else {
+        half(lo, 20.0, true) + half(20.0, hi, false)
+    }
+}
+
+/// Moving `y=m(x-corner)` out by d gives `y=m(x-corner)-q`, q=d sqrt(1+m^2).
+/// Its new meeting with y=0 is c=corner+q/m. The volume is therefore
+/// `30 integral[0..c] h + integral[c..40] (30+m(corner-20)+q-m(x-20)) h`.
+/// For B, d=0.5: q=sqrt(5)/4, c=20+sqrt(5)/2. Writing s=c-20, its straight half is
+/// `30(40s+s^2/20) + 40(30+q)(20-s) + ((30+q)/10-20)(400-s^2)/2
+/// - (8000-s^3)/60`. Its curved half is `30 integral[0..20] h`, using H above.
+/// Their sum rounds to 44,038.3559 mm^3, independently of the kernel.
+/// For A, d=2: q=sqrt(17)/2, c=20-2sqrt(17)=11.7537887488; split at c and 20.
+/// The same primitives give 28,643.0741 mm^3. Extending its circle left of 20 instead
+/// gives the review's wrong 28,633.9693 mm^3; a valid-looking solid is insufficient.
+fn folded_roof_volume(curved_left: bool, corner: f64, distance: f64) -> f64 {
+    let m: f64 = if curved_left { 0.5 } else { -0.25 };
+    let q = distance * (1.0 + m * m).sqrt();
+    let c = corner + q / m;
+    roof_integral(curved_left, 0.0, c, 30.0, 0.0)
+        + roof_integral(curved_left, c, 40.0, 30.0 + m * (corner - 20.0) + q, -m)
+}
+
+#[test]
+fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
+    solidcore_ops::session::set_thread_fixes(
+        solidcore::kernel::UpstreamFixes::NAMES.iter().copied(),
+    )
+    .unwrap();
+    // These also check the review's three-point circles against the reconstructed supports.
+    for (curved_left, x, z) in [
+        (false, 33.0, 20.422_947_210_857_927),
+        (false, 46.0, 21.697_201_230_038_104),
+        (true, -6.0, 35.053_460_389_868_18),
+        (true, 7.0, 38.122_042_627_856_7),
+    ] {
+        assert!(
+            (roof_height(curved_left, x) - z).abs() < 1e-11,
+            "roof {curved_left} x={x}"
+        );
+    }
+    assert!((folded_roof_volume(false, 20.0, 2.0) - 28_643.0741).abs() < 1e-4);
+    assert!((folded_roof_volume(true, 20.0, 0.5) - 44_038.3559).abs() < 1e-4);
+    for (name, curved_left, corner, distance, must_build) in [
+        ("A", false, 20.0, 2.0, false),
+        ("B", true, 20.0, 0.5, true),
+        ("B smaller", true, 20.0, 0.25, true),
+        ("B larger", true, 20.0, 1.0, true),
+        // q=1, so the corner at 24 moves left by exactly four, ending at the fold.
+        (
+            "ends at fold",
+            false,
+            24.0,
+            1.0 / 1.0625_f64.sqrt(),
+            true,
+        ),
+    ] {
+        for mirror in [1.0, -1.0] {
+            for floor in [false, true] {
+                let row = format!("{name}, mirror {mirror}, floor {floor}");
+                let b = folded_curved_roof(curved_left, corner);
+                let matrix = [
+                    [mirror, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, if floor { -1.0 } else { 1.0 }, 0.0],
+                    [0.0, 0.0, if floor { 60.0 } else { 0.0 }, 1.0],
+                ];
+                b.transform(&matrix)
+                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                let (before, order) = b.to_record().unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                let x = (corner + 40.0) / 2.0;
+                let m = if curved_left { 0.5 } else { -0.25 };
+                let z = roof_height(curved_left, x) / 2.0;
+                let at = [
+                    mirror * x,
+                    m * (x - corner),
+                    if floor { 60.0 - z } else { z },
+                ];
+                let face = b
+                    .face_at(&order, at, 1e-6)
+                    .unwrap_or_else(|e| panic!("{row}: {e:?}"))
+                    .unwrap_or_else(|| panic!("{row}: missing wall"));
+                let result = offset_faces(&b, &order, &[face], distance);
+                if result.is_err() && !must_build {
+                    // Refusing A must leave the input unchanged, not a half-finished edit.
+                    assert!(
+                        !matches!(
+                            result,
+                            Err(solidcore_ops::Error::Internal(_) | solidcore_ops::Error::Cancelled)
+                        ),
+                        "{row}: {result:?}"
+                    );
+                    let after = b
+                        .to_record()
+                        .unwrap_or_else(|e| panic!("{row}: {e:?}"))
+                        .0;
+                    assert_eq!(before, after, "{row}: refusal changed the body");
+                    continue;
+                }
+                result.unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                let report = b
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                assert!(report.is_valid(), "{row}: {}", report.text);
+                let want = folded_roof_volume(curved_left, corner, distance);
+                let got = b.volume(1e-10).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                assert!((got - want).abs() < 1e-3, "{row}: {got} vs {want}");
+            }
+        }
+    }
+}
+
+/// Draft and Transform Face must respect the same stationary folds as Offset Face.
+/// For a slide the wall is `y=m(x-20)-q`, q=d sqrt(1+m^2), giving the volume derived
+/// in `folded_roof_volume`. For a turn, fix the far end `(40,20m)` and change the slope
+/// from m to n: the new wall is `y=n(x-40)+20m`, meeting y=0 at `c=40-20m/n`.
+/// Its width is 30 on [0,c] and `30-20m+20n-n(x-20)` on [c,40]. Integrate these
+/// widths times h(x), split at the roof fold x=20, using `roof_integral`'s primitives.
+/// For A choose m=-1/4,n=-1/5, so c=15: its curved wall must never replace the line
+/// roof on (15,20). For B choose m=1/2,n=11/20, so c=240/11>20; the successful
+/// neighbour still extends its straight roof. Draft about x=40 with pull +x turns
+/// by atan(n)-atan(m), the same support as Transform Face about the upright far edge.
+/// Reflections x'=-x and z'=60-z preserve these volumes and exchange roof and floor.
+/// A may refuse with an unchanged input; any success must have the exact volume.
+/// B must build. Validity alone cannot catch the lost wedge on A's extended cylinder.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one table compares the same supports, hand integrals and refusal contract for three moves"
+)]
+fn drafts_and_transforms_keep_stationary_roof_and_floor_folds() {
+    use solidcore_ops::transform_face;
+
+    solidcore_ops::session::set_thread_fixes(
+        solidcore::kernel::UpstreamFixes::NAMES.iter().copied(),
+    )
+    .unwrap();
+    for curved_left in [false, true] {
+        let m: f64 = if curved_left { 0.5 } else { -0.25 };
+        let n: f64 = if curved_left { 0.55 } else { -0.2 };
+        let distance = if curved_left { 0.5 } else { 2.0 };
+        let c = 40.0 - 20.0 * m / n;
+        let turned_volume = roof_integral(curved_left, 0.0, c, 30.0, 0.0)
+            + roof_integral(curved_left, c, 40.0, 30.0 - 20.0 * m + 20.0 * n, -n);
+        for mirror in [1.0, -1.0] {
+            for floor in [false, true] {
+                for operation in ["slide", "turn", "draft"] {
+                    let row = format!(
+                        "{operation}, curved left {curved_left}, x {mirror}, floor {floor}"
+                    );
+                    let b = folded_curved_roof(curved_left, 20.0);
+                    let z = if floor { 60.0 } else { 0.0 };
+                    b.transform(&[
+                        [mirror, 0.0, 0.0, 0.0],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, if floor { -1.0 } else { 1.0 }, 0.0],
+                        [0.0, 0.0, z, 1.0],
+                    ])
+                    .unwrap();
+                    let (before, order) = b.to_record().unwrap();
+                    let height = roof_height(curved_left, 30.0) / 2.0;
+                    let at = [
+                        30.0 * mirror,
+                        10.0 * m,
+                        if floor { z - height } else { height },
+                    ];
+                    let wall = b
+                        .face_at(&order, at, 1e-6)
+                        .unwrap()
+                        .expect("the moved wall");
+                    let pivot = [40.0 * mirror, 20.0 * m, z];
+                    let angle = n.atan() - m.atan();
+                    let (result, want) = match operation {
+                        "slide" => {
+                            // Outward unit normal of y=m(x-20) is (m,-1,0)/sqrt(1+m^2).
+                            let d = distance / (1.0 + m * m).sqrt();
+                            (
+                                transform_face(
+                                    &b,
+                                    &order,
+                                    wall,
+                                    [mirror * m * d, -d, 0.0],
+                                    [0.0; 3],
+                                    [0.0, 0.0, 1.0],
+                                    0.0,
+                                )
+                                .map(|moved| assert!(moved, "{row}: no move")),
+                                folded_roof_volume(curved_left, 20.0, distance),
+                            )
+                        }
+                        "turn" => (
+                            transform_face(
+                                &b,
+                                &order,
+                                wall,
+                                [0.0; 3],
+                                pivot,
+                                [0.0, 0.0, mirror],
+                                angle,
+                            )
+                            .map(|moved| assert!(moved, "{row}: no move")),
+                            turned_volume,
+                        ),
+                        _ => (
+                            draft(
+                                &b,
+                                &order,
+                                &[wall],
+                                pivot,
+                                [mirror, 0.0, 0.0],
+                                [mirror, 0.0, 0.0],
+                                angle,
+                            ),
+                            turned_volume,
+                        ),
+                    };
+                    if let Err(e) = result {
+                        assert!(!curved_left, "{row}: neighbour refused: {e:?}");
+                        assert!(
+                            !matches!(
+                                e,
+                                solidcore_ops::Error::Internal(_)
+                                    | solidcore_ops::Error::Cancelled
+                                    | solidcore_ops::Error::OutOfFuel { .. }
+                                    | solidcore_ops::Error::Argument
+                            ),
+                            "{row}: {e:?}"
+                        );
+                        assert_eq!(
+                            before,
+                            b.to_record().unwrap().0,
+                            "{row}: changed on refusal"
+                        );
+                    } else {
+                        let report = b.check(CheckLevel::All).unwrap();
+                        assert!(report.is_valid(), "{row}: {}", report.text);
+                        let got = b.volume(1e-10).unwrap();
+                        assert!((got - want).abs() < 1e-3, "{row}: {got} vs {want}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The volume under z = 60 over the polygon `plan` and above a floor that folds along the line
 /// through `corner` square to `across`: it rises by `slopes[0]` a unit up to the line and by
 /// `slopes[1]` after it. Each side of the line is a prism with a slanted end: its area times its
