@@ -75,6 +75,7 @@ impl ThreadReach {
 /// A prepared exact offset of screw flanks. Rebuild the companion flank's
 /// support on its original section so both sides of a shared land have
 /// compatible edge geometry through the operation.
+#[allow(clippy::print_stderr, reason = "temporary diagnostic probe")]
 pub(crate) fn prepare_offset(
     k: &Kernel,
     body: &Brep,
@@ -104,6 +105,11 @@ pub(crate) fn prepare_offset(
                         if crate::surface::procedural_blend::exact::circle_round_torus(surface)?
                             .is_none()
                         {
+                            eprintln!(
+                                "DIAG prepare_offset declined face={id:?} type={} certify={}",
+                                surface.type_code(),
+                                k.certify_geometry
+                            );
                             return Ok(None);
                         }
                         rounds.push(id);

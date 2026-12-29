@@ -2165,6 +2165,7 @@ fn away_from_axis(
 /// the executive if no seam was turned, the last two attempts where they are not tried or their
 /// result not kept.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::print_stderr, reason = "temporary diagnostic probe")]
 fn local_operation_on(
     k: &mut Kernel,
     b: &mut Brep,
@@ -2485,8 +2486,14 @@ fn local_operation_on(
     // Build a new Brep by merging in all the faces with their new surfaces; (not upstream,
     // whose status is then `SM_ERR`) the offset's error is the operation's, with its own
     // status and reason, as the reach's and the final gate's refusals are
+    eprintln!(
+        "DIAG local attempt={:?} certify={} moved={moved:?}",
+        how.attempt,
+        k.certify_geometry
+    );
     let offset = executive
         .do_extended_offset(k, Some(&mut *b), notifications)
+        .inspect_err(|e| eprintln!("DIAG extended offset raw={e:#?}"))
         .map_err(|e| closed_band_refusal(e, &bands, &closes_at));
     if let Attempt::BluntEndsExact(made) = how.attempt {
         made.set(executive.blunt_end_made());
@@ -2539,7 +2546,8 @@ fn local_operation_on(
                 attributes: &mut *notifications.attributes,
                 key_of: notifications.result_key_of,
             },
-        )?;
+        )
+        .inspect_err(|e| eprintln!("DIAG replace implicit offsets raw={e:#?}"))?;
     }
 
     // remove all faces from this Brep, then move all faces of the new Brep into it
@@ -2631,6 +2639,7 @@ fn closed_band_refusal(e: SolidError, bands: &[EliminatedBand], closes_at: &[f64
 ///
 /// [`OffsetFailure::Unsound`] naming what the body fails; those of the copy and the
 /// measurement.
+#[allow(clippy::print_stderr, reason = "temporary diagnostic probe")]
 fn refuse_unsound(k: &mut Kernel, b: &mut Brep, input: &mut InputStanding) -> Result<()> {
     use crate::error::offset::Unsoundness;
     let (mut copy, mut found, mut added) = measure_result(k, b, input)?;
@@ -2668,6 +2677,10 @@ fn refuse_unsound(k: &mut Kernel, b: &mut Brep, input: &mut InputStanding) -> Re
     } else {
         return Ok(());
     };
+    eprintln!(
+        "DIAG unsound certify={} what={what:?} added={added:?}",
+        k.certify_geometry
+    );
     Err(Failure::new(OP, OffsetFailure::Unsound { what }).into_error())
 }
 

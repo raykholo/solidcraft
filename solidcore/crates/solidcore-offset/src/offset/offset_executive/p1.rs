@@ -1320,6 +1320,7 @@ impl OffsetExecutive {
     /// Those of [`super::reach::extension_reach`] and
     /// [`super::reach::local_extension_reach`] (in a local operation, its refusal of a
     /// face beside a move whose reach has no certified bound).
+    #[allow(clippy::print_stderr, reason = "temporary diagnostic probe")]
     pub(super) fn record_extension_reach(
         &mut self,
         kernel: &Kernel,
@@ -1385,7 +1386,13 @@ impl OffsetExecutive {
                 &mut self.edge_bounds,
                 &self.carries_round,
                 self.reads_tori,
-            )?;
+            )
+            .inspect_err(|e| {
+                eprintln!(
+                    "DIAG reach face={face:?} certify={} raw={e:#?}",
+                    kernel.certify_geometry
+                );
+            })?;
             for &e in found.iter().flat_map(|r| &r.crossing) {
                 self.crossing_edgeuses
                     .extend(edge::edgeuses(original, e, None, None)?);
@@ -1925,6 +1932,7 @@ impl OffsetExecutive {
     /// [`OffsetFailure::OffsetBaseKindUnsupported`] (`SM_ERR`) for a base that is not a
     /// B-spline surface; those of `certified_offset`
     /// and of `ReplaceSurface` (`SER`). The notifications' statuses are not checked.
+    #[allow(clippy::print_stderr, reason = "temporary diagnostic probe")]
     pub fn replace_implicit_offsets(
         kernel: &mut Kernel,
         brep: &mut Brep,
@@ -1955,13 +1963,20 @@ impl OffsetExecutive {
                 offset.offset_distance(),
                 brep.tolerance(),
             );
+            eprintln!(
+                "DIAG sheet begin face={f:?} certify={} distance={} tolerance={approximation_tol_3d} coarsest={coarsest}",
+                kernel.certify_geometry,
+                offset.offset_distance()
+            );
             let (approximation, bound, _) = offset_sheet_surface(
                 kernel,
                 offset,
                 approximation_tol_3d,
                 coarsest,
                 kernel.uncertified(),
-            )?;
+            )
+            .inspect_err(|e| eprintln!("DIAG sheet refused face={f:?} raw={e:#?}"))?;
+            eprintln!("DIAG sheet built face={f:?} bound={bound}");
             // (not upstream) a net whose sliver end the check would refuse is made again over the
             // domain without it, as a shrink that ended there would have left the face
             if let Some(mut domain) =

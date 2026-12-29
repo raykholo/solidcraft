@@ -1036,6 +1036,7 @@ pub type RoundAxis = ([f64; 3], [f64; 3]);
 /// # Errors
 /// Those of [`offset_faces`], the result's under `contract`; under [`Contract::Closed`] a
 /// closed manifold input is not refused for failing the validity check or facing in.
+#[allow(clippy::print_stderr, reason = "temporary diagnostic probe")]
 pub fn offset_faces_with(
     body: &Body,
     order: &Order,
@@ -1149,6 +1150,10 @@ pub fn offset_faces_with(
             let before = b.clone_standing_for_self()?;
             let mut exec = OffsetFacesExecutive::new();
             if let Err(e) = exec.offset_faces(k, b, &picked, distance) {
+                eprintln!(
+                    "DIAG offset_faces certify={} picked={picked:?} distance={distance} raw={e:#?}",
+                    k.certify_geometry
+                );
                 let cancelled = e.is_cancelled();
                 let refused =
                     faces_move_refused(&exec).unwrap_or_else(|| status(e, &in_order(order)));

@@ -3781,6 +3781,78 @@ fn a_modelled_thread_keeps_each_flank_as_one_face() {
 
 #[cfg(feature = "solidcore")]
 #[test]
+#[allow(clippy::print_stderr, reason = "temporary diagnostic probe")]
+fn certify_geometry_offsets_a_modelled_thread_in_a_through_hole() {
+    // Paper stock: 30 * 30 * 5 - pi * 4.25^2 * 5 mm^3. A new M10x1.5
+    // thread resizes the crest radius to 5 - 5 * (1.5 * sqrt(3) / 2) / 8.
+    // Offset -0.05 enlarges the hole: crest/root radii become c + 0.05 and 5.05,
+    // and each 45-degree mouth has radius 5 + (1.5 * sqrt(3) / 2) / 12
+    // + sqrt(2) * 0.05. The report's 4150.8034 is not an independent oracle.
+    solidcraft_kernel::rigor::following_designs(|| {
+        let mut failures = Vec::new();
+        for (label, tip, entry) in [("top", "both", 5.0), ("bottom", "both", 0.0), ("plain", "none", 5.0)] {
+            for certify in [true, false] {
+                eprintln!("DIAG case={label} certify={certify} tip={tip} entry={entry}");
+                let mut s = Session::default();
+                s.doc_mut().certify_geometry = certify;
+                run(&mut s, "solid.box", json!({"corner": [-15, -15, 0], "length": 30, "width": 30, "height": 5, "body_name": "Plate"}));
+                run(&mut s, "solid.cylinder", json!({"radius": 4.25, "height": 5, "operation": "cut", "targets": ["Plate"]}));
+                let stock = {
+                    let state = s.model.state();
+                    let plate = state.body("Plate").unwrap_or_else(|| panic!("{label}, certify={certify}: stock missing"));
+                    solidcraft_kernel::measure(&plate.body).unwrap_or_else(|e| panic!("{label}, certify={certify}: stock measure {e:?}")).volume
+                };
+                assert!((stock - (4500.0 - PI * 4.25 * 4.25 * 5.0)).abs() < 1e-6, "{label}, certify={certify}: stock volume {stock}");
+                run(
+                    &mut s,
+                    "solid.thread",
+                    json!({"face": [4.25, 0, 2.5], "from": [4.25, 0, entry], "designation": "M10x1.5", "modeled": true, "tip": tip}),
+                );
+                let picks: Vec<String> = {
+                    let state = s.model.state();
+                    let plate = state.body("Plate").unwrap_or_else(|| panic!("{label}, certify={certify}: thread missing"));
+                    let before =
+                        solidcraft_kernel::measure(&plate.body).unwrap_or_else(|e| panic!("{label}, certify={certify}: thread measure {e:?}"));
+                    eprintln!(
+                        "DIAG input case={label} certify={certify} volume={} faces={} unchecked={:?}",
+                        before.volume,
+                        plate.body.face_count(),
+                        plate.body.unchecked_faces()
+                    );
+                    let names = solidcraft_doc::naming::face_names(plate);
+                    plate
+                        .body
+                        .record()
+                        .faces
+                        .iter()
+                        .zip(names.iter())
+                        .filter_map(|(face, name)| (!matches!(&face.surface, Surface::Plane { .. })).then_some(name.clone()))
+                        .collect()
+                };
+                assert!(!picks.is_empty(), "{label}, certify={certify}: no curved faces");
+                let reply = s.execute("solid.offset_face", &json!({"body": "Plate", "faces": picks, "distance": "-0.05"}));
+                let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
+                eprintln!("DIAG answer case={label} certify={certify} reply={reply:?} errors={errors:?}");
+                if reply.is_err() || !errors.is_empty() {
+                    failures.push(format!("{label}, certify={certify}: {reply:?} {errors:?}"));
+                    continue;
+                }
+                let state = s.model.state();
+                let plate = state.body("Plate").unwrap_or_else(|| panic!("{label}, certify={certify}: result missing"));
+                let measure = solidcraft_kernel::measure(&plate.body);
+                let validity = plate.body.validity();
+                eprintln!("DIAG result case={label} certify={certify} measure={measure:?} validity={validity:?}");
+                if measure.is_err() || !validity.is_empty() {
+                    failures.push(format!("{label}, certify={certify}: measure={measure:?} validity={validity:?}"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    });
+}
+
+#[cfg(feature = "solidcore")]
+#[test]
 fn offset_face_moves_a_named_m10_flank_and_reopens() {
     let mut s = Session::default();
     run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 6, "body_name": "Rod"}));
