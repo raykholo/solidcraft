@@ -378,7 +378,9 @@ pub fn find_edge_proved_along(
         if k.contact_readings().cylinder_boundaries().are_apart() {
             if let Some(other) = crossing {
                 if let Some(support) =
-                    crate::surface::implicit::AnalyticSupport::for_boundary_classification(k, other)?
+                    crate::surface::implicit::AnalyticSupport::for_boundary_classification(
+                        k, other,
+                    )?
                 {
                     if crate::curve::contact::spline_outside_surface(
                         k,
@@ -1094,10 +1096,9 @@ mod tests {
 
     /// The line (t, 0, 0), 0<=t<=1, is on the cylinder of radius 10 about
     /// (t, -10, 0). Its parallel native spline at y=1.5τ clears that cylinder's
-    /// τ band, but the old proximity proof accepts it within 2τ. Reflection
+    /// τ band, but the proximity proof accepts it within 2τ. Reflection
     /// preserves both distances, as does reversing the requested end order.
-    /// The neighbour at y=0.5τ remains eligible. Without the exclusion the
-    /// 1.5τ assertion returns an edge in both constructions.
+    /// The neighbour at y=0.5τ remains eligible.
     #[test]
     fn an_intersection_does_not_reuse_a_spline_clear_of_its_other_surface() {
         use crate::curve::from_parameters::b_spline_part;
@@ -1111,18 +1112,9 @@ mod tests {
                 let (mut brep, edge, a, b, face) = box_edge(&mut k);
                 let tau = brep.tolerance();
                 let gap = hand * gap_factor * tau;
-                let native = Curve::from(Line::from_points(
-                    p(0.0, gap, 0.0),
-                    p(1.0, gap, 0.0),
-                    3,
-                ));
-                let native = Curve::from(
-                    b_spline_part(&k, &native)
-                        .unwrap()
-                        .unwrap()
-                        .into_owned(),
-                );
-                brep.edge_mut(edge).unwrap().curve = Some(native);
+                let native = Curve::from(Line::from_points(p(0.0, gap, 0.0), p(1.0, gap, 0.0), 3));
+                let native = b_spline_part(&k, &native).unwrap().unwrap().into_owned();
+                brep.edge_mut(edge).unwrap().curve = Some(Curve::from(native));
                 brep.edge_mut(edge).unwrap().tolerance = tau;
                 brep.edge_mut(edge).unwrap().interval = Extent1d::from_min_max(0.0, 1.0);
                 let crossing = Surface::from(
@@ -1137,11 +1129,7 @@ mod tests {
                     )
                     .unwrap(),
                 );
-                let curve = Curve::from(Line::from_points(
-                    p(0.0, 0.0, 0.0),
-                    p(1.0, 0.0, 0.0),
-                    3,
-                ));
+                let curve = Curve::from(Line::from_points(p(0.0, 0.0, 0.0), p(1.0, 0.0, 0.0), 3));
                 for (start, end) in [(a, b), (b, a)] {
                     let query = CoincidentEdgeQuery {
                         start_vertex: start,
@@ -1151,7 +1139,7 @@ mod tests {
                         interval: Extent1d::from_min_max(0.0, 1.0),
                         tolerance: tau,
                     };
-                    // Preserve the complete first construction, including its neighbour.
+                    // Read by the tolerance, as by default, both are the curve's edge.
                     assert_eq!(
                         find_edge_proved_along(&k, &brep, face, &query, &[edge], Some(&crossing))
                             .unwrap(),
