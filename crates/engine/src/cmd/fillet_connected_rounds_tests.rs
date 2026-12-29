@@ -3418,3 +3418,73 @@ fn a_round_wider_than_a_notchs_chamfer_on_a_spline_side_builds() {
         assert!((v - 13_968.616_885).abs() < 1e-4, "{v}");
     });
 }
+
+/// Diagnostic for #42406: the issue commands, all sides and pick sets, and a clear rim.
+/// The plate is 40 * 40 * 20 and the cone removes pi * 5^2 * 5 / 3 mm³. This test records
+/// the touching rows' outcomes; it asserts no unproved filleted volume there.
+#[test]
+fn cone_pocket_touching_a_side_reports_selection_and_corner_paths() {
+    let pi = std::f64::consts::PI;
+    let unrounded = 32_000.0 - 125.0 * pi / 3.0;
+    let radius = 0.2;
+    let sqrt2 = std::f64::consts::SQRT_2;
+    // For the clear rim, integrate between rho = 5 - z and the circle centred at
+    // (5 + (sqrt(2) - 1) r, r), over 0 <= z <= (1 - 1/sqrt(2)) r. Its meridian area is A
+    // and first moment about rho = 5 is M; revolution removes 2 pi (5 A + M).
+    let area = radius * radius * (sqrt2 - 1.0 - pi / 8.0);
+    let moment = radius * radius * radius * (13.0 / 6.0 - 17.0 * sqrt2 / 12.0 - (sqrt2 - 1.0) * pi / 8.0);
+    let clear_volume = unrounded - 2.0 * pi * (5.0 * area + moment);
+    for (name, base, rim, side) in [
+        ("+X", [15.0, 0.0, 0.0], [10.0, 0.0, 0.0], [20.0, 10.0, 0.0]),
+        ("+Y", [0.0, 15.0, 0.0], [0.0, 10.0, 0.0], [10.0, 20.0, 0.0]),
+        ("-X", [-15.0, 0.0, 0.0], [-10.0, 0.0, 0.0], [-20.0, 10.0, 0.0]),
+        ("-Y", [0.0, -15.0, 0.0], [0.0, -10.0, 0.0], [10.0, -20.0, 0.0]),
+        ("centre", [0.0; 3], [-5.0, 0.0, 0.0], [20.0, 10.0, 0.0]),
+    ] {
+        for mode in ["rim", "rim_and_side", "side"] {
+            if name == "centre" && mode != "rim" {
+                continue;
+            }
+            let case = format!("{name}, {mode}");
+            eprintln!("DIAG begin {case}");
+            let mut s = Session::default();
+            for (command, params) in [
+                ("sketch.create", json!({"plane": "XY", "name": "S"})),
+                ("sketch.line", json!({"points": [[-20, -20], [20, -20], [20, 20], [-20, 20]], "closed": true, "infer": false})),
+                ("sketch.finish", json!({})),
+                ("solid.extrude", json!({"sketch": "S", "distance": 20, "operation": "new", "body_name": "P"})),
+                ("solid.cone", json!({"base": base, "radius": 5, "top_radius": 0, "height": 5, "axis": [0, 0, 1], "operation": "cut", "targets": ["P"]})),
+            ] {
+                s.execute(command, &params).unwrap_or_else(|e| panic!("{case}, {command}: {e}"));
+            }
+            let measured = s.execute("inspect.measure", &json!({"bodies": ["P"]}))
+                .unwrap_or_else(|e| panic!("{case}, input measure: {e}"));
+            let before = measured["bodies"][0]["volume_mm3"].as_f64().unwrap_or_else(|| panic!("{case}: {measured}"));
+            assert!((before - unrounded).abs() < 1e-6, "{case}: input {before} vs {unrounded}");
+            let picks = match mode {
+                "rim" => json!([rim]),
+                "rim_and_side" => json!([rim, side]),
+                _ => json!([side]),
+            };
+            let reply = s.execute("solid.fillet", &json!({"body": "P", "edges": picks, "radius": radius}));
+            eprintln!("DIAG result {case}: {reply:?}");
+            match reply {
+                Ok(_) => {
+                    {
+                        let state = s.model.state();
+                        let body = state.body("P").unwrap_or_else(|| panic!("{case}: missing P"));
+                        assert!(body.body.validity().is_empty(), "{case}: {:?}", body.body.validity());
+                    }
+                    let measured = s.execute("inspect.measure", &json!({"bodies": ["P"]}))
+                        .unwrap_or_else(|e| panic!("{case}, result measure: {e}"));
+                    let after = measured["bodies"][0]["volume_mm3"].as_f64().unwrap_or_else(|| panic!("{case}: {measured}"));
+                    eprintln!("DIAG volume {case}: {after:.12}, removed {:.12}", before - after);
+                    if name == "centre" {
+                        assert!((after - clear_volume).abs() < 1e-6, "{case}: {after} vs {clear_volume}");
+                    }
+                }
+                Err(e) => assert_ne!(name, "centre", "{case}: clear rim refused: {e}"),
+            }
+        }
+    }
+}

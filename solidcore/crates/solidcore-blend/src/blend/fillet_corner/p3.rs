@@ -1119,6 +1119,12 @@ impl FilletCorner {
             c
         };
 
+        #[allow(clippy::print_stderr)] // diagnostic probe only
+        eprintln!(
+            "DIAG corner vertex={vertex:?} point={:?} selected={solver_eus:?} ring={all_eus:?} counts={total_solver_eus}/{total_eus}",
+            vertex_of::point(b, vertex),
+        );
+
         // switch on number of to-be-filleted edgeuses connected to vertex
         let corner = match total_solver_eus {
             0 => None,
@@ -1685,6 +1691,11 @@ impl FilletCorner {
                 }
             }
         };
+        #[allow(clippy::print_stderr)] // diagnostic probe only
+        eprintln!(
+            "DIAG corner classified vertex={vertex:?} kind={:?}",
+            corner.as_ref().map(|c| c.kind),
+        );
         Ok(corner)
     }
 

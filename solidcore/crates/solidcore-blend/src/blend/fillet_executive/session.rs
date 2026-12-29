@@ -3552,6 +3552,10 @@ impl<'target> FilletSession<'target> {
                             Err(e) if e.is_cancelled() => return Err(e),
                             Err(_) => false,
                         };
+                    #[allow(clippy::print_stderr)] // diagnostic probe only
+                    eprintln!(
+                        "DIAG corner-closes vertex={vertex:?} every_edge_blended={every_edge_blended} closes={closes}",
+                    );
                     if closes {
                         *narrowing_vertex = crate::topology::vertex::point(target, vertex).ok();
                         // two walls touching along a line pinch that face: how wide it gets

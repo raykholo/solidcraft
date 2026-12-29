@@ -2675,6 +2675,8 @@ fn pass_on(
         });
         let prepared = prepare(k, &mut s, p.edges, p.section, p.laws);
         let prepared_ok = prepared.is_ok();
+        #[allow(clippy::print_stderr)] // diagnostic probe only
+        eprintln!("DIAG pass edges={:?} prepared={prepared:?}", p.edges);
         // a set-back vertex is no Ball: its corner is the one the setback is set on
         if !p.section.chamfer() {
             for &(v, _) in p.setbacks {

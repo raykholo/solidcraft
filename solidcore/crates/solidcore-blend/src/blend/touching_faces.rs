@@ -181,7 +181,10 @@ fn round_at(
     radius: f64,
     tangent: f64,
 ) -> Result<Option<TouchingRound>> {
-    let Some(([fa, fb], edges)) = four_edges(k, b, v, picked)? else {
+    let four = four_edges(k, b, v, picked)?;
+    #[allow(clippy::print_stderr)] // diagnostic probe only
+    eprintln!("DIAG touching vertex={v:?} picked={picked:?} four={four:?}");
+    let Some(([fa, fb], edges)) = four else {
         return Ok(None);
     };
     let (_, na) = outward_plane(k, b, fa)?;
@@ -278,6 +281,8 @@ pub fn plan(
     tangent: f64,
 ) -> Result<Vec<TouchingRound>> {
     k.check_cancelled(OP)?;
+    #[allow(clippy::print_stderr)] // diagnostic probe only
+    eprintln!("DIAG touching-plan picked={picked:?} sizes={sizes:?} tangent={tangent}");
     let mut rounds = Vec::new();
     if picked.len() < 4
         || (sizes.len() != 1 && sizes.len() != picked.len())
@@ -309,6 +314,8 @@ pub fn plan(
                     _ => one = false,
                 }
             }
+            #[allow(clippy::print_stderr)] // diagnostic probe only
+            eprintln!("DIAG touching-size vertex={v:?} incident={at:?} radius={radius:?} one={one}");
             let (Some(radius), true) = (radius, one) else {
                 continue;
             };

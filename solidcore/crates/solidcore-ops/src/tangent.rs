@@ -195,6 +195,17 @@ pub(crate) fn edge_walk(
             _ => return Ok(Err(Error::Argument)),
         }
     }
+    for &e in list {
+        k.check_cancelled("DIAG tangent input")?;
+        let (start, end) = edge::start_end_vertices(b, e)?;
+        #[allow(clippy::print_stderr)] // diagnostic probe only
+        eprintln!(
+            "DIAG native edge={e:?} vertices={start:?}/{end:?} points={:?}/{:?} faces={:?}",
+            start.map(|v| vertex::point(b, v)),
+            end.map(|v| vertex::point(b, v)),
+            edge::faces(b, e, None),
+        );
+    }
     // each edge's record index, for the candidates' order
     let index: BTreeMap<EdgeId, usize> = list.iter().enumerate().map(|(i, &e)| (e, i)).collect();
     let mut smooth = Smooth {
@@ -218,7 +229,14 @@ pub(crate) fn edge_walk(
                 }
                 // the cheap questions first: does it continue this edge, and on the same
                 // side; only then is its smoothness certified
-                if !turn_at(k, b, e, f, v)?.is_some_and(|turn| turn < angles.join) {
+                let turn = turn_at(k, b, e, f, v)?;
+                #[allow(clippy::print_stderr)] // diagnostic probe only
+                eprintln!(
+                    "DIAG chain e={e:?} f={f:?} v={v:?} closed={:?}/{:?} turn={turn:?}",
+                    edge::is_closed(b, e),
+                    edge::is_closed(b, f),
+                );
+                if !turn.is_some_and(|turn| turn < angles.join) {
                     continue;
                 }
                 // the same two faces past a point where they touch: the crease closes there
@@ -233,14 +251,23 @@ pub(crate) fn edge_walk(
                 }
                 give_trims(k, b, e)?;
                 give_trims(k, b, f)?;
+                let convexity = (
+                    convex_at(k, b, e, v, angles.smooth)?,
+                    convex_at(k, b, f, v, angles.smooth)?,
+                );
+                #[allow(clippy::print_stderr)] // diagnostic probe only
+                eprintln!("DIAG chain convexity e={e:?} f={f:?} v={v:?}: {convexity:?}");
                 let turns_over = matches!(
-                    (convex_at(k, b, e, v, angles.smooth)?, convex_at(k, b, f, v, angles.smooth)?),
+                    convexity,
                     (Some(a), Some(c)) if a != c
                 );
                 if turns_over {
                     continue;
                 }
-                match smooth.of(k, b, f, angles.smooth)? {
+                let tangency = smooth.of(k, b, f, angles.smooth)?;
+                #[allow(clippy::print_stderr)] // diagnostic probe only
+                eprintln!("DIAG chain smooth f={f:?}: {tangency:?}");
+                match tangency {
                     Some(Tangency::NotTangent) => chain.push(f),
                     Some(Tangency::Undecided { .. }) => {
                         if !undecided.contains(&f) {
@@ -252,6 +279,8 @@ pub(crate) fn edge_walk(
             }
         }
     }
+    #[allow(clippy::print_stderr)] // diagnostic probe only
+    eprintln!("DIAG chain seeds={edges:?} native={list:?} members={chain:?} undecided={undecided:?}");
     let indices =
         |of: &[EdgeId]| -> Option<Vec<usize>> { of.iter().map(|&e| index_of(list, e)).collect() };
     Ok(match (indices(&chain), indices(&undecided)) {
