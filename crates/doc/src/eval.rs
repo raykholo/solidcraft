@@ -2175,7 +2175,11 @@ fn move_rounds_on_edges(
         return Ok(None);
     }
     let rounds: Vec<_> = rounds.into_iter().collect();
-    match kernel::move_faces_with_edge_rounds(body, faces, distance, motion, &rounds) {
+    let answer = kernel::move_faces_with_edge_rounds(body, faces, distance, motion, &rounds);
+    if let Err(e) = &answer {
+        eprintln!("P42589 move {rounds:?}: {e}");
+    }
+    match answer {
         Ok(body) => Ok(Some(body)),
         Err(e @ kernel::KernelError::Stopped(_)) => Err(e.into()),
         Err(_) => Err(DocError::Invalid(ROUND_LEFT_ON_EDGE.into())),
