@@ -1,0 +1,1 @@
+make: a polynomial surface proved to project one to one after exact knot refinement can retain its full boundary tangents or its original sweep profile knots instead of changing a sound surface because its control polygon reverses (#38351)

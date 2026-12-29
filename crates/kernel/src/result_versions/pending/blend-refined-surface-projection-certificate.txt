@@ -1,0 +1,1 @@
+blend: a polynomial round proved to project one to one after exact knot refinement can keep its original segment instead of being halved because its control polygon reverses (#38351)

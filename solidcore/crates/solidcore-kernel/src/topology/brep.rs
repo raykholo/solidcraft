@@ -362,6 +362,9 @@ pub fn validity_failure(
     b: &mut crate::topology::Brep,
 ) -> crate::Result<Option<SolidTest>> {
     let c = validation::check_brep(k, b, validation::CheckLevel::Level0)?;
+    if !c.is_valid() {
+        eprintln!("DIAG final_level0 reports={:?}", c.lines());
+    }
     // `AssertValid` does not run (`None`) where a pointer report failed
     if !c.pointers.is_passed() || c.assert_valid.is_none() {
         return Ok(Some(SolidTest::PointersInvalid));

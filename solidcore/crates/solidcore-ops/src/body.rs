@@ -1718,6 +1718,7 @@ fn invalid_as_held(
         return Ok(None);
     };
     if !c.is_valid() {
+        eprintln!("DIAG final_level2 reports={:?}", c.lines());
         crate::session::keep_findings(&c.lines());
     }
     Ok(if c.is_valid() {

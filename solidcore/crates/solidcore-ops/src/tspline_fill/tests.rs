@@ -2976,6 +2976,80 @@ fn marks_on_a_rim_are_loop_vertices_of_their_class() {
 /// A flat opening: its name, its outline, its island and its area.
 type Opening = (&'static str, Vec<Profile>, Option<Vec<Profile>>, f64);
 
+/// A 40 x 40 x 20 block has volume 32000. The L opening partitions into disjoint rectangles
+/// `[-8,8] x [-8,y]` and `[-8,x] x [y,8]`, so `A = 16(y+8) + (x+8)(8-y)`.
+/// Cutting down ten removes `10 A`: the pocketed volume is `32000 - 10 A`. A flat lid
+/// restores 32000 and has area A, which also rules out a doubled-back lid with the right rim.
+/// Rounded `x=-4.2, y=-3.2` gives A=119.36 and pocketed volume 30806.4. Keep the reported
+/// unrounded input separately. Reflection reverses the walk to preserve its winding; the
+/// quarter turn preserves it. The equal-arm neighbour has A=192 and already builds.
+/// The combined regression fails without the fix on the three measured unequal-arm Ls;
+/// keeping the neighbour in this test also checks that a previous success stays sound.
+#[test]
+fn unequal_arm_l_pockets_fill_once_and_keep_the_equal_arm_neighbour() {
+    crate::test_corpus::rig_fixes();
+    let mut failures = Vec::new();
+    for (name, x, y, transform) in [
+        ("rounded L", -4.2, -3.2, 0),
+        ("reported L", -4.195_845_151_800_507_5, -3.199_179_330_666_608, 0),
+        ("mirrored L", -4.195_845_151_800_507_5, -3.199_179_330_666_608, 1),
+        ("turned L", -4.195_845_151_800_507_5, -3.199_179_330_666_608, 2),
+        ("equal-arm L neighbour", 0.0, 0.0, 0),
+    ] {
+        let mut points = vec![
+            [-8.0, -8.0],
+            [8.0, -8.0],
+            [8.0, y],
+            [x, y],
+            [x, 8.0],
+            [-8.0, 8.0],
+        ];
+        if transform == 1 {
+            points = points.iter().rev().map(|p| [-p[0], p[1]]).collect();
+        } else if transform == 2 {
+            points = points.iter().map(|p| [-p[1], p[0]]).collect();
+        }
+        let area = 16.0 * (y + 8.0) + (x + 8.0) * (8.0 - y);
+        eprintln!("DIAG begin={name} area={area}");
+        let block = make_box([-20.0, -20.0, 0.0], [40.0, 40.0, 20.0]).unwrap();
+        let body = boolean(
+            block,
+            prism(&polygon_at(&points, 20.0), 10.0),
+            BooleanOp::Subtract,
+        )
+        .unwrap()
+        .unwrap();
+        let want = 32000.0 - 10.0 * area;
+        let volume = body.volume(1e-9).unwrap();
+        assert!(
+            (volume - want).abs() <= 1e-6 * want,
+            "{name}: {volume}, want {want}"
+        );
+        let record = body.to_record().unwrap().0;
+        let picked = edges_where(&record, |p| {
+            (p[2] - 20.0).abs() < 1e-9 && p[0].abs() < 19.0 && p[1].abs() < 19.0
+        });
+        let loops = rim_loops(&record, &picked).unwrap();
+        let opening = FillRim {
+            spans: 4,
+            ..rim(&body, &loops.rim)
+        };
+        match fill(&opening, true) {
+            Ok(made) => {
+                assert_covers(&made, body.tolerance().unwrap(), area);
+                assert_attaches(&made.filled);
+                assert_closes(&made, &body, &picked, 32000.0);
+                eprintln!("DIAG case={name} result=success");
+            }
+            Err(e) => {
+                eprintln!("DIAG case={name} result={e:?}");
+                failures.push(format!("{name}: {e:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// Flat openings whose smooth start folds, each with its area: two L's, the second with arms about
 /// eight times as long as wide, a round opening with a round island near its side, and a hexagon
 /// with one off its middle. Lines at z = 20, islands from there down.

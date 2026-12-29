@@ -1085,6 +1085,7 @@ crates/solidcore-kernel/src/surface/surface/approximate.rs	Surface::approximate_
 crates/solidcore-kernel/src/surface/surface/approximate.rs	Surface::approximate_surface_impl	windows	2	proven	windows(2)	constant non-zero size
 crates/solidcore-kernel/src/surface/surface/approximate.rs	Surface::approximate_surface_impl	windows	3	proven	windows(2)	constant non-zero size
 crates/solidcore-kernel/src/surface/surface/approximate.rs	Surface::approximate_surface_impl	windows	4	proven	windows(2)	constant non-zero size
+crates/solidcore-kernel/src/surface/surface/assert_valid.rs	certify_refined_net	windows	1	proven	windows(2)	The window size is the constant 2, which is nonzero.
 crates/solidcore-kernel/src/surface/surface/assert_valid.rs	grid_non_monotonic	int-div	1	proven	size / row_size	row_size > 0: zero returns an error above
 crates/solidcore-kernel/src/surface/surface/p1.rs	StepSurface::knots_of	with_capacity	1	proven	Vec::with_capacity(2)	constant capacity
 crates/solidcore-kernel/src/surface/surface/p1.rs	Surface::evaluate_step	chunks	1	open	chunks(highest_v_deriv + 1)	

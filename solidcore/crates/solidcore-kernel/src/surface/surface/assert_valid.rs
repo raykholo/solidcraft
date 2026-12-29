@@ -890,9 +890,21 @@ fn net_doubles_back(k: &Kernel, s: &Surface, part: &BSplineSurface, tol: f64) ->
         Poles::of(&net, tol)?,
         tol,
     )?;
-    Ok(non_monotonic
+    let failed = non_monotonic
         && (closed_row || closed_col || !certify_monotone_net(part, &net)?)
-        && !certify_over_plane(part, &net)?)
+        && !certify_over_plane(part, &net)?;
+    if failed {
+        eprintln!(
+            "DIAG failed_net degrees={:?} counts={:?} knots_u={:?} knots_v={:?} points={:?} weights={:?}",
+            [part.degree(SurfParamType::U), part.degree(SurfParamType::V)],
+            [net.u_count, net.v_count],
+            part.knots(SurfParamType::U, None)?,
+            part.knots(SurfParamType::V, None)?,
+            net.points,
+            net.weights
+        );
+    }
+    Ok(failed)
 }
 
 /// (not upstream) Whether `s` fails `SmBSplineSurface` test #5 as [`Surface::assert_valid`]
@@ -1013,8 +1025,56 @@ fn advancing_control_lines(net: &ControlPointNet, interior: bool) -> Result<bool
 /// and the differences come from control points relative to each other, so a surface far
 /// from the origin is not refused for that.
 fn certify_over_plane(part: &BSplineSurface, net: &ControlPointNet) -> Result<bool> {
+    if certify_over_plane_net(part, net, 0.0)? {
+        return Ok(true);
+    }
+    // A polynomial can have a reversing control polygon while its derivative never reverses.
+    // Knot insertion sharpens the same derivative cones without changing the surface. Keep the
+    // original rational certificate above; the refinement bound below is for a polynomial.
+    let weight = net.weights.first().copied().unwrap_or(1.0);
+    if net.weights.iter().any(|&w| w != weight) {
+        return Ok(false);
+    }
+    // Knot insertion divides differences of knots. Finite endpoints alone do not exclude an
+    // overflowing difference and an incorrect interpolation ratio.
+    for direction in [SurfParamType::U, SurfParamType::V] {
+        let (knots, _) = part.knots(direction, None)?;
+        let Some((&lo, &hi)) = knots.first().zip(knots.last()) else {
+            return Ok(false);
+        };
+        if !(hi - lo).is_finite() {
+            return Ok(false);
+        }
+        // Three halvings must also leave normal knot differences for the ratio's error bound.
+        if knots
+            .iter()
+            .zip(knots.iter().skip(1))
+            .any(|(&a, &b)| b - a < 8.0 * f64::MIN_POSITIVE)
+        {
+            return Ok(false);
+        }
+    }
+    let refined = certify_refined_net(part, &certify_over_plane_net)?;
+    eprintln!(
+        "DIAG projection original=false refined={refined} counts={:?}",
+        [net.u_count, net.v_count]
+    );
+    Ok(refined)
+}
+
+/// The projection certificate on one representation. `point_error` bounds each coefficient's
+/// distance from the exact knot-refined polynomial coefficient; a difference moves by at most
+/// twice that. The original representation takes zero, as before.
+fn certify_over_plane_net(
+    part: &BSplineSurface,
+    net: &ControlPointNet,
+    point_error: f64,
+) -> Result<bool> {
     // the least sine of the angle between the two directions that counts as a turn
     const MIN_SINE: f64 = 1e-9;
+    if !point_error.is_finite() {
+        return Ok(false);
+    }
     let (nu, nv) = (net.u_count, net.v_count);
     if nu < 2 || nv < 2 || net.weights.iter().any(|w| !w.is_finite() || *w <= 0.0) {
         return Ok(false);
@@ -1069,7 +1129,8 @@ fn certify_over_plane(part: &BSplineSurface, net: &ControlPointNet) -> Result<bo
         let (p, q) = p.zip(q)?;
         let s = q - p;
         let flat = s - d * s.dot(d);
-        let error = step_within_rounding(p, q) + gamma(8) * s.length() + rational;
+        let error =
+            step_within_rounding(p, q) + gamma(8) * s.length() + rational + 2.0 * point_error;
         (flat.length() > error).then_some((flat, error))
     };
     let along_u: Option<Vec<(Vec3, f64)>> = (1..nu)
@@ -1123,15 +1184,50 @@ fn certify_over_plane(part: &BSplineSurface, net: &ControlPointNet) -> Result<bo
 /// Only accept the second representation when every open control line advances
 /// strictly along its chord and passes the original turns test.
 fn certify_monotone_net(part: &BSplineSurface, original: &ControlPointNet) -> Result<bool> {
-    const MAX_POINTS: usize = 32_768;
     // Only exterior control lines are boundary curves of a clamped patch.
     // A reversal in an interior control line retains the original rejection.
-    if original.points.len() > MAX_POINTS
+    if original.points.len() > MAX_REFINED_NET_POINTS
         || original.weights.iter().any(|w| !w.is_finite() || *w <= 0.0)
         || !advancing_control_lines(original, true)?
     {
         return Ok(false);
     }
+    certify_refined_net(part, &|_, net, _| {
+        Ok(advancing_control_lines(net, false)?
+            && !grid_has_non_monotonic_points_to_rounding(
+                &net.points,
+                net.v_count,
+                false,
+                false,
+            )?)
+    })
+}
+
+/// The existing upper bound on a certificate's refined control net.
+const MAX_REFINED_NET_POINTS: usize = 32_768;
+
+/// Sharpen a certificate by exact knot insertion, bounded by the existing refinement budget.
+/// Each inserted knot updates at most `degree` homogeneous coefficients by convex combinations.
+/// Count 32 roundings per update for the knot ratios, both products and their sum, including
+/// propagation through earlier updates. Add `count * MIN_POSITIVE` for underflow in homogeneous
+/// arithmetic. For equal weights `w`, set `r = gamma(count) + count * MIN_POSITIVE / w`.
+/// When `r < 1/4`, projection costs at most `4 r (scale + 1)` per coordinate; the distance is
+/// bounded by `8 r (scale + 1)`. Larger uncertainty proves nothing. A certificate sees that
+/// error, never sampled points.
+fn certify_refined_net(
+    part: &BSplineSurface,
+    check: &dyn Fn(&BSplineSurface, &ControlPointNet, f64) -> Result<bool>,
+) -> Result<bool> {
+    let original = part.control_point_net()?;
+    if original.points.len() > MAX_REFINED_NET_POINTS
+        || original.weights.iter().any(|w| !w.is_finite() || *w <= 0.0)
+    {
+        return Ok(false);
+    }
+    let scale = original.points.iter().fold(0.0_f64, |m, p| {
+        m.max(p.x.abs()).max(p.y.abs()).max(p.z.abs())
+    });
+    let weight = original.weights.first().copied().unwrap_or(1.0);
     for direction in [SurfParamType::U, SurfParamType::V] {
         let (_, multiplicities) = part.knots(direction, None)?;
         let end = Some(part.degree(direction) + 1);
@@ -1140,6 +1236,7 @@ fn certify_monotone_net(part: &BSplineSurface, original: &ControlPointNet) -> Re
         }
     }
     let mut refined = part.clone();
+    let mut roundings = 0_usize;
     for (direction, transverse) in [
         (SurfParamType::V, SurfParamType::U),
         (SurfParamType::U, SurfParamType::V),
@@ -1153,7 +1250,7 @@ fn certify_monotone_net(part: &BSplineSurface, original: &ControlPointNet) -> Re
             let along = refined.number_control_points(direction);
             let across = refined.number_control_points(transverse);
             let extra = knots.len().saturating_sub(1).saturating_mul(degree);
-            if along.saturating_add(extra).saturating_mul(across) > MAX_POINTS {
+            if along.saturating_add(extra).saturating_mul(across) > MAX_REFINED_NET_POINTS {
                 break;
             }
             let mut insert = Vec::new();
@@ -1167,6 +1264,8 @@ fn certify_monotone_net(part: &BSplineSurface, original: &ControlPointNet) -> Re
             if insert.is_empty() {
                 break;
             }
+            roundings = roundings
+                .saturating_add(32_usize.saturating_mul(degree).saturating_mul(insert.len()));
             if !insert_refinement_knots(&mut refined, direction, &insert)? {
                 return Ok(false);
             }
@@ -1174,14 +1273,13 @@ fn certify_monotone_net(part: &BSplineSurface, original: &ControlPointNet) -> Re
             if net.weights.iter().any(|w| !w.is_finite() || *w <= 0.0) {
                 return Ok(false);
             }
-            if advancing_control_lines(&net, false)?
-                && !grid_has_non_monotonic_points_to_rounding(
-                    &net.points,
-                    net.v_count,
-                    false,
-                    false,
-                )?
-            {
+            let relative = gamma(roundings) + roundings as f64 * f64::MIN_POSITIVE / weight;
+            let error = if (0.0..0.25).contains(&relative) {
+                8.0 * relative * (scale + 1.0)
+            } else {
+                f64::INFINITY
+            };
+            if check(&refined, &net, error)? {
                 return Ok(true);
             }
         }
@@ -4832,6 +4930,47 @@ mod tests {
         assert!(proved(&rounded));
         assert!(!fails_net_fold_test(&k, &rounded).unwrap());
         assert!(!proved(&surface(&|n| if n == 5 { 2.0 } else { 1.0 })));
+    }
+
+    /// A polynomial's control polygon is no fold certificate: take `S(u,v) = (f(u),v,0)`,
+    /// `f' = (u - 1/2)^2 + 1/16 >= 1/16`. Its cubic Bernstein coordinates are
+    /// `[0,5,2,7]/48`, with a backwards middle step. At the half knot, each derivative
+    /// polygon has positive coordinates `[5,1,1]/16` or `[1,1,5]/16`, proving injectivity.
+    /// With `[0,2,-1,1]` instead, `f'(1/2) = -3/2`: that fold must still fail. The linear
+    /// coordinates are a working neighbour. Reflection, a rigid turn and swapping the
+    /// parameters preserve these answers. Without refinement the sound cubic fails test #5.
+    #[test]
+    fn a_reversing_interior_polygon_is_certified_on_the_exact_surface() {
+        let k = Kernel::default();
+        for (xs, valid) in [
+            ([0.0, 5.0 / 48.0, 2.0 / 48.0, 7.0 / 48.0], true),
+            ([0.0, 2.0, -1.0, 1.0], false),
+            ([0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0], true),
+        ] {
+            for transform in 0..4 {
+                let mut points = Vec::new();
+                for u in 0..4 {
+                    for v in 0..4 {
+                        let (i, j) = if transform == 3 { (v, u) } else { (u, v) };
+                        let (x, y) = (xs[i], j as f64 / 3.0);
+                        points.push(match transform {
+                            1 => [-x, y, 0.0],
+                            2 => [0.8 * x, y, 0.6 * x],
+                            _ => [x, y, 0.0],
+                        });
+                    }
+                }
+                let s = bspline(3, 3, &BEZ3, &BEZ3, &points);
+                assert_eq!(
+                    fails_net_fold_test(&k, &s).unwrap(),
+                    !valid,
+                    "{xs:?}, {transform}"
+                );
+                if valid {
+                    assert_eq!(failed_tests(&k, &s), (true, vec![]));
+                }
+            }
+        }
     }
 
     /// tangency-labs/solidcraft#32234: the closed shell of a rounded block has a corner patch
