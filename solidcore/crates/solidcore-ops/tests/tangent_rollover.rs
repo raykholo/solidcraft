@@ -12064,3 +12064,214 @@ fn a_rim_is_not_rounded_into_a_leg_with_a_sharp_foot() {
     let sharp = rim_past_a_leg(143.0, 0.0, 2.0);
     assert!(sharp.is_err(), "{sharp:?}");
 }
+
+/// Independent rib/boss diagnostic for #31045; no dimensions come from the report.
+///
+/// For boss radius `R = 3.4`, height `H = 1.9`, rim `a = 0.23`, remove at each rim
+/// `2 pi integral_0^a (R - a + x)(a - sqrt(a^2 - x^2)) dx`.
+/// Thus `V = pi R^2 H - 4 pi [(R-a)a^2(1-pi/4) + a^3/6]`
+/// `= 1277107 pi / 60000 + 167693 pi^2 / 1000000`.
+/// The ellipse area is `pi * 0.73 * 0.57 = 0.4161 pi`. A general `Follow` sweep
+/// is fitted: its union and final round have no closed-form volume asserted here.
+/// Refusals are diagnostic output, not accepted expected geometry.
+#[test]
+#[allow(clippy::too_many_lines)] // one complete diagnostic recipe and its radius matrix
+fn rib_to_rounded_boss_junction_diagnostic() {
+    use solidcore_ops::blend::Turn;
+    use solidcore_ops::sweep::{sweep_placed, SweepFrame};
+    use std::f64::consts::FRAC_1_SQRT_2;
+
+    fn unit(v: [f64; 3]) -> [f64; 3] {
+        let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        v.map(|x| x / length)
+    }
+
+    fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    }
+
+    fn ellipse(center: [f64; 3], a: [f64; 3], b: [f64; 3]) -> Curve {
+        let point = |s: f64, t: f64, w: f64| {
+            [
+                center[0] + s * a[0] + t * b[0],
+                center[1] + s * a[1] + t * b[1],
+                center[2] + s * a[2] + t * b[2],
+                w,
+            ]
+        };
+        let w = FRAC_1_SQRT_2;
+        Curve::Nurbs {
+            degree: 2,
+            points: vec![
+                point(1.0, 0.0, 1.0),
+                point(1.0, 1.0, w),
+                point(0.0, 1.0, 1.0),
+                point(-1.0, 1.0, w),
+                point(-1.0, 0.0, 1.0),
+                point(-1.0, -1.0, w),
+                point(0.0, -1.0, 1.0),
+                point(1.0, -1.0, w),
+                point(1.0, 0.0, 1.0),
+            ],
+            knots: vec![
+                0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+            ],
+        }
+    }
+
+    for all in [true, false] {
+        let label = if all { "all" } else { "none" };
+        session::set_thread_fixes(if all {
+            solidcraft_fixes::solidcraft_fix_names()
+        } else {
+            Vec::new()
+        })
+        .unwrap_or_else(|e| panic!("fixes={label}: {e:?}"));
+        eprintln!("DIAG operand-start fixes={label}");
+        let (radius, height, rim) = (3.4_f64, 1.9_f64, 0.23_f64);
+        let boss = make_cylinder([0.0, 0.0, -9.7], radius, height)
+            .unwrap_or_else(|e| panic!("fixes={label}: boss: {e:?}"));
+        let order = boss.own_order();
+        let counts = boss
+            .counts()
+            .unwrap_or_else(|e| panic!("fixes={label}: boss counts: {e:?}"));
+        let rims: Vec<usize> = (0..counts[1])
+            .filter(|&edge| {
+                let q = boss
+                    .edge_points(&order, edge, 3)
+                    .unwrap_or_else(|e| panic!("fixes={label}: rim edge={edge}: {e:?}"));
+                (q[0][2] - q[2][2]).abs() < 1e-9
+            })
+            .collect();
+        assert_eq!(rims.len(), 2, "fixes={label}: rims {rims:?}");
+        blend_with(
+            &boss,
+            Blend::Round,
+            &rims,
+            &[rim],
+            &[],
+            Corners::Filled,
+            BlendOptions {
+                turn: Turn::MitreFirst,
+                ..BlendOptions::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("fixes={label}: boss rim rounds: {e:?}"));
+        boss.check_solid()
+            .unwrap_or_else(|e| panic!("fixes={label}: rounded boss solid: {e:?}"));
+        let expected_boss = PI * radius * radius * height
+            - 4.0
+                * PI
+                * ((radius - rim) * rim * rim * (1.0 - PI / 4.0) + rim * rim * rim / 6.0);
+        let boss_volume = boss
+            .volume(1e-9)
+            .unwrap_or_else(|e| panic!("fixes={label}: boss volume: {e:?}"));
+        eprintln!("DIAG boss fixes={label} volume={boss_volume:.12} exact={expected_boss:.12}");
+        assert!(
+            (boss_volume - expected_boss).abs() < 1e-6,
+            "fixes={label}: boss volume {boss_volume}, expected {expected_boss}"
+        );
+
+        let bez: [[f64; 3]; 4] = [
+            [11.3, 4.4, 3.2],
+            [13.1, 7.6, -3.9],
+            [7.3, 6.8, -17.1],
+            [1.1, 1.9, -8.9],
+        ];
+        let tangent = unit([
+            bez[1][0] - bez[0][0],
+            bez[1][1] - bez[0][1],
+            bez[1][2] - bez[0][2],
+        ]);
+        let bh = unit([0.0, -tangent[2], tangent[1]]);
+        let ah = cross(bh, tangent);
+        let profile = ellipse(bez[0], ah.map(|x| 0.73 * x), bh.map(|x| 0.57 * x));
+        let path = Curve::Nurbs {
+            degree: 3,
+            points: bez.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect(),
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        };
+        let (rib, _, route) = sweep_placed(&[profile], &[path], SweepFrame::Follow, true)
+            .unwrap_or_else(|e| panic!("fixes={label}: rib sweep: {e:?}"));
+        eprintln!("DIAG sweep fixes={label} route={route:?}");
+        let frame = boolean(boss, rib, BooleanOp::Union)
+            .unwrap_or_else(|e| panic!("fixes={label}: union: {e:?}"))
+            .unwrap_or_else(|| panic!("fixes={label}: empty union"));
+        frame
+            .check_solid()
+            .unwrap_or_else(|e| panic!("fixes={label}: input solid: {e:?}"));
+        let before = frame
+            .volume(1e-9)
+            .unwrap_or_else(|e| panic!("fixes={label}: input volume: {e:?}"));
+        let order = frame.own_order();
+        let counts = frame
+            .counts()
+            .unwrap_or_else(|e| panic!("fixes={label}: input counts: {e:?}"));
+        let junction: Vec<usize> = (0..counts[1])
+            .filter(|&edge| {
+                let q = frame
+                    .edge_points(&order, edge, 5)
+                    .unwrap_or_else(|e| panic!("fixes={label}: junction edge={edge}: {e:?}"));
+                let rho = |p: [f64; 3]| p[0].hypot(p[1]);
+                let inside = q
+                    .iter()
+                    .all(|p| (-9.71..-7.79).contains(&p[2]) && rho(*p) < 3.41);
+                let circle = q.iter().all(|p| {
+                    (p[2] - q[0][2]).abs() < 1e-9 && (rho(*p) - rho(q[0])).abs() < 1e-9
+                });
+                let seam = q.iter().all(|p| p[1].abs() < 1e-9);
+                let selected = inside && !circle && !seam;
+                eprintln!("DIAG edge fixes={label} edge={edge} selected={selected} points={q:?}");
+                selected
+            })
+            .collect();
+        eprintln!("DIAG input fixes={label} volume={before:.12} counts={counts:?} edges={junction:?}");
+        // Different dimensions can split a fitted wall differently; never infer five edges
+        // from the old part. The operand record below identifies the actual supports.
+        let mut control_built = false;
+        let mut valid_builds = 0;
+        for (index, size) in [0.043_f64, 0.058, 0.079, 0.094, 0.117, 0.139, 0.163, 0.191]
+            .into_iter()
+            .enumerate()
+        {
+            if junction.is_empty() {
+                break;
+            }
+            let case = format!("fixes={label} radius={size}");
+            let body = frame.copy().unwrap_or_else(|e| panic!("{case}: copy: {e:?}"));
+            eprintln!("DIAG round-start {case}");
+            match blend(&body, Blend::Round, &junction, &[size], &[], Corners::Filled) {
+                Ok(_) => {
+                    body.check_solid()
+                        .unwrap_or_else(|e| panic!("{case}: solid: {e:?}"));
+                    let after = body
+                        .volume(1e-9)
+                        .unwrap_or_else(|e| panic!("{case}: volume: {e:?}"));
+                    eprintln!("DIAG round-built {case} gain={:.12}", after - before);
+                    assert!(after > before, "{case}: concave round adds material");
+                    control_built |= index == 0;
+                    valid_builds += 1;
+                }
+                Err(error) => eprintln!("DIAG round-refused {case}: {error:?}"),
+            }
+        }
+        // Export only after the attempts, on a separate copy: building UV trims for the
+        // record must not prime the input of the operation under diagnosis.
+        let copied = frame
+            .copy()
+            .unwrap_or_else(|e| panic!("fixes={label}: record copy: {e:?}"));
+        let (record, _) = copied
+            .to_record()
+            .unwrap_or_else(|e| panic!("fixes={label}: record: {e:?}"));
+        eprintln!("DIAG operand fixes={label}: {record:#?}");
+        eprintln!(
+            "DIAG matrix-summary fixes={label} smallest_built={control_built} \
+             valid_builds={valid_builds}"
+        );
+        assert!(!junction.is_empty(), "fixes={label}: no junction edges");
+    }
+}

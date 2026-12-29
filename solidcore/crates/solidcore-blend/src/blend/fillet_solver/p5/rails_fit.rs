@@ -753,13 +753,18 @@ fn leaves_past_an_end(
 
     // Across or through the face's side edge at an end.
     if !side_edge_ends(target, fil_edge, face, leave, run_on)?.is_empty() {
+        eprintln!("DIAG past-end source={fil_edge:?} via=side-edge t={rail_param:.17}");
         return Ok(true);
     }
 
     // On or beyond the cross section at an end, where the corner there trims the rail; not where
     // the rail runs on inside the body from here to that corner's own end of it
-    Ok(beyond_end_section(solver, k, target, rail, rail_param)?
-        .is_some_and(|end| inside_body.get(end) != Some(&true)))
+    let end = beyond_end_section(solver, k, target, rail, rail_param)?;
+    eprintln!(
+        "DIAG past-end source={fil_edge:?} via=section t={rail_param:.17} \
+         end={end:?} inside={inside_body:?}"
+    );
+    Ok(end.is_some_and(|end| inside_body.get(end) != Some(&true)))
 }
 
 /// Not upstream (SolidCraft #39694): for each end of the filleted edge (0 its start vertex, 1 its
@@ -1474,6 +1479,10 @@ impl FilletSolver {
                     .map(|cc| cc.intervals().to_vec());
                 fillets.fillet_edge_mut(rail)?.curve_class = attached;
                 classified?;
+                eprintln!(
+                    "DIAG rail source={filleted:?} face={face:?} rail={rail:?} \
+                     side={ii} curve={curve:?}"
+                );
                 let intervals = intervals
                     .ok_or_else(|| SolidError::blend_null_defect(OP, LENT_CLASSIFICATION))?;
 
@@ -1513,6 +1522,13 @@ impl FilletSolver {
                     seam_first += 1;
                 }
                 for (j, ivl) in intervals.iter().enumerate() {
+                    eprintln!(
+                        "DIAG interval side={ii} j={j} range=[{},{}] \
+                         classes=[{:?},{:?},{:?}] bounds=[{:?},{:?}]",
+                        ivl.interval.min(), ivl.interval.max(),
+                        ivl.start.point_class(), ivl.mid.point_class(), ivl.end.point_class(),
+                        ivl.start.object(), ivl.end.object()
+                    );
                     if ivl.mid.point_class() != PointClassType::Unknown {
                         on_face = true;
                         continue;
@@ -1961,6 +1977,10 @@ impl FilletSolver {
                             }
                         }
                     }
+                    eprintln!(
+                        "DIAG off-face source={filleted:?} side={ii} \
+                         j={j} last={j_last} exit={side:?} wraps={wraps}"
+                    );
                     fit = false;
                     left_across.push(side);
                     let leaves_into_material = judge_material
@@ -2028,6 +2048,7 @@ impl FilletSolver {
                     }
                 }
                 if !on_face {
+                    eprintln!("DIAG nowhere-on-face source={filleted:?} side={ii}");
                     fit = false;
                     boundaries_into_material = false;
                     left_across.push(None);

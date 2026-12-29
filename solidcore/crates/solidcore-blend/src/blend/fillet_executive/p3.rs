@@ -3631,6 +3631,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         k: &mut Kernel,
         access: &mut impl BrepCreationAccess<O>,
     ) -> Result<()> {
+        eprintln!("DIAG overflow-begin");
         let mut overflow = false;
         let mut concave = false;
         let mut concave_overflow = false;
@@ -3658,6 +3659,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         while let Some(solver) = self.solvers.get(index).copied() {
             index += 1;
             let judged = access.geometry_rails_fit_judged(k, solver, self)?;
+            eprintln!("DIAG rails-judged solver_index={index}: {judged:?}");
             let continued = !judged.continued_cliffs.is_empty();
             self.passed_end_rim |= judged.end_rim_passed;
             if judged.concave_overflow_trim {
@@ -4746,6 +4748,10 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
     /// `NoteError(NoRoom, comment)` (`NoRoom` is not an upstream code), then `SM_ERR`; the
     /// error info also names the refusal (`reason`, not upstream).
     pub(super) fn record_no_room(&mut self, reason: NoRoomReason, comment: &str) -> Result<()> {
+        eprintln!(
+            "DIAG no-room reason={reason:?} fit={} code={} status={} comment={comment}",
+            self.fit_radius, self.error.code, self.error.status
+        );
         // The generic NoteError overload changes exactly these two members.
         self.error.code = FilletErrorType::NoRoom as i32;
         self.error.comment = comment.into();
@@ -5918,7 +5924,12 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         crate::profile::profile_scope!(k, "blend::executive::create_fillet_brep");
         // NER: upstream returns SM_ERR_NULL_POINTER, not invalid input.
         self.target.ok_or_else(no_target)?;
+        eprintln!(
+            "DIAG create-begin reach_flag={} solvers={}",
+            k.fixes.fillet_trace_reaches_rails, self.solvers.len()
+        );
         ignore(access.creation_smooth(k, self))?;
+        eprintln!("DIAG smooth-done solvers={}", self.solvers.len());
 
         // Opt-in, not upstream (`fixes.fillet_trace_reaches_rails`, WR-609/WR-610; the
         // fork's tangency-labs/smlib@a9277fd and @6e77631): each solver's base surfaces
@@ -5971,22 +5982,29 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         }
         let build_result: Result<()> = (|| {
             if let Err(failed) = self.create_corner_vertices(k, access) {
+                eprintln!("DIAG stage-failed corner-vertices: {failed:?}");
                 return self.refuse_corner_past_its_fit(k, access, failed);
             }
             self.adjust_corner_topology(k, access)?;
             if let Err(failed) = self.calculate_solver_geometry(k, access) {
+                eprintln!("DIAG stage-failed solver-geometry: {failed:?}");
                 return self.refuse_unseeded_round_past_its_faces(k, access, failed);
             }
+            eprintln!("DIAG solver-geometry-done");
             self.refuse_blends_larger_than_faces(k, access)?;
+            eprintln!("DIAG overflow-done");
             self.refuse_face_consuming_blends(k, access)?;
             self.refuse_overlapping_bands(k, access)?;
             self.ease_set_back_sections(k, access)?;
             self.calculate_corner_edges(k, access)?;
+            eprintln!("DIAG corner-edges-done");
             self.refuse_end_short_of_its_face(k, access)?;
             if let Err(failed) = self.trim_solver_rails(k, access) {
+                eprintln!("DIAG stage-failed trim-rails: {failed:?}");
                 return self.refuse_corner_past_its_face(k, access, failed);
             }
             if let Err(failed) = self.classify_solver_rails(k, access) {
+                eprintln!("DIAG stage-failed classify-rails: {failed:?}");
                 return match self.refuse_rollover_past_its_fit(k, access, failed) {
                     Err(failed) => self.refuse_end_run_not_built(k, access, failed),
                     refused => refused,
@@ -6000,6 +6018,10 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             Ok(())
         })();
         if let Err(err) = build_result {
+            eprintln!(
+                "DIAG create-failed cause={err:?} code={} status={} comment={}",
+                self.error.code, self.error.status, self.error.comment
+            );
             if has_tight_corner
                 && !err.is_unported_or_cancelled()
                 && self.error.code != FilletErrorType::NoRoom as i32

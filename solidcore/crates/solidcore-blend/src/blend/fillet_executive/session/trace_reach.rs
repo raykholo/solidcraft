@@ -705,6 +705,10 @@ pub(crate) fn extend_trace_to_its_rails(
             }
         }
     }
+    eprintln!(
+        "DIAG reach edge={edge_id:?} radius={radius:.17} angle={angle:.17} \
+         across={reach:.17} along={along_reach:.17} short={short} dirs={across:?}",
+    );
     if short {
         solver.base_mut().set_trace_reach(reach, across);
     }

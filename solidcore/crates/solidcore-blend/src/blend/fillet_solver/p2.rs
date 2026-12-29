@@ -3179,7 +3179,13 @@ impl FilletSolver {
             ls.set_maximum_iterations(30);
             ls.solve_it(guess, tol)
         };
+        eprintln!(
+            "DIAG rail-side rail={rail_index} side={side_edge:?} \
+             domain={domain:?} intervals={intervals:?} guess={guess_t:?} seam={}",
+            seam_uv.is_some()
+        );
         let mut sol = solve(&mut *ops, &uv_trim, &guess_t)?;
+        eprintln!("DIAG rail-side-solved found={} x={:?}", sol.found, sol.x);
         if !sol.found {
             return Ok(None);
         }
@@ -3271,6 +3277,10 @@ impl FilletSolver {
             }
         }
         ops.solver_mut().stamp_station_weights(k, tsect)?;
+        eprintln!(
+            "DIAG rail-side-final rail={rail_index} side={side_edge:?} \
+             edge_t={edgeuse_parameter:.17} x={x:?}"
+        );
         Ok(Some(edgeuse_parameter))
     }
 
