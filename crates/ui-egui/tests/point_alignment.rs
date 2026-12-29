@@ -1161,7 +1161,10 @@ fn multipoint_alignment_review_images() {
                         self.renderer.update_texture(&self.device, &self.queue, id, &delta);
                     }
                 }
-                let extra = self.renderer.update_buffers(&self.device, &self.queue, &mut encoder, &jobs, &screen);
+                let extra = self
+                    .renderer
+                    .update_buffers(&self.device, &self.queue, &mut encoder, &jobs, &screen)
+                    .unwrap_or_else(|error| panic!("multi-point alignment UI upload: {error}"));
                 let target = output.create_view(&Default::default());
                 {
                     let mut pass = encoder

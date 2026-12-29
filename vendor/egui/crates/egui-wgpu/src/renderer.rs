@@ -159,6 +159,25 @@ struct SlicedBuffer {
     capacity: wgpu::BufferAddress,
 }
 
+// SolidCraft: a refused staging allocation is a frame upload error, not a panic (#42766).
+/// A staging buffer that the queue could not provide. The caller must skip rendering this frame.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Failed to create staging buffer for {buffer} data. Element count: {count}. Required buffer size: {required_size}. Actual size {actual_size} and capacity: {capacity} (bytes)"
+)]
+pub struct BufferUploadError {
+    /// Whether index or vertex data could not be staged.
+    pub buffer: &'static str,
+    /// Number of elements in the frame.
+    pub count: usize,
+    /// Bytes needed for the frame's elements.
+    pub required_size: u64,
+    /// Size of the destination buffer in bytes.
+    pub actual_size: u64,
+    /// Capacity tracked by the renderer in bytes.
+    pub capacity: u64,
+}
+
 pub struct Texture {
     /// The texture may be None if the `TextureId` is just a handle to a user-provided bind-group.
     pub texture: Option<wgpu::Texture>,
@@ -558,7 +577,7 @@ impl Renderer {
     /// instead of a compile time error.
     ///
     /// # Panic
-    /// Always ensure that [`Renderer::update_buffers`] has been called otherwise calling [`Renderer::render`] will panic!
+    /// Always ensure that [`Renderer::update_buffers`] has succeeded otherwise calling [`Renderer::render`] will panic!
     pub fn render(
         &self,
         render_pass: &mut wgpu::RenderPass<'static>,
@@ -1022,6 +1041,11 @@ impl Renderer {
     /// Should be called before [`Self::render`].
     ///
     /// Returns all user-defined command buffers gathered from [`CallbackTrait::prepare`] & [`CallbackTrait::finish_prepare`] callbacks.
+    ///
+    /// # Errors
+    ///
+    /// SolidCraft: returns an error if the queue cannot provide staging memory. Do not render
+    /// this frame on failure: its buffers may be only partly uploaded, and callbacks are not prepared.
     pub fn update_buffers(
         &mut self,
         device: &wgpu::Device,
@@ -1029,7 +1053,7 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         paint_jobs: &[epaint::ClippedPrimitive],
         screen_descriptor: &ScreenDescriptor,
-    ) -> Vec<wgpu::CommandBuffer> {
+    ) -> Result<Vec<wgpu::CommandBuffer>, BufferUploadError> {
         profiling::function_scope!();
 
         let screen_size_in_points = screen_descriptor.screen_size_in_points();
@@ -1071,12 +1095,12 @@ impl Renderer {
             })
         };
 
-        if index_count > 0 {
+        let required_index_buffer_size = (core::mem::size_of::<u32>() * index_count) as u64;
+        if let Some(index_buffer_size) = NonZeroU64::new(required_index_buffer_size) {
             profiling::scope!("indices", index_count.to_string().as_str());
 
             self.index_buffer.slices.clear();
 
-            let required_index_buffer_size = (core::mem::size_of::<u32>() * index_count) as u64;
             if self.index_buffer.capacity < required_index_buffer_size {
                 // Resize index buffer if needed.
                 self.index_buffer.capacity =
@@ -1084,20 +1108,16 @@ impl Renderer {
                 self.index_buffer.buffer = create_index_buffer(device, self.index_buffer.capacity);
             }
 
-            let index_buffer_staging = queue.write_buffer_with(
-                &self.index_buffer.buffer,
-                0,
-                #[expect(clippy::unwrap_used)] // Checked above
-                NonZeroU64::new(required_index_buffer_size).unwrap(),
-            );
-
-            let Some(mut index_buffer_staging) = index_buffer_staging else {
-                panic!(
-                    "Failed to create staging buffer for index data. Index count: {index_count}. Required index buffer size: {required_index_buffer_size}. Actual size {} and capacity: {} (bytes)",
-                    self.index_buffer.buffer.size(),
-                    self.index_buffer.capacity
-                );
-            };
+            // SolidCraft: a lost device can refuse even a write that fits the buffer.
+            let mut index_buffer_staging = queue
+                .write_buffer_with(&self.index_buffer.buffer, 0, index_buffer_size)
+                .ok_or_else(|| BufferUploadError {
+                    buffer: "index",
+                    count: index_count,
+                    required_size: required_index_buffer_size,
+                    actual_size: self.index_buffer.buffer.size(),
+                    capacity: self.index_buffer.capacity,
+                })?;
 
             let mut index_offset = 0;
             for epaint::ClippedPrimitive { primitive, .. } in paint_jobs {
@@ -1115,13 +1135,12 @@ impl Renderer {
                 }
             }
         }
-        if vertex_count > 0 {
+        let required_vertex_buffer_size = (core::mem::size_of::<Vertex>() * vertex_count) as u64;
+        if let Some(vertex_buffer_size) = NonZeroU64::new(required_vertex_buffer_size) {
             profiling::scope!("vertices", vertex_count.to_string().as_str());
 
             self.vertex_buffer.slices.clear();
 
-            let required_vertex_buffer_size =
-                (core::mem::size_of::<Vertex>() * vertex_count) as u64;
             if self.vertex_buffer.capacity < required_vertex_buffer_size {
                 // Resize vertex buffer if needed.
                 self.vertex_buffer.capacity =
@@ -1130,20 +1149,16 @@ impl Renderer {
                     create_vertex_buffer(device, self.vertex_buffer.capacity);
             }
 
-            let vertex_buffer_staging = queue.write_buffer_with(
-                &self.vertex_buffer.buffer,
-                0,
-                #[expect(clippy::unwrap_used)] // Checked above
-                NonZeroU64::new(required_vertex_buffer_size).unwrap(),
-            );
-
-            let Some(mut vertex_buffer_staging) = vertex_buffer_staging else {
-                panic!(
-                    "Failed to create staging buffer for vertex data. Vertex count: {vertex_count}. Required vertex buffer size: {required_vertex_buffer_size}. Actual size {} and capacity: {} (bytes)",
-                    self.vertex_buffer.buffer.size(),
-                    self.vertex_buffer.capacity
-                );
-            };
+            // SolidCraft: handle vertex allocation failure just like index allocation failure.
+            let mut vertex_buffer_staging = queue
+                .write_buffer_with(&self.vertex_buffer.buffer, 0, vertex_buffer_size)
+                .ok_or_else(|| BufferUploadError {
+                    buffer: "vertex",
+                    count: vertex_count,
+                    required_size: required_vertex_buffer_size,
+                    actual_size: self.vertex_buffer.buffer.size(),
+                    capacity: self.vertex_buffer.capacity,
+                })?;
 
             let mut vertex_offset = 0;
             for epaint::ClippedPrimitive { primitive, .. } in paint_jobs {
@@ -1187,7 +1202,7 @@ impl Renderer {
             }
         }
 
-        user_cmd_bufs
+        Ok(user_cmd_bufs)
     }
 }
 

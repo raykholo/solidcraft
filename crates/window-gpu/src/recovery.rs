@@ -304,8 +304,86 @@ mod tests {
         );
         device.destroy();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        // egui-wgpu gets no staging buffer on it and panics (renderer.rs, as reported): caught.
+        // egui-wgpu gets no staging buffer on it: the upload error skips this frame.
         assert!(crate::painter::upload_buffers(&mut renderer, &device, &queue, &mut encoder, &primitives, &screen).is_none());
+    }
+
+    /// Synthetic UI upload data, not a reconstruction of the private PCB. Each face is the
+    /// triangle A=(0,0), B=(10,0), C=(0,10), with edges AB, BC, CA. Mirroring negates x.
+    /// Each triangle has area 50 square points and contributes three four-byte indices;
+    /// the three shared vertices occupy 3 * (8 + 8 + 4) = 60 bytes.
+    fn staging_triangles(triangles: usize, mirror: bool) -> Vec<egui::epaint::ClippedPrimitive> {
+        use egui::epaint::{ClippedPrimitive, Mesh, Primitive};
+        let mut mesh = Mesh::default();
+        let x = if mirror { -10.0 } else { 10.0 };
+        for point in [egui::pos2(0.0, 0.0), egui::pos2(x, 0.0), egui::pos2(0.0, 10.0)] {
+            mesh.colored_vertex(point, Color32::RED);
+        }
+        for _ in 0..triangles {
+            mesh.add_triangle(0, 1, 2);
+        }
+        vec![ClippedPrimitive { clip_rect: egui::Rect::EVERYTHING, primitive: Primitive::Mesh(mesh) }]
+    }
+
+    /// #42766: allocation failure must return before invoking the panic hook, even when the
+    /// destination is large enough. The old catch-only test above also passed when egui panicked.
+    #[test]
+    fn staging_failure_returns_errors_at_pcb_upload_sizes_without_panicking() {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            eprintln!("no graphics adapter: skipped");
+            return;
+        };
+        let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: [64, 64], pixels_per_point: 1.0 };
+        // Closed-form upload sizes: 46,983 * 3 * 4 = 563,796, 23,010 * 3 * 4 = 276,120.
+        // A single triangle is the small neighbouring case (12 bytes). All must still upload
+        // on a working device; orientation changes no buffer size or allocation decision.
+        let cases = [
+            ("reported", 46_983, 563_796, false),
+            ("mirrored", 46_983, 563_796, true),
+            ("smaller report", 23_010, 276_120, false),
+            ("small", 1, 12, false),
+        ];
+        for (case, triangles, expected_bytes, mirror) in cases {
+            let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .unwrap_or_else(|error| panic!("{case}: request device: {error}"));
+            let mut renderer = egui_wgpu::Renderer::new(&device, wgpu::TextureFormat::Rgba8Unorm, egui_wgpu::RendererOptions::default());
+            // Reach the report's exact capacity without changing the renderer: first allocate
+            // 46,939 * 3 * 4 = 563,268 bytes, then double it to 1,126,536 bytes.
+            for count in [46_939, 93_878, triangles] {
+                let primitives = staging_triangles(count, mirror);
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                let buffers = renderer
+                    .update_buffers(&device, &queue, &mut encoder, &primitives, &screen)
+                    .unwrap_or_else(|error| panic!("{case}, {count} triangles: working upload: {error}"));
+                queue.submit(buffers.into_iter().chain([encoder.finish()]));
+            }
+            device.destroy();
+            let primitives = staging_triangles(triangles, mirror);
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            // Call egui directly: catching its old panic would hide the bug in this test.
+            let error = renderer
+                .update_buffers(&device, &queue, &mut encoder, &primitives, &screen)
+                .err()
+                .unwrap_or_else(|| panic!("{case}: lost device must refuse index staging"));
+            assert_eq!(error.buffer, "index", "{case}");
+            assert_eq!(error.count, triangles * 3, "{case}");
+            assert_eq!(error.required_size, expected_bytes, "{case}");
+            assert_eq!(error.actual_size, 1_126_536, "{case}");
+            assert_eq!(error.capacity, 1_126_536, "{case}");
+
+            // With no indices, the same refusal must also be handled at vertex staging.
+            let primitives = staging_triangles(0, mirror);
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            let error = renderer
+                .update_buffers(&device, &queue, &mut encoder, &primitives, &screen)
+                .err()
+                .unwrap_or_else(|| panic!("{case}: lost device must refuse vertex staging"));
+            assert_eq!(error.buffer, "vertex", "{case}");
+            assert_eq!(error.count, 3, "{case}");
+            assert_eq!(error.required_size, 60, "{case}");
+            assert!(error.actual_size >= error.required_size, "{case}");
+        }
     }
 
     /// #27752: the thread that releases a lost device polls it first. wgpu panics where that poll

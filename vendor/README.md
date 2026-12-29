@@ -82,6 +82,12 @@ crates to this tree the same way, with
 `[patch.crates-io] egui-wgpu = { path = ".../vendor/egui/crates/egui-wgpu" }` and the same for the others.
 
 SolidCraft changes to egui and eframe:
+- `crates/egui-wgpu/src/renderer.rs`: `Renderer::update_buffers` returns a
+  `BufferUploadError` when index or vertex staging memory is unavailable (#42766).
+  Callers skip drawing the incomplete frame or propagate the error. This avoids
+  invoking the panic hook on a lost device; device recovery remains the host's job.
+  The native and web painters and `egui_kittest` handle the result too. Regression
+  coverage lives in SolidCraft's `crates/window-gpu/src/recovery.rs`.
 - `crates/egui/src/context.rs`, `crates/epaint/src/mutex.rs`: a `Context` read taken on a thread
   that already holds a read of the same context goes ahead of a waiting writer
   (`RwLock::read_recursive`). parking_lot holds new readers back behind a waiting writer, so a

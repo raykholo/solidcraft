@@ -17,10 +17,12 @@ pub struct DeviceLost {
 impl DeviceLost {
     /// Watch `device`: its lost callback marks the loss. A device has one lost callback, so this
     /// replaces any set before.
+    #[allow(clippy::print_stderr)] // Temporary diagnostics for #42766.
     pub fn watch(device: &wgpu::Device) -> Self {
         let lost = Self::default();
         let seen = lost.clone();
         device.set_device_lost_callback(move |reason, message| {
+            eprintln!("DIAG device lost callback: {reason:?}: {message}");
             seen.mark(&format!("{reason:?}: {message}"));
         });
         lost

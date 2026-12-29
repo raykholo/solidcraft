@@ -812,9 +812,11 @@ impl Painter {
 
             upload_buffers(&mut renderer, &render_state.device, &render_state.queue, &mut encoder, clipped_primitives, &screen_descriptor)
         };
-        // The device is lost (#25217): nothing of this frame can be drawn. The app is told by the
-        // device's own loss and asks for a new one (`reset_device`); until then frames are skipped.
+        // A refused upload cannot be drawn. A device loss (#25217) is reported by the device's
+        // own callback, which asks for a new one (`reset_device`); until then frames are skipped.
         let Some(user_cmd_bufs) = user_cmd_bufs else {
+            render_state.queue.submit([]);
+            render_queue_guard.commands_submitted = true;
             free_textures(&mut render_state.renderer.write(), &mut self.shadow, textures_delta);
             return vsync_sec;
         };
@@ -1230,9 +1232,10 @@ pub(crate) fn surface_configuration_succeeded(error: Option<wgpu::Error>) -> boo
 }
 
 /// Uploads a frame's vertices and indices; `None` when that fails. On a lost device (#25217)
-/// egui-wgpu gets no staging buffer and panics ("Failed to create staging buffer for index
-/// data"), which ended the app although the device is replaced right after. That panic is caught
-/// here and the frame is skipped instead; the renderer fills its buffers again on the next frame.
+/// egui-wgpu can get no staging buffer even when the data fits (#42766). Return its error without
+/// invoking the panic hook; the renderer fills its buffers again on the next frame. Retain the
+/// panic boundary for driver failures and callbacks that still panic during preparation.
+#[allow(clippy::print_stderr)] // Temporary diagnostics for #42766; not part of the fix.
 pub(crate) fn upload_buffers(
     renderer: &mut egui_wgpu::Renderer,
     device: &wgpu::Device,
@@ -1241,13 +1244,35 @@ pub(crate) fn upload_buffers(
     clipped_primitives: &[epaint::ClippedPrimitive],
     screen_descriptor: &egui_wgpu::ScreenDescriptor,
 ) -> Option<Vec<wgpu::CommandBuffer>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let scopes = [wgpu::ErrorFilter::OutOfMemory, wgpu::ErrorFilter::Internal, wgpu::ErrorFilter::Validation]
+        .map(|filter| device.push_error_scope(filter));
     let uploaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         renderer.update_buffers(device, queue, encoder, clipped_primitives, screen_descriptor)
     }));
-    if uploaded.is_err() {
-        log::error!("graphics: the UI's buffers could not be uploaded (the device is lost?); frame skipped");
+    #[cfg(not(target_arch = "wasm32"))]
+    for scope in scopes.into_iter().rev() {
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            eprintln!("DIAG ui upload scoped error: {error:?}");
+        }
     }
-    uploaded.ok()
+    if !matches!(&uploaded, Ok(Ok(_))) {
+        eprintln!("DIAG ui upload failed; unwound={}", uploaded.is_err());
+        if let Ok(Err(error)) = &uploaded {
+            eprintln!("DIAG ui staging refusal: {error:?}");
+        }
+    }
+    match uploaded {
+        Ok(Ok(buffers)) => Some(buffers),
+        Ok(Err(error)) => {
+            log::error!("graphics: {error}; frame skipped");
+            None
+        }
+        Err(_) => {
+            log::error!("graphics: the UI's buffers could not be uploaded (the device is lost?); frame skipped");
+            None
+        }
+    }
 }
 
 /// Run `frame`, GPU work on the window's device, and survive the panic it meets when the driver

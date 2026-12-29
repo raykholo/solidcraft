@@ -466,7 +466,9 @@ mod test_support {
             effect.begin_viewport(viewport.0.value());
             effect.screen(&screen, &mut renderer.callback_resources);
         }
-        let extra = renderer.update_buffers(device, queue, &mut encoder, &jobs, &screen);
+        let extra = renderer
+            .update_buffers(device, queue, &mut encoder, &jobs, &screen)
+            .unwrap_or_else(|error| panic!("fixture UI upload: {error}"));
         let target = output.create_view(&Default::default());
         let composed =
             compositor.as_ref().is_some_and(|effect| effect.render(&renderer, &mut encoder, &target, &jobs, &screen, [0.0, 0.0, 0.0, 1.0]));

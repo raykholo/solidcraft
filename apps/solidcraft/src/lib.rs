@@ -886,10 +886,12 @@ impl App {
     /// The graphics device was lost (#4172): the window can't draw again, so close, keeping
     /// unsaved changes for recovery as a forced quit does (the window can't ask about them), and
     /// start again once closed ([`device_lost::restart`]).
+    #[allow(clippy::print_stderr)] // Temporary diagnostics for #42766.
     fn watch_device(&mut self) {
         let Some(gpu) = self.gpu.as_mut().filter(|g| g.lost_at.is_none() && g.lost.is_lost()) else { return };
         let reason = gpu.lost.reason().unwrap_or_default();
         let oom = device_lost::is_out_of_memory(Some(&reason));
+        eprintln!("DIAG device recovery branch: up={} available={} oom={oom} reason={reason}", self.up, self.recovery.available());
         // On our own runner, once the app is up: a new device for the same windows, and the app
         // keeps everything (`device_recovery`).
         if self.up && self.recovery.available() {

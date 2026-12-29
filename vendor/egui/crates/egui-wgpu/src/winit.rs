@@ -890,6 +890,21 @@ impl Painter {
                 &screen_descriptor,
             )
         };
+        // SolidCraft: a refused upload must not draw with partially filled buffers (#42766).
+        let user_cmd_bufs = match user_cmd_bufs {
+            Ok(buffers) => buffers,
+            Err(error) => {
+                log::error!("{error}; frame skipped");
+                render_state.queue.submit([]);
+                render_queue_guard.commands_submitted = true;
+                let mut renderer = render_state.renderer.write();
+                #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
+                for id in textures_delta.free.drain() {
+                    renderer.free_texture(&id);
+                }
+                return vsync_sec;
+            }
+        };
 
         if surface_state.needs_reconfigure {
             Self::configure_surface(surface_state, render_state, &self.config.surface);

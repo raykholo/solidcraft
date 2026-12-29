@@ -221,6 +221,19 @@ impl WebPainter for WebPainterWgpu {
                 &screen_descriptor,
             )
         };
+        // SolidCraft: return a failed upload before rendering partially filled buffers (#42766).
+        let user_cmd_bufs = match user_cmd_bufs {
+            Ok(buffers) => buffers,
+            Err(error) => {
+                render_state.queue.submit([]);
+                let mut renderer = render_state.renderer.write();
+                #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
+                for id in textures_delta.free.drain() {
+                    renderer.free_texture(&id);
+                }
+                return Err(JsValue::from_str(&error.to_string()));
+            }
+        };
 
         // Resize surface if needed
         let is_zero_sized_surface = size_in_pixels[0] == 0 || size_in_pixels[1] == 0;

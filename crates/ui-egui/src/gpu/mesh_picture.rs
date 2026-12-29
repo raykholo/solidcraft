@@ -1,8 +1,8 @@
 //! Egui meshes drawn once into a texture by a second copy of egui-wgpu's own renderer, with the
 //! window's pipeline and options, so the picture is what the window would draw of them (#32723). The
 //! still drawing sheet paints it as one textured mesh frame after frame, instead of sending every one
-//! of its lines to the GPU again. Only egui-wgpu's public API is used: no shader of ours, nothing
-//! patched. Where a step can't be done the caller paints its meshes as before.
+//! of its lines to the GPU again. Only egui-wgpu's public API is used, with no shader of ours.
+//! Where a step can't be done the caller paints its meshes as before.
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
@@ -285,7 +285,19 @@ impl egui_wgpu::CallbackTrait for Draw {
         let (memory, validation) = (device.push_error_scope(wgpu::ErrorFilter::OutOfMemory), device.push_error_scope(wgpu::ErrorFilter::Validation));
         let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: self.size, pixels_per_point: self.ppp };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("mesh picture") });
-        let extra = renderer.update_buffers(device, queue, &mut encoder, &self.jobs, &screen);
+        let extra = match renderer.update_buffers(device, queue, &mut encoder, &self.jobs, &screen) {
+            Ok(buffers) => buffers,
+            Err(error) => {
+                log::error!("mesh picture: {error}");
+                queue.submit([]);
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let _ = pollster::block_on(validation.pop());
+                    let _ = pollster::block_on(memory.pop());
+                }
+                return Vec::new();
+            }
+        };
         {
             let mut pass = encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -402,7 +414,9 @@ pub(crate) mod test_window {
             let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: size, pixels_per_point: ppp };
             let mut encoder = self.device.create_command_encoder(&Default::default());
             let mut renderer = self.renderer.write();
-            let extra = renderer.update_buffers(&self.device, &self.queue, &mut encoder, jobs, &screen);
+            let extra = renderer
+                .update_buffers(&self.device, &self.queue, &mut encoder, jobs, &screen)
+                .unwrap_or_else(|error| panic!("mesh picture test window upload: {error}"));
             let view = target.create_view(&Default::default());
             {
                 let mut pass = encoder

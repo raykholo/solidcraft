@@ -180,13 +180,19 @@ impl crate::TestRenderer for WgpuTestRenderer {
 
         let tessellated = ctx.tessellate(output.shapes.clone(), ctx.pixels_per_point());
 
-        let user_buffers = renderer.update_buffers(
-            &self.render_state.device,
-            &self.render_state.queue,
-            &mut encoder,
-            &tessellated,
-            &screen,
-        );
+        // SolidCraft: propagate staging allocation failures instead of rendering them (#42766).
+        let user_buffers = renderer
+            .update_buffers(
+                &self.render_state.device,
+                &self.render_state.queue,
+                &mut encoder,
+                &tessellated,
+                &screen,
+            )
+            .map_err(|error| {
+                self.render_state.queue.submit([]);
+                error.to_string()
+            })?;
 
         let texture = self
             .render_state
