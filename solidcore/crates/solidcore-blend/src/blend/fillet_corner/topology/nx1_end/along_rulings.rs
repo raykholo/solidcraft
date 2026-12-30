@@ -15,9 +15,10 @@
 //! and radius ([`AnalyticSupport::build`], which proves it).
 //!
 //! Whether the cap lies there is decided here, before the trace, for a chamfer of constant
-//! offsets or a constant round of a straight edge between two planes, whose rails are straight
-//! lines known in closed form. A wall that is a whole turn has no sides round its axis and is
-//! left to the continuation past every side, which keeps it.
+//! offsets or a constant round of a straight edge between two planes: its section is known in
+//! closed form, and the ruling on the far side of the wall is a line, which must pass it by. A
+//! wall that is a whole turn has no sides round its axis and is left to the continuation past
+//! every side, which keeps it.
 //!
 //! Not upstream. No recursion.
 
@@ -26,17 +27,16 @@ use crate::blend::fillet_geom::p4::rail_crossing_nearest;
 use crate::blend::fillet_solver::p1::{
     FilletSolver, FilletSurfaceGenerator, FilletSurfaceGeneratorType,
 };
-use crate::blend::fillet_tangent_rollover::planar_section;
+use crate::blend::fillet_tangent_rollover::{planar_section, PlanarSection};
 use crate::curve::curve::Curve;
 use crate::curve::line::Line;
 use crate::error::Result;
 use crate::kernel::Kernel;
-use crate::math::{Point3, Vec3};
+use crate::math::{Point2, Point3, Vec3};
 use crate::surface::extend::Continuity;
 use crate::surface::implicit::AnalyticSupport;
 use crate::surface::side::BoxSide;
-use crate::surface::surface::p5::DropPointOptions;
-use crate::surface::surface::{p4::NoObject, Surface, SurfaceKind};
+use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::edgeuse::p1 as eu1;
 use crate::topology::{edge, vertex, Brep, EdgeId, VertexId};
 
@@ -67,6 +67,77 @@ fn rulings_of(k: &Kernel, own: &Surface) -> Result<Option<Chords>> {
         },
         face_box: own.natural_uv_domain_with_nurb(k)?,
     }))
+}
+
+/// The rulings on the two sides of the box of `own` round its axis, each by its two ends.
+///
+/// # Errors
+/// Those of the evaluations.
+fn side_rulings(k: &Kernel, own: &Surface, rulings: &Chords) -> Result<[[Point3; 2]; 2]> {
+    let (low, high) = (rulings.face_box.min(), rulings.face_box.max());
+    let corner = |u: f64, v: f64| own.evaluate_point(k, Point2::new(u, v));
+    Ok(if rulings.along_u {
+        [
+            [corner(low.x, low.y)?, corner(high.x, low.y)?],
+            [corner(low.x, high.y)?, corner(high.x, high.y)?],
+        ]
+    } else {
+        [
+            [corner(low.x, low.y)?, corner(low.x, high.y)?],
+            [corner(high.x, low.y)?, corner(high.x, high.y)?],
+        ]
+    })
+}
+
+/// The vector `v` seen along the blended edge, in the frame of `section`.
+fn in_section(section: &PlanarSection, v: Vec3) -> (f64, f64) {
+    (v.dot(section.x), v.dot(section.y))
+}
+
+/// The band's section between its rails, in the frame of a [`PlanarSection`].
+struct Band {
+    /// Where it leaves the two blended faces.
+    contacts: [(f64, f64); 2],
+    /// The centre of a round's arc; a chamfer's section is the straight line.
+    centre: Option<(f64, f64)>,
+}
+
+impl Band {
+    /// Whether the line through `point` along `along` meets the section, its ends included. A
+    /// line that runs along the blended edge (`along` nothing) may, and so may one that is not
+    /// told (a value not finite).
+    fn may_meet(&self, point: (f64, f64), along: (f64, f64)) -> bool {
+        let dot = |v: (f64, f64), w: (f64, f64)| v.0 * w.0 + v.1 * w.1;
+        let cross = |v: (f64, f64), w: (f64, f64)| v.0 * w.1 - v.1 * w.0;
+        let less = |v: (f64, f64), w: (f64, f64)| (v.0 - w.0, v.1 - w.1);
+        let [first, second] = self.contacts;
+        let square = dot(along, along);
+        if square.is_nan() || square <= 0.0 {
+            return true;
+        }
+        let Some(centre) = self.centre else {
+            // both ends on one side of the line: it misses the straight section
+            let sides = cross(along, less(first, point)) * cross(along, less(second, point));
+            return sides.is_nan() || sides <= 0.0;
+        };
+        // the line's crossings with the whole circle, and whether one is within the arc, which
+        // is less than half a turn
+        let (start, end) = (less(first, centre), less(second, centre));
+        let to = less(point, centre);
+        let half = dot(to, along);
+        let room = half * half - square * (dot(to, to) - dot(start, start));
+        if room < 0.0 {
+            return false;
+        }
+        let turn = cross(start, end);
+        let root = room.sqrt();
+        [-half - root, -half + root].into_iter().any(|step| {
+            let far = step / square;
+            let crossing = (to.0 + along.0 * far, to.1 + along.1 * far);
+            let (after, before) = (cross(start, crossing) * turn, cross(crossing, end) * turn);
+            after.is_nan() || before.is_nan() || (after >= 0.0 && before >= 0.0)
+        })
+    }
 }
 
 /// `grown`, the wall `own` continued by its own net, as the wall's own cylinder or cone where
@@ -121,7 +192,7 @@ pub(super) fn band_ends_along_rulings(
         Some(FilletSurfaceGeneratorType::Circular) => false,
         _ => return Ok(None),
     };
-    let (Some(rulings), SurfaceKind::Cone(wall)) = (rulings_of(k, own)?, own.kind()) else {
+    let Some(rulings) = rulings_of(k, own)? else {
         return Ok(None);
     };
     let [Some(u0), Some(u1)] = solver.edgeuses else {
@@ -153,35 +224,34 @@ pub(super) fn band_ends_along_rulings(
     ) else {
         return Ok(None);
     };
-    // from the band's middle line to each contact: the round's normals there, the contacts of a
-    // ball at the section's centre
-    let [w0, w1] = [0_usize, 1].map(|rail| {
-        let n = section.n2.get(rail).copied().unwrap_or((0.0, 0.0));
-        let offset = offsets.get(rail).copied().unwrap_or(0.0);
-        (section.x * n.0 + section.y * n.1) * -offset
-    });
     // the rail on the blended face across from the tangent one: the side edge `other` is that
     // face's edge with the wall
     let on_first = edge::edgeuse_of_face(target, other, Some(f0))?.is_some();
     let on_second = edge::edgeuse_of_face(target, other, Some(f1))?.is_some();
-    let (contact, across, tangent) = match (on_first, on_second) {
-        (true, false) => (c0, w0, w1),
-        (false, true) => (c1, w1, w0),
+    let contact = match (on_first, on_second) {
+        (true, false) => c0,
+        (false, true) => c1,
         _ => return Ok(None),
     };
-    let surface = own.extended_sides(k, rulings.sides, how, distance)?.surface;
-    let over = surface.natural_uv_domain_with_nurb(k)?;
-    // the ruling through a point of that surface
-    let ruling = |point: Point3| -> Result<Option<Vec3>> {
-        let foot = surface.drop_point::<NoObject>(k, point, &over, &DropPointOptions::default())?;
-        if !foot.success || foot.gap > tol {
+    // The end rib starts on the seam and never comes back to it: past its start it lies under
+    // the tangent face, which has only the seam in common with the wall. So it stays on the wall
+    // if it does not pass the ruling on the wall's far side, and every ruling is a line.
+    let band = Band {
+        contacts: [c0, c1].map(|c| in_section(&section, c - section.m)),
+        centre: (!flat).then_some(section.centre),
+    };
+    for [low, high] in side_rulings(k, own, &rulings)? {
+        let along = high - low;
+        if (from - low).cross(along).length() <= tol * along.length() {
+            continue; // the seam
+        }
+        let through = in_section(&section, low - section.m);
+        if band.may_meet(through, in_section(&section, along)) {
             return Ok(None);
         }
-        let uv = foot.result_uv;
-        let station = if rulings.along_u { uv.y } else { uv.x };
-        rulings.at(k, &surface, station).map(Some)
-    };
-    // that rail ends on the wall within the edge's length, or the blend uses the edge up
+    }
+    // the rail ends on the wall within the edge's length, or the blend uses the edge up
+    let surface = own.extended_sides(k, rulings.sides, how, distance)?.surface;
     let near = contact + section.d * (from - contact).dot(section.d);
     let reach = e0.distance(e1) + distance;
     let rail = Curve::from(Line::create_line_segment(
@@ -190,25 +260,7 @@ pub(super) fn band_ends_along_rulings(
         near + section.d * reach,
         None,
     )?);
-    let Some((_, end)) = rail_crossing_nearest(k, &rail, &surface, from, tol)? else {
-        return Ok(None);
-    };
-    let (Some(start), Some(end)) = (ruling(from)?, ruling(end)?) else {
-        return Ok(None);
-    };
-    // The end rib runs from one ruling to the other without going past either while every ruling
-    // between them crosses the band the same way. A flat has one normal. Each of a round's lies
-    // between its two at the contacts, so it is enough that the rulings cross both of those the
-    // same way. The seam's ruling lies in the tangent face, along which every ruling of a
-    // cylinder then runs, so for a cylinder only the other contact's normal counts.
-    let same_way = |n: Vec3, p: Vec3, q: Vec3| p.dot(n) * q.dot(n) > 0.0;
-    let one_run = same_way(across, start, end)
-        && if flat {
-            same_way(section.d.cross(c1 - c0), start, end)
-        } else {
-            wall.is_cylinder() || end.dot(tangent) * end.dot(across) > 0.0
-        };
-    if !one_run {
+    if rail_crossing_nearest(k, &rail, &surface, from, tol)?.is_none() {
         return Ok(None);
     }
     Ok(Some(AlongChords {

@@ -5679,13 +5679,16 @@ fn a_closed_pocket_s_round_sides_stay_cylinders_between_two_unequal_chamfers() {
 /// falls from 12 to 11 at the end wall `y = 20`. Behind the wall the block goes on with the same
 /// draft.
 ///
-/// The top edge there is chamfered 1. From the edge, `p` back along the top (whose slope is
-/// `s = sin(draft)`) and `q` down the wall, the chamfer takes `p + q < 1`, an area of
-/// `cos(draft) / 2`. At such a point the cone's radius is `3 - s p` and the depth under the top is
-/// `q`, so the sides are `2 (14 - sqrt(2 (3 - s p) q - q^2))` apart; over `p` the root integrates to
-/// `sqrt q ((6 - q)^1.5 - (6 - q - 2 s (1 - q))^1.5) / (3 s)`, and `q = u^2` makes the rest smooth.
+/// The top edge there is chamfered or rounded 1. Measured from the edge, `p` back along the top
+/// (whose slope is `s = sin(draft)`, `c` its cosine) and `q` down the wall, an area is `c dp dq`.
+/// The chamfer takes `p < 1 - q`. The round's centre is 1 from both faces, at `p = q = 1 / c`, and
+/// with `h = 1 / c - q` it takes `p < 1 / c + s h - sqrt(1 - c^2 h^2)`, down to
+/// `q = (1 + s) / c`. At such a point the cone's radius is `3 - s p` and the depth under the top
+/// is `q`, so the sides are `2 (14 - sqrt(2 (3 - s p) q - q^2))` apart; up to `p` the root
+/// integrates to `sqrt q ((6 - q)^1.5 - (6 - q - 2 s p)^1.5) / (3 s)`, and `q = u^2` makes the
+/// rest smooth.
 #[test]
-fn a_drafted_pocket_s_round_sides_stay_cones_beside_its_end_edge_s_chamfer() {
+fn a_drafted_pocket_s_round_sides_stay_cones_beside_a_blend_of_its_end_edge() {
     use std::f64::consts::{FRAC_PI_2, PI};
     all_fixes();
     let draft = det::atan2(1.0, 20.0);
@@ -5719,26 +5722,43 @@ fn a_drafted_pocket_s_round_sides_stay_cones_beside_its_end_edge_s_chamfer() {
         let along = [0.0, 1.0, 0.0];
         extrude(section, along, length, draft, DraftCorner::Curvature, true).unwrap()
     };
-    let b = solidcore_ops::boolean::boolean(
-        drafted(&front, 20.0),
-        drafted(&behind, 10.0),
-        solidcore_ops::BooleanOp::Union,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(face_kinds(&b), [8, 0, 0, 2, 0], "before");
-    let before = b.volume(1e-12).unwrap();
-    let e = edge_at(&b, [0.0, 20.0, 11.0]);
-    blend(&b, Blend::Chamfer, &[e], &[1.0], &[], Corners::Filled).unwrap();
-    assert_eq!(face_kinds(&b), [9, 0, 0, 2, 0]);
-    let root = |u: f64| {
-        let q = u * u;
-        let (near, far) = (6.0 - q, 6.0 - q - 2.0 * s * (1.0 - q));
-        2.0 * u * u * (near * near.sqrt() - far * far.sqrt()) / (3.0 * s)
+    let flat = |q: f64| 1.0 - q;
+    let round = |q: f64| {
+        let h = 1.0 / c - q;
+        // 1 - c^2 h^2, without the difference at the top
+        let under = (c * q * (2.0 - c * q)).max(0.0);
+        1.0 / c + s * h - under.sqrt()
     };
-    let want = c * (14.0 - 2.0 * simpson(root, 0.0, 1.0));
-    let taken = before - b.volume(1e-12).unwrap();
-    assert!((taken - want).abs() < 1e-4, "{taken} vs {want}");
-    let report = b.check(CheckLevel::All).unwrap();
-    assert!(report.is_valid(), "{report}");
+    let takes = |back: &dyn Fn(f64) -> f64, down: f64| {
+        let slice = |u: f64| {
+            let q = u * u;
+            let p = back(q);
+            let (near, far) = (6.0 - q, 6.0 - q - 2.0 * s * p);
+            let root = u * (near * near.sqrt() - far * far.sqrt()) / (3.0 * s);
+            2.0 * u * 2.0 * (14.0 * p - root)
+        };
+        c * simpson(slice, 0.0, down.sqrt())
+    };
+    for (kind, kinds, want) in [
+        (Blend::Chamfer, [9, 0, 0, 2, 0], takes(&flat, 1.0)),
+        (Blend::Round, [8, 0, 1, 2, 0], takes(&round, (1.0 + s) / c)),
+    ] {
+        let b = solidcore_ops::boolean::boolean(
+            drafted(&front, 20.0),
+            drafted(&behind, 10.0),
+            solidcore_ops::BooleanOp::Union,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(face_kinds(&b), [8, 0, 0, 2, 0], "before");
+        let before = b.volume(1e-12).unwrap();
+        let e = edge_at(&b, [0.0, 20.0, 11.0]);
+        blend(&b, kind, &[e], &[1.0], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+        assert_eq!(face_kinds(&b), kinds, "{kind:?}");
+        let taken = before - b.volume(1e-12).unwrap();
+        assert!((taken - want).abs() < 1e-4, "{kind:?}: {taken} vs {want}");
+        let report = b.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{kind:?}: {report}");
+    }
 }

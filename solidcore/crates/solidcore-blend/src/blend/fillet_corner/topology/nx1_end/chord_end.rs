@@ -65,7 +65,7 @@ pub(super) struct Chords {
 
 impl Chords {
     /// The chord of `surface` at `station`, from the face's low side to its high one.
-    pub(super) fn at(&self, k: &Kernel, surface: &Surface, station: f64) -> Result<Vec3> {
+    fn at(&self, k: &Kernel, surface: &Surface, station: f64) -> Result<Vec3> {
         let [low, high] = self.sides.each_ref().map(|side| {
             let across = side.at(&self.face_box);
             if self.along_u {
