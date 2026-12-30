@@ -12,8 +12,8 @@
 //! merge into the one as well ([`Assembly::seam_through_loops`]). A face on a B-spline surface that closes on itself around u (its first and
 //! last control columns the same) gets a seam the same way, along the surface's own boundary
 //! column (u at the start of its knots), the loops split there where they have no vertex on it;
-//! the period is the width of its knots. Where a loop only touches that column, the surface is
-//! started on another one first ([`Assembly::started_clear_of_touches`]). One closed around v only
+//! the period is the width of its knots. Where a loop, a hole's too, only touches that column, the
+//! surface is started on another one first ([`Assembly::started_clear_of_touches`]). One closed around v only
 //! gets it along its boundary row (v at the start of its knots). A torus face winding around its axis (a band between two
 //! circles about it, a half torus bounded by its rims) gets a seam round the tube at a vertex's
 //! angle, on the face's side of the tube; one winding round its tube (an elbow's wall) a circle
@@ -198,14 +198,14 @@ impl<'a> SeamLine<'a> {
     }
 }
 
-/// A closed spline started on another of its lines, where each rim of a band crosses it once
-/// ([`Assembly::started_clear_of_touches`]).
-struct Restart {
+/// A closed spline started on another of its lines, which each of a face's `N` rims (a band's
+/// two, a cap's one) crosses once ([`Assembly::started_clear_of_touches`]).
+struct Restart<const N: usize> {
     surface: BSurface,
     eval: SurfaceEval,
     ax: Axis,
-    /// Where the first rim crosses that line, and where the second does.
-    pair: [SplineMeeting; 2],
+    /// Where each rim crosses that line, in the order the rims were given.
+    at: [SplineMeeting; N],
 }
 
 /// Where along its period a closed spline is tried to start instead: the line across from its
@@ -4311,13 +4311,18 @@ impl Assembly<'_> {
         }
         let k = k.ok_or_else(|| format!("face #{step}: a loop around the axis on its pole"))?;
         let k = match ax.kind {
-            Kind::Iso { start, .. } => self.seam_start(fi, li, start, ax, eval)?,
+            Kind::Iso { start, .. } => return self.spline_pole_seam(fi, li, start, ax, p, eval),
             Kind::Ruled | Kind::Sphere(_) => self.once_start(fi, li, ax)?,
             // A revolution's seam lies on a quarter line, where its form starts ([`Self::band_seam`]):
             // the one at its profile.
             Kind::Revolved(_) => self.seam_start(fi, li, 0.0, ax, eval)?,
             _ => k,
         };
+        self.join_to_pole(fi, li, k, ax, p, eval)
+    }
+
+    /// Join loop `li` of face `fi`, from its use `k`, to the pole at `p`: seam out and back.
+    fn join_to_pole(&mut self, fi: usize, li: usize, k: usize, ax: &Axis, p: Vec3, eval: &SurfaceEval) -> R<()> {
         let ring = self.rotated(fi, li, k)?;
         let a = self.start(*ring.first().ok_or("empty loop")?)?;
         // The face's vertex loop at the pole, if it has one, else a new vertex there.
@@ -4346,6 +4351,78 @@ impl Assembly<'_> {
             remove_loop(face, i, li);
         }
         Ok(())
+    }
+
+    /// [`Self::pole_seam`] on a closed spline, whose boundary line (at `start`) the seam runs along.
+    /// The rim may meet that line more than once, as a band's may ([`Self::spline_band_seam`]): the
+    /// face is on the line from the pole to the rim's first crossing seen from there, and a seam
+    /// from another one would run out of the face. Where a loop only touches the line the surface
+    /// is started on another one first ([`Self::started_clear_of_touches`]). A rim whose meetings
+    /// are not told gets its seam where it had it before ([`Self::seam_start`]).
+    fn spline_pole_seam(&mut self, fi: usize, li: usize, start: f64, ax: &Axis, p: Vec3, eval: &SurfaceEval) -> R<()> {
+        let seam = SeamLine::new(ax, eval)?.ok_or("a spline seam without its boundary line")?;
+        let meetings = match self.spline_meetings(fi, &[li], ax, eval) {
+            Ok(found) => found,
+            Err(_) => {
+                super::go_on()?;
+                Vec::new()
+            }
+        };
+        if (self.any_touch(fi, &meetings, &seam)? || self.another_loop_touches(fi, &[li], ax, eval, &seam)?)
+            && let Some(Restart { surface, eval, ax, at: [at] }) = self.started_clear_of_touches(fi, [li], ax, eval)?
+        {
+            self.start_surface_anew(fi, surface)?;
+            let v = self.vertex_at(&at)?;
+            let k = self.use_at(fi, li, v)?;
+            return self.join_to_pole(fi, li, k, &ax, p, &eval);
+        }
+        let k = match self.meeting_nearest_pole(fi, &meetings, ax, p, &seam)? {
+            Some(at) => {
+                let v = self.vertex_at(&at)?;
+                self.use_at(fi, li, v)?
+            }
+            None => self.seam_start(fi, li, start, ax, eval)?,
+        };
+        self.join_to_pole(fi, li, k, ax, p, eval)
+    }
+
+    /// Of a cap's rim's `meetings` with its spline's boundary line (in order along it), the first
+    /// from the pole at `p` that is no touch, or the first where all are. Of those found at that
+    /// place the one of the least `order`, a vertex where there is one: a vertex off the surface is
+    /// on the line within its own distance from it ([`Self::seam_position`]), and a crossing that
+    /// near is the same place. `None` where all the meetings are at one place, which
+    /// [`Self::seam_start`] finds itself, and where the pole is not at one end of the line alone.
+    fn meeting_nearest_pole(&self, fi: usize, meetings: &[SplineMeeting], ax: &Axis, p: Vec3, seam: &SeamLine<'_>) -> R<Option<SplineMeeting>> {
+        let [first, last] = ax.poles.map(|pole| pole.is_some_and(|q| q.dist(p) <= self.tol));
+        if first == last {
+            return Ok(None);
+        }
+        let mut from_pole = meetings.to_vec();
+        if last {
+            from_pole.reverse();
+        }
+        let mut nearest = from_pole.first().copied();
+        for at in &from_pole {
+            super::go_on()?;
+            if !self.touches_at(fi, at, meetings, seam)? {
+                nearest = Some(*at);
+                break;
+            }
+        }
+        let Some(place) = nearest.and_then(|at| seam.line.point(at.across)) else { return Ok(None) };
+        let there = |m: &SplineMeeting| {
+            let off = m.vertex.and_then(|v| {
+                let q = self.vpoint(v).ok()?;
+                let foot = seam.eval.point(seam.eval.project(q, None, f64::INFINITY)?)?;
+                Some(foot.dist(q).min(super::MAX_TOLERANCE))
+            });
+            let reach = off.map_or(self.tol, |off| off.max(self.tol));
+            seam.line.point(m.across).is_some_and(|q| q.dist(place) <= reach)
+        };
+        if meetings.iter().all(there) {
+            return Ok(None);
+        }
+        Ok(from_pole.iter().filter(|m| there(m)).min_by_key(|m| m.order).copied())
     }
 
     /// The use of loop `li` of face `fi` (a cap round a cone's or a sphere's pole) where its seam
@@ -5032,10 +5109,10 @@ impl Assembly<'_> {
     /// can take the seam through the rim and outside the face. The global curve intersector
     /// finds every meeting; their order along the line, not along either edge, decides which
     /// pairs are clear of both rims. Fitted edges also keep their projected crossings. Other
-    /// loops are handled by the later seam completion as before. Of the clear pairs, keep the
-    /// existing vertex/edge preference.
+    /// loops that cross the line are handled by the later seam completion as before. Of the clear
+    /// pairs, keep the existing vertex/edge preference.
     ///
-    /// Where a rim only touches the line ([`Self::only_touches`]), the surface is started on
+    /// Where a rim or a hole only touches the line ([`Self::only_touches`]), the surface is started on
     /// another line first, which each rim crosses once ([`Self::started_clear_of_touches`]). The
     /// kernel's check takes an edge that meets the seam's line inside its own interval for one
     /// that crosses it (`SmFace::Test` 29), wherever the seam edge ends; it misses such an edge
@@ -5048,15 +5125,11 @@ impl Assembly<'_> {
     fn spline_band_seam(&mut self, fi: usize, la: usize, lb: usize, ax: &Axis, eval: &SurfaceEval, splits: &mut usize) -> R<()> {
         let meetings = self.spline_meetings(fi, &[la, lb], ax, eval)?;
         let seam = SeamLine::new(ax, eval)?.ok_or("a spline seam without its boundary line")?;
-        if self.any_touch(fi, &meetings, &seam)?
-            && let Some(Restart { surface, eval, ax, pair }) = self.started_clear_of_touches(fi, [la, lb], ax, eval)?
+        if (self.any_touch(fi, &meetings, &seam)? || self.another_loop_touches(fi, &[la, lb], ax, eval, &seam)?)
+            && let Some(Restart { surface, eval, ax, at }) = self.started_clear_of_touches(fi, [la, lb], ax, eval)?
         {
-            let face = self.faces.get_mut(fi).ok_or("face reference")?;
-            face.surface = surface;
-            face.extent = None;
-            // A producer's pcurves are on the parameters the surface had.
-            face.given = None;
-            return self.join_at_meetings(fi, [la, lb], pair, &ax, &eval, splits);
+            self.start_surface_anew(fi, surface)?;
+            return self.join_at_meetings(fi, [la, lb], at, &ax, &eval, splits);
         }
         let neighbours = |open: &[SplineMeeting]| {
             open.iter()
@@ -5173,26 +5246,51 @@ impl Assembly<'_> {
         Ok(false)
     }
 
-    /// The closed spline of face `fi` started on another of its lines ([`super::reseam::reseamed`],
-    /// the same points in either direction it closes in): the first of [`OTHER_STARTS`] that each
-    /// of the two `rims` crosses at one place and no other loop of the face meets. `None` where
-    /// there is no such line, where the surface is creased along its old start (that becomes a
-    /// line inside the surface, where the kernel's check refuses a crease), for a face with a
-    /// vertex loop, and for a spline closed both ways, whose seam has two ends to choose from on
-    /// each rim ([`Self::seam_edge`]).
-    fn started_clear_of_touches(&self, fi: usize, rims: [usize; 2], ax: &Axis, eval: &SurfaceEval) -> R<Option<Restart>> {
+    /// Whether an edge loop of face `fi` that is none of `rims` (a hole) only touches the line of
+    /// `ax`. One whose meetings are not told is taken not to: it is read as before.
+    fn another_loop_touches(&self, fi: usize, rims: &[usize], ax: &Axis, eval: &SurfaceEval, seam: &SeamLine<'_>) -> R<bool> {
+        for li in self.edge_loops(fi)? {
+            if rims.contains(&li) {
+                continue;
+            }
+            match self.spline_meetings(fi, &[li], ax, eval).and_then(|found| self.any_touch(fi, &found, seam)) {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(_) => super::go_on()?,
+            }
+        }
+        Ok(false)
+    }
+
+    /// The loops of face `fi` that are made of edges.
+    fn edge_loops(&self, fi: usize) -> R<Vec<usize>> {
+        let face = self.faces.get(fi).ok_or("face reference")?;
+        Ok(face.loops.iter().enumerate().filter(|(_, l)| matches!(l, Bound::Edges(_))).map(|(li, _)| li).collect())
+    }
+
+    /// Give face `fi` its closed spline started on another line.
+    fn start_surface_anew(&mut self, fi: usize, surface: BSurface) -> R<()> {
+        let face = self.faces.get_mut(fi).ok_or("face reference")?;
+        face.surface = surface;
+        face.extent = None;
+        // A producer's pcurves are on the parameters the surface had.
+        face.given = None;
+        Ok(())
+    }
+
+    /// The closed spline of face `fi` started on another of its lines: the first of
+    /// [`OTHER_STARTS`] that is clear ([`Self::started_at`]). `None` where there is none, and for a
+    /// spline closed both ways, whose seam has two ends to choose from on each rim
+    /// ([`Self::seam_edge`]).
+    fn started_clear_of_touches<const N: usize>(&self, fi: usize, rims: [usize; N], ax: &Axis, eval: &SurfaceEval) -> R<Option<Restart<N>>> {
         let Kind::Iso { dir, .. } = ax.kind else { return Ok(None) };
         let face = self.faces.get(fi).ok_or("face reference")?;
         let domain = eval.domain();
         let (Some((lo, hi)), None) = (domain.range.get(dir).copied().flatten(), domain.period.get(1 - dir).copied().flatten()) else {
             return Ok(None);
         };
-        if face.loops.iter().any(|l| matches!(l, Bound::Vertex(_))) {
-            return Ok(None);
-        }
         let Some((_, u_knots, v_knots, _)) = extend::grid(&face.surface) else { return Ok(None) };
         let knots = if dir == 0 { u_knots } else { v_knots };
-        let loops: Vec<usize> = (0..face.loops.len()).collect();
         for part in OTHER_STARTS {
             super::go_on()?;
             // At a knot where one is near: started beside it, the surface has a span of no width
@@ -5204,53 +5302,90 @@ impl Assembly<'_> {
                 .filter(|&k| k > lo && k < hi && (k - middle).abs() <= SEAM_SPREAD * ax.period)
                 .min_by(|a, b| (a - middle).abs().total_cmp(&(b - middle).abs()))
                 .unwrap_or(middle);
-            let Some(surface) = super::reseam::reseamed(&face.surface, dir, at) else { continue };
-            let moved = SurfaceEval::new(&surface).map_err(|e| e.to_string())?;
-            let [Some((u0, u1)), Some((v0, v1))] = moved.domain().range else { continue };
-            let Some(creases) = crate::kernel::spline_creases(&surface, [[u0, u1], [v0, v1]])? else { continue };
-            // The old start is the end of the old range now, inside the new one.
-            if creases.get(dir).is_none_or(|(_, creased)| creased.iter().any(|k| (k - hi).abs() <= 1e-9 * ax.period)) {
-                continue;
-            }
-            let Some(moved_ax) = spline_axis_in(&surface, &moved, dir)? else { continue };
-            let meetings = self.spline_meetings(fi, &loops, &moved_ax, &moved)?;
-            if let Some(pair) = self.one_crossing_each(fi, rims, &meetings, &moved_ax, &moved)? {
-                return Ok(Some(Restart { surface, eval: moved, ax: moved_ax, pair }));
+            match self.started_at(fi, rims, dir, at, hi) {
+                Ok(None) => {}
+                Ok(found) => return Ok(found),
+                // A line that cannot be measured is not clear. The face still reads without it.
+                Err(_) => super::go_on()?,
             }
         }
         Ok(None)
     }
 
-    /// The one place each of the two `rims` crosses the line of `ax` at, where that is all that
-    /// happens on it: no touch, and no meeting with another loop. One place may be found more than
-    /// once, by the vertices, the curve intersector and the projection; the first is taken, a
-    /// vertex where there is one.
-    fn one_crossing_each(
+    /// The closed spline of face `fi` started at `at` of its parameter `dir`
+    /// ([`super::reseam::reseamed`], the same points in either direction it closes in), where each
+    /// of the `rims` crosses that line at one place and no other loop of the face meets it. `None`
+    /// where that is not so, and where the surface is creased along its old start (that becomes a
+    /// line inside the surface, at the end `hi` of its old range, where the kernel's check refuses
+    /// a crease).
+    fn started_at<const N: usize>(&self, fi: usize, rims: [usize; N], dir: usize, at: f64, hi: f64) -> R<Option<Restart<N>>> {
+        let face = self.faces.get(fi).ok_or("face reference")?;
+        let Some(surface) = super::reseam::reseamed(&face.surface, dir, at) else { return Ok(None) };
+        let eval = SurfaceEval::new(&surface).map_err(|e| e.to_string())?;
+        let [Some((u0, u1)), Some((v0, v1))] = eval.domain().range else { return Ok(None) };
+        let Some(ax) = spline_axis_in(&surface, &eval, dir)? else { return Ok(None) };
+        let Some(creases) = crate::kernel::spline_creases(&surface, [[u0, u1], [v0, v1]])? else { return Ok(None) };
+        if creases.get(dir).is_none_or(|(_, creased)| creased.iter().any(|k| (k - hi).abs() <= 1e-9 * ax.period)) {
+            return Ok(None);
+        }
+        let Kind::Iso { start, .. } = ax.kind else { return Ok(None) };
+        // A point the face is bounded by is on the line too, unless it is the pole the line ends at.
+        for l in &face.loops {
+            let Bound::Vertex(v) = l else { continue };
+            let x = self.vertices.get(*v as usize).ok_or("vertex reference")?;
+            let p = Vec3::from(x.point);
+            let at_pole = ax.poles.iter().flatten().any(|q| q.dist(p) <= self.tol.max(x.tolerance));
+            if !at_pole && self.seam_position(p, start, dir, &eval).is_some() {
+                return Ok(None);
+            }
+        }
+        let meetings = self.spline_meetings(fi, &self.edge_loops(fi)?, &ax, &eval)?;
+        let Some(at) = self.one_crossing_each(fi, rims, &meetings, &ax, &eval)? else { return Ok(None) };
+        Ok(Some(Restart { surface, eval, ax, at }))
+    }
+
+    /// The one place each of the `rims` crosses the line of `ax` at, where that is all that
+    /// happens on it: no touch, no meeting with another loop, and none at a pole. One place may be
+    /// found more than once, by the vertices, the curve intersector and the projection; the first
+    /// is taken, a vertex where there is one.
+    fn one_crossing_each<const N: usize>(
         &self,
         fi: usize,
-        rims: [usize; 2],
+        rims: [usize; N],
         meetings: &[SplineMeeting],
         ax: &Axis,
         eval: &SurfaceEval,
-    ) -> R<Option<[SplineMeeting; 2]>> {
+    ) -> R<Option<[SplineMeeting; N]>> {
         let Some(seam) = SeamLine::new(ax, eval)? else { return Ok(None) };
-        let [first, second] = rims.map(|rim| meetings.iter().filter(|m| m.rim == rim).min_by_key(|m| m.order).copied());
-        let (Some(a), Some(b)) = (first, second) else { return Ok(None) };
-        let (Some(pa), Some(pb)) = (seam.line.point(a.across), seam.line.point(b.across)) else { return Ok(None) };
+        let mut found = Vec::new();
+        let mut places: Vec<(usize, Vec3)> = Vec::new();
+        for rim in rims {
+            let Some(at) = meetings.iter().filter(|m| m.rim == rim).min_by_key(|m| m.order) else { return Ok(None) };
+            let Some(p) = seam.line.point(at.across) else { return Ok(None) };
+            let clear = |q: Vec3| q.dist(p) > self.tol;
+            if !(places.iter().all(|(_, q)| clear(*q)) && ax.poles.iter().flatten().all(|q| clear(*q))) {
+                return Ok(None);
+            }
+            found.push(*at);
+            places.push((rim, p));
+        }
         let one_place = |m: &SplineMeeting| {
-            let own = if m.rim == a.rim {
-                pa
-            } else if m.rim == b.rim {
-                pb
-            } else {
-                return false;
-            };
-            seam.line.point(m.across).is_some_and(|p| p.dist(own) <= self.tol)
+            let Some(p) = seam.line.point(m.across) else { return false };
+            places.iter().any(|(rim, q)| *rim == m.rim && q.dist(p) <= self.tol)
         };
-        if !(pa.dist(pb) > self.tol) || !meetings.iter().all(one_place) || self.any_touch(fi, meetings, &seam)? {
+        if !meetings.iter().all(one_place) || self.any_touch(fi, meetings, &seam)? {
             return Ok(None);
         }
-        Ok(Some([a, b]))
+        Ok(found.try_into().ok())
+    }
+
+    /// The vertex at a meeting of a rim and the seam's line: its own, or one made there by
+    /// splitting its edge.
+    fn vertex_at(&mut self, at: &SplineMeeting) -> R<u32> {
+        match at.vertex {
+            Some(v) => Ok(v),
+            None => self.split_edge(at.edge, at.parameter),
+        }
     }
 
     /// Join the two `rims` of face `fi` by a seam between the meetings `pair`, each rim split
@@ -5266,17 +5401,13 @@ impl Assembly<'_> {
     ) -> R<()> {
         let mut vertices = Vec::new();
         for at in pair {
-            let vertex = match at.vertex {
-                Some(v) => v,
-                None => {
-                    *splits += 1;
-                    if *splits > MAX_SPLITS {
-                        return Err(format!("more than {MAX_SPLITS} edges split for seams"));
-                    }
-                    self.split_edge(at.edge, at.parameter)?
+            if at.vertex.is_none() {
+                *splits += 1;
+                if *splits > MAX_SPLITS {
+                    return Err(format!("more than {MAX_SPLITS} edges split for seams"));
                 }
-            };
-            vertices.push(vertex);
+            }
+            vertices.push(self.vertex_at(&at)?);
         }
         let [a, b] = vertices.as_slice() else { return Err("two seam ends".into()) };
         self.join_by_seam(fi, la, lb, self.use_at(fi, la, *a)?, self.use_at(fi, lb, *b)?, ax, eval)
@@ -6337,6 +6468,120 @@ mod tests {
             let out = asm.add_edge(2, edge(after, high), [0.0, 1.0], [v, b]).unwrap();
             let at = SplineMeeting { across: 13.0, rim: 0, edge: out.0, parameter: 0.0, vertex: Some(v), order: 0 };
             assert_eq!(asm.only_touches(&at, &[into, out], &[at], &seam).unwrap(), expected, "{case}");
+        }
+    }
+
+    /// The ends of the seam of face `fi`, the edge its first loop uses twice, by height.
+    fn seam_ends(asm: &Assembly<'_>, fi: usize) -> [[f64; 3]; 2] {
+        let Bound::Edges(es) = &asm.faces[fi].loops[0] else { panic!("a loop of edges") };
+        let twice = both_ways(es);
+        assert_eq!(twice.len(), 1, "{es:?}");
+        let mut ends = asm.edges[twice[0] as usize].vertices.map(|v| asm.vertices[v as usize].point);
+        ends.sort_by(|a, b| a[2].total_cmp(&b[2]));
+        ends
+    }
+
+    fn assert_near(found: [[f64; 3]; 2], expected: [[f64; 3]; 2], case: &str) {
+        let near = found.iter().flatten().zip(expected.iter().flatten()).all(|(a, b)| (a - b).abs() < 1e-6);
+        assert!(near, "{case}: {found:?}, expected {expected:?}");
+    }
+
+    /// A square pyramid, 20 mm wide at z = 0 and 20 mm high, as one spline closed around its axis;
+    /// its start line runs up the middle of the side x = 10 - z/2. The face is the part above a
+    /// rim, which runs round three sides at z = 12 and comes down on that side to z = 4 along a
+    /// cubic with z = 4 + 8t.
+    ///
+    /// With y = -32 (t-1/4)(t-1/2)(t-3/4) the cubic crosses the line at the heights 6, 8, and 10.
+    /// From the apex the face is on the line down to 10: a seam from 6 would leave it twice.
+    ///
+    /// With y = -(64/3) (t-1/4)^2 (t-3/4) it touches the line at 6 and crosses it at 10. The
+    /// surface is started across from there, where the rim is at (-4, 0, 12).
+    #[test]
+    fn a_spline_caps_seam_ends_at_the_crossing_nearest_its_pole() {
+        let profile = [[10.0, 0.0], [10.0, 10.0], [-10.0, 10.0], [-10.0, -10.0], [10.0, -10.0], [10.0, 0.0]];
+        let apex = [0.0, 0.0, 20.0];
+        let crossing = [3.0, -13.0 / 3.0, 13.0 / 3.0, -3.0];
+        let touching = [1.0, -19.0 / 9.0, 11.0 / 3.0, -3.0];
+        for (case, y, apex_first, low, start_x) in [
+            ("three crossings", crossing, false, [5.0, 0.0, 10.0], 10.0),
+            ("three crossings, apex first", crossing, true, [5.0, 0.0, 10.0], 10.0),
+            ("a touch and a crossing", touching, false, [-4.0, 0.0, 12.0], -10.0),
+            ("a touch and a crossing, apex first", touching, true, [-4.0, 0.0, 12.0], -10.0),
+        ] {
+            let surface = BSurface::Spline {
+                u_knots: vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.0],
+                v_knots: vec![0.0, 0.0, 20.0, 20.0],
+                points: profile.iter().map(|&[x, y]| if apex_first { vec![apex, [x, y, 0.0]] } else { vec![[x, y, 0.0], apex] }).collect(),
+            };
+            let mut asm = Assembly::new(1e-5, None);
+            let corners =
+                [[8.0, y[0], 4.0], [4.0, -3.0, 12.0], [4.0, -4.0, 12.0], [-4.0, -4.0, 12.0], [-4.0, 4.0, 12.0], [4.0, 4.0, 12.0], [8.0, 8.0, 4.0]];
+            let vertices = corners.map(|p| asm.add_vertex(p).unwrap());
+            let mut rim = Vec::new();
+            for k in 0..7 {
+                let next = (k + 1) % 7;
+                let curve = if k == 0 {
+                    BCurve::Spline {
+                        knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                        points: (0..4).map(|i| [8.0 - 4.0 * i as f64 / 3.0, y[i], 4.0 + 8.0 * i as f64 / 3.0]).collect(),
+                    }
+                } else {
+                    BCurve::Line { start: corners[k], end: corners[next] }
+                };
+                rim.push(asm.add_edge(k as u64 + 1, curve, [0.0, 1.0], [vertices[k], vertices[next]]).unwrap());
+            }
+            // The rim as written runs back round the axis; the apex is left of it where v starts.
+            if !apex_first {
+                super::super::reverse(&mut rim);
+            }
+            let face = asm.add_face(9, surface, vec![Bound::Edges(rim)], Some(0), true).unwrap();
+            assert_eq!(asm.add_seams(&mut [vec![(face, true)]]), Ok((1, 0)), "{case}");
+            assert_near(seam_ends(&asm, 0), [low, apex], case);
+            let BSurface::Spline { points, .. } = &asm.faces[0].surface else { panic!("a spline") };
+            let start = if apex_first { points[0][1] } else { points[0][0] };
+            assert_eq!(start, [start_x, 0.0, 0.0], "{case}");
+        }
+    }
+
+    /// A square tube with a round hole, radius 3, in the side its start line (10, 0, z) runs up.
+    /// Centred at y = 3 the hole only touches the line, and the surface is started across from it,
+    /// at x = -10. Centred at y = 1 it crosses the line, and at y = 5 it is clear of it: the seam
+    /// stays on the start line.
+    #[test]
+    fn a_hole_that_only_touches_a_spline_bands_start_line_moves_the_seam() {
+        let square = [[10.0, -10.0], [10.0, 10.0], [-10.0, 10.0], [-10.0, -10.0]];
+        let profile = [[10.0, 0.0], [10.0, 10.0], [-10.0, 10.0], [-10.0, -10.0], [10.0, -10.0], [10.0, 0.0]];
+        for (centre, x) in [(3.0, -10.0), (1.0, 10.0), (5.0, 10.0)] {
+            let surface = BSurface::Spline {
+                u_knots: vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.0],
+                v_knots: vec![0.0, 0.0, 20.0, 20.0],
+                points: profile.iter().map(|&[x, y]| vec![[x, y, 0.0], [x, y, 20.0]]).collect(),
+            };
+            let mut asm = Assembly::new(1e-5, None);
+            let mut loops = Vec::new();
+            for z in [0.0, 20.0] {
+                let corners = square.map(|[x, y]| [x, y, z]);
+                let vertices = corners.map(|p| asm.add_vertex(p).unwrap());
+                let mut rim = Vec::new();
+                for k in 0..4 {
+                    let next = (k + 1) % 4;
+                    let line = BCurve::Line { start: corners[k], end: corners[next] };
+                    rim.push(asm.add_edge(k as u64 + 1, line, [0.0, 1.0], [vertices[k], vertices[next]]).unwrap());
+                }
+                if z > 0.0 {
+                    super::super::reverse(&mut rim);
+                }
+                loops.push(Bound::Edges(rim));
+            }
+            let v = asm.add_vertex([10.0, centre + 3.0, 10.0]).unwrap();
+            let frame = Frame { origin: [10.0, centre, 10.0], x_axis: [0.0, 1.0, 0.0], y_axis: [0.0, 0.0, 1.0] };
+            let (e, along) = asm.add_edge(8, BCurve::Circle { frame, radius: 3.0 }, [0.0, TAU], [v, v]).unwrap();
+            loops.push(Bound::Edges(vec![(e, !along)]));
+            let face = asm.add_face(9, surface, loops, Some(0), true).unwrap();
+            let case = format!("a hole centred at y = {centre}");
+            assert_eq!(asm.add_seams(&mut [vec![(face, true)]]), Ok((1, 0)), "{case}");
+            assert_eq!(asm.faces[0].loops.len(), 2, "{case}");
+            assert_near(seam_ends(&asm, 0), [[x, 0.0, 0.0], [x, 0.0, 20.0]], &case);
         }
     }
 
