@@ -7739,12 +7739,9 @@ impl OffsetGeometryCreation {
                 if !k.dip_touches.passed_over() {
                     grazes.sort_by(|a, b| a.0.total_cmp(&b.0));
                     for apart in [1, 2] {
-                        let pairs = grazes.iter().zip(grazes.iter().skip(apart));
-                        stretches.extend(
-                            pairs.map(|(&lo, &hi)| {
-                                ((ext_surface, ext_domain, tol_3d, [lo, hi]), true)
-                            }),
-                        );
+                        for (&lo, &hi) in grazes.iter().zip(grazes.iter().skip(apart)) {
+                            stretches.push(((ext_surface, ext_domain, tol_3d, [lo, hi]), true));
+                        }
                     }
                 }
                 if let Some(&(lo, hi)) = face_solutions.last() {
