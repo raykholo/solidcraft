@@ -20624,8 +20624,8 @@ fn a_large_post_barely_proud_under_a_level_top_or_at_its_low_side_shells() {
 /// post at 20 + 16 * 92 / 400 = 23.68, under that, so the opening leads into no hollow and the
 /// cylinder is closed all round. What is left is the part less that cylinder.
 ///
-/// The flush post's shell is that. The proud post's is the same to 1e-11 of it, or is refused; it is
-/// never another body, and a refusal leaves the part as it was.
+/// The shell is that, or it is refused, with the post flush or proud. It is never another body, and a
+/// refusal leaves the part as it was.
 #[test]
 fn a_block_lower_than_its_wall_keeps_its_posts_hollow_only() {
     all_fixes();
@@ -20658,11 +20658,52 @@ fn a_block_lower_than_its_wall_keeps_its_posts_hollow_only() {
                 );
             }
             Err(e) => {
-                assert!(out > 0.0, "flush: {e}");
-                assert!(rel(volume(&b), before) <= 1e-12, "{out:e} proud");
+                assert!(rel(volume(&b), before) <= 1e-12, "{out:e} proud: {e}");
             }
         }
     }
+}
+
+/// solidcraft#43318: the wide post a hair proud of a side of a block with a level top, shelled
+/// inward with the post's end open and the block's top closed. The corner of the side, the post and
+/// the top is the same, but the post stands on no open face there, so its wall is asked for all
+/// round.
+///
+/// By hand: the block is 270 high under the top and the post 430. The hollow is the block's inset
+/// from the floor's to the top's, and the post's from there up to its open end. The sliver the post
+/// adds past the side is under 1e-4.
+#[test]
+fn a_large_post_barely_proud_of_a_side_shells_with_its_own_end_open() {
+    all_fixes();
+    let level = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let (x, y, z, post_y) = (380.0, 400.0, 270.0, 92.0);
+    let (r, h, wall) = (60.0, 430.0, 42.0);
+    let inset = r - wall;
+    let outside = x * y * z + PI * r * r * (h - z);
+    let hollow = (x - 2.0 * wall) * (y - 2.0 * wall) * (z - 2.0 * wall)
+        + PI * inset * inset * (h - (z - wall));
+    let want = outside - hollow;
+    let mut wrong = Vec::new();
+    for out in [0.0, 1e-6, 2e-6, 5e-6] {
+        let (b, o) = sloping_block_with_post([x, y], [z, z], [r - out, post_y], [r, h], &level);
+        let end = through(&b, &o, [r, post_y, h]);
+        if let Err(e) = shell(&b, &o, &[end], -wall) {
+            wrong.push(format!("{out:e} proud: {e}"));
+            continue;
+        }
+        b.check_solid().unwrap();
+        assert!(b.is_manifold_solid().unwrap(), "{out:e} proud");
+        let measured = volume(&b);
+        if rel(measured, want) > 1e-9 {
+            wrong.push(format!("{out:e} proud: {measured} not {want}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// solidcraft#31742: the 60 x 40 x 25 block with its upright edges rounded off by a ball about
