@@ -209,12 +209,11 @@ impl TurnedBand {
             return Ok(None);
         };
         let implicit = |s: &Surface| AnalyticSupport::of(s).map(|support| support.implicit());
-        let (origin, axis, normal) = match (implicit(first), implicit(second)) {
-            (Some(Implicit::Plane { normal, .. }), Some(Implicit::Cone { origin, axis, .. }))
-            | (Some(Implicit::Cone { origin, axis, .. }), Some(Implicit::Plane { normal, .. })) => {
-                (origin, axis, normal)
-            }
-            _ => return Ok(None),
+        let ((Some(Implicit::Plane { normal, .. }), Some(Implicit::Cone { origin, axis, .. }))
+        | (Some(Implicit::Cone { origin, axis, .. }), Some(Implicit::Plane { normal, .. }))) =
+            (implicit(first), implicit(second))
+        else {
+            return Ok(None);
         };
         let up = (from - origin).dot(axis);
         let across = from - origin - axis * up;
@@ -493,9 +492,9 @@ impl<'a> AngledSeam<'a> {
         let Some(plane) = target.face(face)?.surface.as_ref() else {
             return Ok(None);
         };
-        let far = match edge::vertices(target, seam, None)?.as_slice() {
-            &[Some(first), Some(second)] if first == at && second != at => second,
-            &[Some(first), Some(second)] if second == at && first != at => first,
+        let far = match *edge::vertices(target, seam, None)?.as_slice() {
+            [Some(first), Some(second)] if first == at && second != at => second,
+            [Some(first), Some(second)] if second == at && first != at => first,
             _ => return Ok(None),
         };
         let (from, far) = (vertex::point(target, at)?, vertex::point(target, far)?);
