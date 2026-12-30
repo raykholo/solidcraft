@@ -6248,6 +6248,8 @@ mod tests {
                 brep::Curve::Spline { points, .. } => points.len(),
                 _ => 0,
             };
+            let list = |b: &Body| b.record().edges.iter().map(count).collect::<Vec<_>>();
+            eprintln!("PROBE wall {:?} half {:?} out {:?}", list(&wall), list(&half), list(&out));
             let points = out.record().edges.iter().map(count).sum();
             (points, area(&out) * 300.0 / (area(&wall) * 180.0))
         };

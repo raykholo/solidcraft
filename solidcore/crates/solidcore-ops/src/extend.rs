@@ -990,12 +990,19 @@ fn grown_from_a_cut(
     }
     let edges = face_p4::edges(b, f, None, false, None)?;
     let Some(rect) = trimmed_rectangle(k, b, f, surf, &edges)? else {
+        eprintln!("PROBE no trimmed rect, {} edges", edges.len());
         return Ok(None);
     };
-    let Ok(side) = grown_side(k, b, surf, &rect, &edges, picked, b.tolerance())? else {
-        return Ok(None);
+    eprintln!("PROBE rect {rect:?} natural {:?} edges {} btol {:e}", surf.natural_uv_domain_with_nurb(k)?, edges.len(), b.tolerance());
+    let side = match grown_side(k, b, surf, &rect, &edges, picked, b.tolerance())? {
+        Ok(side) => side,
+        Err(e) => {
+            eprintln!("PROBE no side: {e:?}");
+            return Ok(None);
+        }
     };
     let grown = surf.grown_from_inside(k, &rect, side, distance, as_a_geodesic(b))?;
+    eprintln!("PROBE side {side:?} dist {distance} grown {}", grown.is_some());
     Ok(grown.map(|grown| (side, rect, grown)))
 }
 
