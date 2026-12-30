@@ -1,0 +1,8 @@
+solidcore-offset curvature_fillets
+solidcore-offset offset_faces::slide
+solidcore-kernel by_rows
+solidcore-kernel tangent_edge
+solidcore-offset offset_faces
+solidcore-ops curvature_fillet
+solidcore-ops transform_face
+solidcraft-engine moved_flat_curvature
