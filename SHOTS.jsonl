@@ -1,0 +1,56 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Cup tool"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 8, "height": 12, "base": [0, 0, -10], "operation": "new", "body_name": "Bore"}}}
+{"sleep": 1}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 3, "height": 16, "base": [0, 0, -10], "operation": "new", "body_name": "Post"}}}
+{"sleep": 1}
+{"method": "engine.execute", "params": {"command": "solid.amalgam_tag", "params": {"remove": "Bore", "add": "Post", "name": "Bore and post"}}}
+{"sleep": 1}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"sleep": 1}
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/place-tool-1280.png"}}
+{"method": "engine.execute", "params": {"command": "file.save_as", "params": {"path": "/tmp/cup-tool.sc"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Plate"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"length": 90, "width": 40, "height": 14, "corner": [0, 0, -14], "operation": "new", "body_name": "Plate"}}}
+{"sleep": 1}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "name": "Places"}}}
+{"method": "engine.execute", "params": {"command": "sketch.point", "params": {"point": [18, 20], "id": "a"}}}
+{"method": "engine.execute", "params": {"command": "sketch.point", "params": {"point": [45, 20], "id": "b"}}}
+{"method": "engine.execute", "params": {"command": "sketch.point", "params": {"point": [72, 20], "id": "c"}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"sleep": 1}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/place-before-1280.png"}}
+{"method": "engine.execute", "params": {"command": "solid.amalgamate", "params": {"path": "/tmp/cup-tool.sc", "seeds": [{"sketch": "Places", "point": "a"}, {"sketch": "Places", "point": "b"}, {"sketch": "Places", "point": "c"}], "remove_from": "Plate", "add_to": "Plate", "name": "Three cups"}}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"sleep": 1}
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/place-after-1280.png"}}
+{"method": "ui.resize", "params": {"width": 1024, "height": 600}}
+{"sleep": 3}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 512, "y": 585}}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/place-after-1024.png"}}
+{"method": "engine.execute", "params": {"command": "inspect.measure", "params": {}}}
