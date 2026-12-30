@@ -1,0 +1,50 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 4}
+{"method": "ui.click", "params": {"x": 1245, "y": 576}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Indicator lamp"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [-32, -14, 0], "length": 64, "width": 28, "height": 10, "operation": "new", "body_name": "Housing"}}}
+{"method": "engine.execute", "params": {"command": "solid.fillet", "params": {"edges": [[-32, -14, 5], [32, -14, 5], [-32, 14, 5], [32, 14, 5]], "radius": 5}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"base": [-20, 0, 10], "radius": 5, "height": 8, "operation": "new_body", "body_name": "Red LED"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"base": [0, 0, 10], "radius": 5, "height": 8, "operation": "new_body", "body_name": "Green LED"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"base": [20, 0, 10], "radius": 5, "height": 8, "operation": "new_body", "body_name": "Blue LED"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Housing"], "color": "#3a3f47", "opacity": 1.0}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Red LED"], "color": "#ff2020", "opacity": 1.0}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Green LED"], "color": "#20ff40", "opacity": 1.0}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Blue LED"], "color": "#2060ff", "opacity": 1.0}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/40799-1-painted.png"}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Red LED"], "color": "#ff2020", "opacity": 1.0, "emissive": {"color": [255, 32, 32], "strength": 1.0}}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Green LED"], "color": "#20ff40", "opacity": 1.0, "emissive": {"color": [32, 255, 64], "strength": 1.0}}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Blue LED"], "color": "#2060ff", "opacity": 1.0, "emissive": {"color": [32, 96, 255], "strength": 1.0}}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/40799-2-glow.png"}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.camera", "params": {"target": [0, 0, 8], "yaw": 2.6, "pitch": 0.35, "distance": 110}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/40799-3-shadow-side.png"}}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [-28, -10, 20], "length": 56, "width": 20, "height": 3, "operation": "new_body", "body_name": "Lens"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Lens"], "color": "#d0d8e0", "opacity": 0.3}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/40799-4-lens.png"}}
