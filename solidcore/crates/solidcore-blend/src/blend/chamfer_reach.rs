@@ -223,7 +223,10 @@ fn widest_setbacks(size: ChamferSize, all: &[f64], here: &[f64]) -> Option<f64> 
         most = most.max(a + b);
     }
     for &measured in all {
-        let [r1, r2] = ChamferDefinition::new(size, measured).ok()?.offsets().ok()?;
+        let [r1, r2] = ChamferDefinition::new(size, measured)
+            .ok()?
+            .offsets()
+            .ok()?;
         for &w in here {
             // the setbacks of these offsets at `w`, whatever their signs
             let (s, c) = det::sin_cos(w);

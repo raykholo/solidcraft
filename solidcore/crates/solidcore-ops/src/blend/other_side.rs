@@ -19,7 +19,7 @@ use solidcore::{Brep, EntityRef, Kernel, Point3};
 
 use super::apex_cone::Sizes;
 use super::{
-    blend_expect, chamfer_sides_once, done, first_faces, run_out_mark, side_size,
+    blend_expect, chamfer_sides_once, done, first_faces, half_way, run_out_mark, side_size,
     solids_and_shells, stops_the_work, without_run_out_marks, Along, InTurn, RunOutMade, Section,
     RUN_OUT_MADE_ID,
 };
@@ -197,7 +197,9 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
         };
         let first = match along {
             // (equal distances: either face is the first)
-            None => solidcore::topology::edge::faces(b, e, None)?.first().copied(),
+            None => solidcore::topology::edge::faces(b, e, None)?
+                .first()
+                .copied(),
             Some(along) => first_faces(k, b, order.as_ref(), &[e], along)?
                 .and_then(|faces| faces.first().copied()),
         };
@@ -213,7 +215,8 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
         let Some(curve) = found.curve.as_ref().filter(|_| !far.is_empty()) else {
             return Ok(Ok(None));
         };
-        let middle = curve.evaluate_point(k, found.interval.evaluate(0.5))?;
+        let middle =
+            curve.evaluate_point(k, half_way(found.interval.min(), found.interval.max()))?;
         let between = between_twins(k, b, e, first, size)?;
         let expect = blend_expect(k, b, asked.contract)?.judged_by(asked.judge);
         Ok(Ok::<_, Error>(Some((
@@ -362,7 +365,7 @@ fn without(
             let Some(curve) = e.curve.as_ref() else {
                 continue;
             };
-            let at = curve.evaluate_point(k, e.interval.evaluate(0.5))?;
+            let at = curve.evaluate_point(k, half_way(e.interval.min(), e.interval.max()))?;
             if !planned.reach.holds(at, tol) {
                 return Ok(Ok(None));
             }
