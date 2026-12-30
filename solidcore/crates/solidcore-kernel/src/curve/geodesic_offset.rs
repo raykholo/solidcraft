@@ -22,6 +22,14 @@
 //!   [`MAX_STEPS`]). A geodesic crosses a periodic surface's seam; one leaving the surface's
 //!   parameter box elsewhere is refused, and so is one whose steps run more than 2^20 times
 //!   round a periodic surface (past that a knot line's copy is not resolved).
+//! - On a plane, a cylinder and a cone (a spline proved to be one too) nothing is integrated:
+//!   the surface unrolls flat and the geodesic is a straight line there, its end a few
+//!   operations (the `unrolled` module, #43241). The stations, the fit and what is measured of
+//!   it are the same; an end is the exact one rather than one settled to a tenth of the
+//!   tolerance. What
+//!   the closed form does not answer (a geodesic leaving the box or passing a cone's apex) is
+//!   integrated as above. [`Kernel`]'s work counters tell the two apart
+//!   (`geodesics_unrolled`, `geodesics_integrated`).
 //! - Where neighbouring ends run back against the curve's direction carried along the
 //!   geodesics to them (the offset's own direction there), the offset folds over itself and is
 //!   refused.
@@ -64,6 +72,10 @@ use crate::surface::implicit::AnalyticSupport;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
 use crate::surface::surface::{Surface, SurfaceKind};
+
+mod unrolled;
+
+use unrolled::{End, Start, Unrolled};
 
 const OP: &str = "curve::geodesic_offset";
 
@@ -656,12 +668,19 @@ pub fn geodesic_from(
         .map_err(|_| invalid("a geodesic's direction with no part along the surface"))?;
     let (a, b) = Shoot::parameter_direction(&d, along)?;
     let start = [uv.x, uv.y, a, b];
+    let flat = shoot.unrolled_at(d.p);
     // the point the geodesic reaches `s` along, settled; and the length it ran where it
     // stopped at a side of the box
     let at = |s: f64| -> Result<(Point3, Option<f64>)> {
         if s <= 0.0 {
             return Ok((d.p, None));
         }
+        if let Some((chart, from)) = &flat {
+            if let Some((end, stopped)) = shoot.unrolled_to_side(chart, from, along, s)? {
+                return Ok((end.p, stopped));
+            }
+        }
+        k.work_counters.add_geodesic_integrated();
         let mut steps = FIRST_STEPS;
         let (end, _, stopped) = shoot.integrate_over(start, steps, s)?;
         let mut last = (shoot.derivs(end, (0.0, 0.0))?.p, stopped);
@@ -788,12 +807,12 @@ pub fn geodesic_arc(
         d.su.cross(d.sv)
             .unitize()
             .map_err(|_| invalid("a surface singular on the offset's way"))?;
-    let flat = |v: Vec3| {
+    let level = |v: Vec3| {
         (v - n * v.dot(n))
             .unitize()
             .map_err(|_| invalid("an arc's direction with no part along the surface"))
     };
-    let (a, b) = (flat(from)?, flat(to)?);
+    let (a, b) = (level(from)?, level(to)?);
     let turn = det::acos(a.dot(b).clamp(-1.0, 1.0));
     // the direction square to `a` in the tangent plane toward `b`
     let toward = (b - a * a.dot(b))
@@ -805,8 +824,15 @@ pub fn geodesic_arc(
             "an arc's directions the same or opposite: no short way round",
         ));
     }
+    let flat = shoot.unrolled_at(d.p);
     let end = |angle: f64| -> Result<Point3> {
         let w = a * det::cos(angle) + toward * det::sin(angle);
+        if let Some((chart, from)) = &flat {
+            if let Some(end) = shoot.unrolled_end(chart, from, w)? {
+                return Ok(end.p);
+            }
+        }
+        k.work_counters.add_geodesic_integrated();
         let (du, dv) = Shoot::parameter_direction(&d, w)?;
         let start = [uv.x, uv.y, du, dv];
         let mut steps = FIRST_STEPS;
@@ -973,6 +999,8 @@ struct Shoot<'a> {
     side: Side,
     /// How close two successive end points must lie for the integration to have settled.
     settle: f64,
+    /// The surface unrolled, where it is proved to be a plane, a cylinder or a cone.
+    unrolled: Option<Unrolled>,
 }
 
 /// The surface's derivatives to second order at a point.
@@ -1044,6 +1072,7 @@ impl<'a> Shoot<'a> {
             }
             knots
         };
+        let settle = tolerance * 0.1;
         let shoot = Shoot {
             k,
             surface,
@@ -1056,7 +1085,9 @@ impl<'a> Shoot<'a> {
             curve,
             distance,
             side,
-            settle: tolerance * 0.1,
+            settle,
+            unrolled: Unrolled::of(k, surface, domain, periods, settle)
+                .map_err(GeodesicError::Kernel)?,
         };
         Ok(shoot)
     }
@@ -1090,6 +1121,55 @@ impl Shoot<'_> {
             self.k.check_real_cancelled(OP)
         };
         polled.map_err(GeodesicError::Kernel)
+    }
+
+    /// The surface unrolled, and the point of it nearest `p`, where a geodesic from `p` may be
+    /// had in closed form.
+    fn unrolled_at(&self, p: Point3) -> Option<(&Unrolled, Start)> {
+        let chart = self.unrolled.as_ref()?;
+        Some((chart, chart.start(p)?))
+    }
+
+    /// The end of the geodesic of length `distance` from `from` along `w` in closed form, one
+    /// poll of the caller's cancellation each; `None` where the closed form does not answer (it
+    /// is then integrated, with that way's refusals).
+    fn unrolled_end(&self, chart: &Unrolled, from: &Start, w: Vec3) -> Result<Option<End>> {
+        self.poll()?;
+        let end = chart.end(from, w, self.distance);
+        if end.is_some() {
+            self.k.work_counters.add_geodesic_unrolled();
+        }
+        Ok(end)
+    }
+
+    /// [`Shoot::unrolled_end`] for a geodesic of length `length` that stops where it leaves the
+    /// box: its end, and the length it ran where it stopped at a side. A side is left as
+    /// [`Shoot::leaving`] tells it, moving out by more than the settling over the length left;
+    /// one drifting out slower, or stopped within the settling of its start, is not answered.
+    fn unrolled_to_side(
+        &self,
+        chart: &Unrolled,
+        from: &Start,
+        w: Vec3,
+        length: f64,
+    ) -> Result<Option<(End, Option<f64>)>> {
+        self.poll()?;
+        let stop = || {
+            let (run, rate) = chart.exit(from, w)?;
+            let leaves = run > self.settle && run < length && rate * (length - run) > self.settle;
+            leaves
+                .then(|| chart.end(from, w, run))
+                .flatten()
+                .map(|end| (end, Some(run)))
+        };
+        let end = chart
+            .end(from, w, length)
+            .map(|end| (end, None))
+            .or_else(stop);
+        if end.is_some() {
+            self.k.work_counters.add_geodesic_unrolled();
+        }
+        Ok(end)
     }
 
     /// Whether state `s`, `left` short of its geodesic's end, leaves the box here: it lies on
@@ -1219,11 +1299,36 @@ impl Shoot<'_> {
         Ok(((g * wu - f * wv) / det, (e * wv - f * wu) / det))
     }
 
+    /// `at`, the place in the box of state `s`, put on a knot line it lies just short of: nearer
+    /// than the length `near` along the geodesic, or than the rounding of a parameter taken
+    /// back over whole periods. No step is cut at a knot line that near (`Shoot::integrate_over`),
+    /// so the step from there lies in the span past it; read a hair short of the line, its first
+    /// stage alone would take the second derivatives of the span behind.
+    fn onto_knots(&self, at: Point2, s: [f64; 4], near: f64) -> Point2 {
+        let [u, v, a, b] = s;
+        let on = |at: f64, x: f64, rate: f64, knots: &[f64], side: Extent1d| {
+            let size = x.abs().max(side.min().abs()).max(side.max().abs());
+            let reach = near * rate.abs() + 4.0 * f64::EPSILON * size;
+            let ahead = |knot: f64| (knot - at) * rate.signum();
+            knots
+                .iter()
+                .copied()
+                .find(|&knot| rate != 0.0 && ahead(knot) > 0.0 && ahead(knot) <= reach)
+                .unwrap_or(at)
+        };
+        Point2::new(
+            on(at.x, u, a, &self.knots.0, self.domain.u_interval()),
+            on(at.y, v, b, &self.knots.1, self.domain.v_interval()),
+        )
+    }
+
     /// The geodesic equation's right-hand side at state `(u, v, a, b)`: `(a, b, a', b')`, for a
     /// step from state `from`; `None` where the state lies outside the box. A step lives in one
     /// span (it is cut at knot lines): a stage rounded past a knot line from `from` is read on
-    /// the line, on `from`'s side.
-    fn rate(&self, s: [f64; 4], from: [f64; 4]) -> Result<Option<[f64; 4]>> {
+    /// the line, on `from`'s side. A step's first stage is `from` itself, `near` a length its
+    /// knot lines are not told apart in: it is read in the span it runs into
+    /// ([`Shoot::onto_knots`]).
+    fn rate(&self, s: [f64; 4], from: [f64; 4], near: Option<f64>) -> Result<Option<[f64; 4]>> {
         let [u, v, a, b] = s;
         let read = |x: f64, x0: f64, velocity: f64, knots: &[f64], period: f64| -> Result<_> {
             Ok(knot_on_way(x0, x, 1.0, knots, period)?
@@ -1231,9 +1336,12 @@ impl Shoot<'_> {
         };
         let (ue, ua) = read(u, from[0], a, &self.knots.0, self.periods.0)?;
         let (ve, vb) = read(v, from[1], b, &self.knots.1, self.periods.1)?;
-        let Some(at) = self.inside(Point2::new(ue, ve)) else {
+        let Some(mut at) = self.inside(Point2::new(ue, ve)) else {
             return Ok(None);
         };
+        if let Some(near) = near {
+            at = self.onto_knots(at, s, near);
+        }
         let d = self.derivs(at, (ua, vb))?;
         let q = d.suu * (a * a) + d.suv * (2.0 * a * b) + d.svv * (b * b);
         // [E F; F G] (a', b') = -(S_u . Q, S_v . Q)
@@ -1292,20 +1400,22 @@ impl Shoot<'_> {
             }
             s
         };
+        // what a step from here takes for no way at all: a knot line that near ahead is not cut at
+        let near = 2.0 * CUT_MARGIN * h;
         // one step, its stages and end holding the parameters [`Shoot::held`] names; `None`
         // where a stage lies outside the box
         let step = |s: [f64; 4], h: f64| -> Result<Option<[f64; 4]>> {
             let hold = self.held(s);
-            let Some(k1) = self.rate(s, s)? else {
+            let Some(k1) = self.rate(s, s, Some(near))? else {
                 return Ok(None);
             };
-            let Some(k2) = self.rate(pin(add(s, k1, 0.5 * h), hold), s)? else {
+            let Some(k2) = self.rate(pin(add(s, k1, 0.5 * h), hold), s, None)? else {
                 return Ok(None);
             };
-            let Some(k3) = self.rate(pin(add(s, k2, 0.5 * h), hold), s)? else {
+            let Some(k3) = self.rate(pin(add(s, k2, 0.5 * h), hold), s, None)? else {
                 return Ok(None);
             };
-            let Some(k4) = self.rate(pin(add(s, k3, h), hold), s)? else {
+            let Some(k4) = self.rate(pin(add(s, k3, h), hold), s, None)? else {
                 return Ok(None);
             };
             let mut next = s;
@@ -1458,6 +1568,29 @@ impl Shoot<'_> {
         })
     }
 
+    /// The unit direction square to a curve's `tangent` in the tangent plane of normal `n`, to
+    /// the side asked.
+    fn square_to(&self, tangent: Vec3, n: Vec3) -> Result<Vec3> {
+        let none = |_| invalid("a curve with no tangent along the surface at a station");
+        let along = (tangent - n * tangent.dot(n)).unitize().map_err(none)?;
+        let across = n.cross(along).unitize().map_err(none)?;
+        Ok(match self.side {
+            Side::Left => across,
+            Side::Right => -across,
+        })
+    }
+
+    /// The curve's tangent carried along a geodesic to where its direction is `w` and the
+    /// surface's normal `n` ([`Shoot::end_at`]).
+    fn carried(&self, w: Vec3, n: Vec3) -> Result<Vec3> {
+        match self.side {
+            Side::Left => w.cross(n),
+            Side::Right => n.cross(w),
+        }
+        .unitize()
+        .map_err(|_| invalid("a surface singular on the offset's way"))
+    }
+
     /// The end of the geodesic of length `distance` leaving the curve at its parameter `t`,
     /// square to it, to the side asked, and the curve's unit tangent in the surface carried
     /// along the geodesic to that end (the offset's own direction there, in the tangent plane at
@@ -1473,6 +1606,13 @@ impl Shoot<'_> {
         let (Some(&p), Some(&tangent)) = (c.first(), c.get(1)) else {
             return Err(invalid("a curve's derivatives"));
         };
+        if let Some((chart, from)) = self.unrolled_at(p) {
+            let w = self.square_to(tangent, from.normal)?;
+            if let Some(end) = self.unrolled_end(chart, &from, w)? {
+                return Ok((end.p, self.carried(end.along, end.normal)?));
+            }
+        }
+        k.work_counters.add_geodesic_integrated();
         let foot = self
             .surface
             .drop_point::<NoObject>(k, p, self.domain, &DropPointOptions::default())
@@ -1488,17 +1628,7 @@ impl Shoot<'_> {
             d.su.cross(d.sv)
                 .unitize()
                 .map_err(|_| invalid("a surface singular on the offset's way"))?;
-        let along = (tangent - n * tangent.dot(n))
-            .unitize()
-            .map_err(|_| invalid("a curve with no tangent along the surface at a station"))?;
-        let across = n
-            .cross(along)
-            .unitize()
-            .map_err(|_| invalid("a curve with no tangent along the surface at a station"))?;
-        let w = match self.side {
-            Side::Left => across,
-            Side::Right => -across,
-        };
+        let w = self.square_to(tangent, n)?;
         let (a, b) = Self::parameter_direction(&d, w)?;
         let start = [uv.x, uv.y, a, b];
         let mut steps = FIRST_STEPS;
@@ -1514,14 +1644,7 @@ impl Shoot<'_> {
                     d.su.cross(d.sv)
                         .unitize()
                         .map_err(|_| invalid("a surface singular on the offset's way"))?;
-                let w = d.su * a + d.sv * b;
-                let carried = match self.side {
-                    Side::Left => w.cross(n),
-                    Side::Right => n.cross(w),
-                }
-                .unitize()
-                .map_err(|_| invalid("a surface singular on the offset's way"))?;
-                return Ok((next, carried));
+                return Ok((next, self.carried(d.su * a + d.sv * b, n)?));
             }
             last = next;
         }
