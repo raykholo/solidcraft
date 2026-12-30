@@ -18477,8 +18477,8 @@ mod tests {
     /// thickened. The fitted patch turned very slightly across one of its own knot lines, and
     /// Thicken refused it as creased.
     ///
-    /// The sheet is the arc through (-60, -9), (0, 0), (60, -9) in XZ, of radius
-    /// R = (60^2 + 9^2) / 18 = 204.5, 120 long; the hole, of radius 26 round (-7, 4), goes through
+    /// The sheet is the arc through (-100, -4), (0, 0), (100, -4) in XZ, of radius
+    /// R = (100^2 + 4^2) / 8 = 1252, 120 long; the hole, of radius 26 round (-13, 3), goes through
     /// it along Z.
     ///
     /// A sheet of area `A`, with the integrals `M` of its mean and `G` of its Gaussian curvature,
@@ -18489,20 +18489,20 @@ mod tests {
     /// cylinder share the rim and, along it, the tangent plane to 0.05 degrees (what the fill is
     /// held to), so the turn differs from the one in the cylinder, whose own `G` is 0, by at most
     /// the rim's whole curvature times that angle: under 2.1 pi * 8.8e-4 < 6e-3 (a circle of
-    /// slope up to 33 / 201 turns through less than 2.1 pi). At t = 1.2 that is 0.007 mm^3.
+    /// slope up to 39 / 1251 turns through less than 2.1 pi). At t = 1.2 that is 0.007 mm^3.
     ///
     /// `M`: the cylinder's is `A / (2 R)`. The patch bends as the cylinder does where they meet and
     /// is fair in between; twice the cylinder's is left for it, `A t^2 / R` for one wall.
     ///
     /// The fit: a skin lies within the sheet's tolerance of the exact offset, 1e-6 of its size
-    /// (under 175, its corners' diagonal), so each wall is within `A * 1.75e-4` of that.
+    /// (under 234, its corners' diagonal), so each wall is within `A * 2.34e-4` of that.
     #[test]
     fn a_curvature_continuous_patch_over_a_round_hole_thickens_to_either_side() {
-        let (radius, hole, [cx, cy]): (f64, f64, [f64; 2]) = (204.5, 26.0, [-7.0, 4.0]);
+        let (radius, hole, [cx, cy]): (f64, f64, [f64; 2]) = (1252.0, 26.0, [-13.0, 3.0]);
         let height = |x: f64| (radius * radius - x * x).sqrt() - radius;
         let mut s = Session::default();
         run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "Arc"}));
-        run(&mut s, "sketch.arc.three_point", json!({"start": [-60, -9], "through": [0, 0], "end": [60, -9]}));
+        run(&mut s, "sketch.arc.three_point", json!({"start": [-100, -4], "through": [0, 0], "end": [100, -4]}));
         run(&mut s, "sketch.finish", json!({}));
         run(&mut s, "surface.extrude", json!({"sketch": "Arc", "curves": ["a1"], "distance": 120, "direction": "symmetric", "body_name": "Sheet"}));
         run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Hole"}));
@@ -18531,7 +18531,7 @@ mod tests {
             run(&mut s, "edit.undo", json!({}));
             v
         });
-        let fit = a * 1.75e-4;
+        let fit = a * 2.34e-4;
         for v in [front, back] {
             assert!((v - a * t).abs() < a * t * t / radius + fit, "{v} for an area of {a}");
         }
