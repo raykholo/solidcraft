@@ -3129,6 +3129,7 @@ mod analytic;
 mod ball;
 mod blend;
 mod clear;
+mod inside;
 pub mod local_iso;
 mod measure;
 mod sides;
@@ -3136,6 +3137,7 @@ mod uniform;
 mod zone;
 pub use analytic::{ConeForm, TorusForm};
 pub use clear::Behind;
+pub use inside::GrownInside;
 pub use sides::round_the_axis;
 pub use sides::{AxisRun, ExtendedSides, SideExtension};
 

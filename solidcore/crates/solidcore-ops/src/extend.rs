@@ -60,7 +60,7 @@ use solidcore::query::edge_turn::past_corner;
 pub use solidcore::query::edge_turn::PastCorner;
 /// Why the kernel refuses an extension as too far ([`Error::TooFar`]).
 pub use solidcore::surface::extend::ExtendRefusal;
-use solidcore::surface::extend::{Behind as Passed, Continuity, Extended};
+use solidcore::surface::extend::{Behind as Passed, Continuity, Extended, GrownInside};
 use solidcore::surface::reach::curves_on_sides;
 use solidcore::surface::side::BoxSide;
 use solidcore::surface::surface::Surface;
@@ -591,6 +591,22 @@ fn one_face(
                 if let Some(made) = along {
                     return Ok(finish_curved_trim(k, b, f, picked, made)?.map(plain));
                 }
+                // a side a cut left inside the surface: the wall is grown back along itself
+                if let Some((grow, rect, grown)) =
+                    grown_from_a_cut(k, b, f, &surf, holed, picked, how, distance)?
+                {
+                    let to = Grown {
+                        surface: grown.surface,
+                        rect: Some(grown.rect),
+                        mapped: BoxSide::ALL,
+                    };
+                    match grown_sheet(k, b, f, &surf, &rect, grow, picked, to, keep_side_splits) {
+                        Ok(Ok(made)) => return Ok(Ok(plain(made))),
+                        Err(e) if e.is_cancelled() => return Err(e),
+                        // not built so: its trim is grown as every other trimmed face's is
+                        Ok(Err(_)) | Err(_) => {}
+                    }
+                }
                 return Ok(curved_trim_grown(k, b, f, picked, how, distance, true)?.map(plain));
             }
             Err(e) => return Ok(Err(e)),
@@ -946,6 +962,41 @@ fn trimmed_rectangle(
     Ok(Some(rect))
 }
 
+/// Face `f`'s rectangle (`holed`: it is none) where a cut left the side that `picked` runs along
+/// all of inside the surface, and that side moved `distance` outward
+/// ([`Surface::grown_from_inside`]): the side, the rectangle as it was, and as it is grown. A wall cut by another across it, extended
+/// again, first takes back what the cut left of its surface and then continues it. `None` for any
+/// other face, and where the kernel does not prove it the geodesic trim's shape, to the same
+/// tenth of the body's tolerance.
+#[allow(clippy::too_many_arguments)] // the face, its cached geometry and the requested continuation
+fn grown_from_a_cut(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    surf: &Surface,
+    holed: bool,
+    picked: EdgeId,
+    how: Continuity,
+    distance: f64,
+) -> solidcore::Result<Option<(BoxSide, Extent2d, GrownInside)>> {
+    if holed
+        || how != Continuity::Natural
+        || distance <= b.tolerance()
+        || !surf.may_grow_from_inside(k)?
+    {
+        return Ok(None);
+    }
+    let edges = face_p4::edges(b, f, None, false, None)?;
+    let Some(rect) = trimmed_rectangle(k, b, f, surf, &edges)? else {
+        return Ok(None);
+    };
+    let Ok(side) = grown_side(k, b, surf, &rect, &edges, picked, b.tolerance())? else {
+        return Ok(None);
+    };
+    let grown = surf.grown_from_inside(k, &rect, side, distance, as_a_geodesic(b))?;
+    Ok(grown.map(|grown| (side, rect, grown)))
+}
+
 /// What an extension may have run past for good ([`runs_clear`]).
 #[derive(Clone, Copy, Debug)]
 pub enum Behind<'a> {
@@ -998,14 +1049,19 @@ pub fn runs_clear(
         let dom = face_p2::uv_domain(b, f)?;
         let how = Continuity::Natural;
         let side = whole_box_side(k, b, f, &surf, &dom, holed, picked, how, distance)?;
-        let Ok((grow, rect)) = side else {
-            return Ok(Ok(false));
+        let made = match side {
+            Ok((grow, rect)) => match surf.extended_by_distance(k, &rect, grow, how, distance) {
+                Ok(made) => made.map(|made| (grow, made)),
+                Err(e) if e.is_cancelled() => return Err(e),
+                Err(_) => None,
+            },
+            // a side left inside the surface by a cut: what runs past the surface's own end
+            Err(_) => grown_from_a_cut(k, b, f, &surf, holed, picked, how, distance)?
+                .and_then(|(grow, _, grown)| grown.past.map(|made| (grow, made))),
         };
-        let made = match surf.extended_by_distance(k, &rect, grow, how, distance) {
-            Ok(Some(made)) => made,
-            Err(e) if e.is_cancelled() => return Err(e),
-            // no such extension: nothing is proved of longer ones
-            Ok(None) | Err(_) => return Ok(Ok(false)),
+        // no such extension: nothing is proved of longer ones
+        let Some((grow, made)) = made else {
+            return Ok(Ok(false));
         };
         let point = |p: [f64; 3]| solidcore::geom::vector3d::Vec3::new(p[0], p[1], p[2]);
         let clear = match target {
@@ -1044,20 +1100,61 @@ fn surface_grown(
     distance: f64,
     keep_side_splits: bool,
 ) -> solidcore::Result<Result<Brep>> {
+    let (surface, mapped) =
+        match extension(surf.extended_by_distance(k, dom, grow, how, distance))? {
+            Ok(made) => made,
+            Err(e) => return Ok(Err(e)),
+        };
+    let rect = if surf.is_whole_box(k, dom)? {
+        None
+    } else {
+        Some(grow.extended_box(dom, &surface.natural_uv_domain_with_nurb(k)?))
+    };
+    let to = Grown {
+        surface,
+        rect,
+        mapped,
+    };
+    grown_sheet(k, b, f, surf, dom, grow, picked, to, keep_side_splits)
+}
+
+/// What a face's rectangle has grown to ([`grown_sheet`]).
+struct Grown {
+    /// The surface it is on now.
+    surface: Surface,
+    /// The rectangle of it the face fills; none for all of it.
+    rect: Option<Extent2d>,
+    /// The side of it each side of the face's old rectangle is on, in [`BoxSide::ALL`]'s order.
+    mapped: [BoxSide; 4],
+}
+
+/// Face `f` of `b`, the rectangle `dom` of its surface `surf`, made again as `to`, grown past side
+/// `grow` (its edge `picked`): the sheet, with the attributes of what it continues.
+#[allow(clippy::too_many_arguments)] // the face as it was and what it has grown to
+fn grown_sheet(
+    k: &mut Kernel,
+    b: &Brep,
+    f: FaceId,
+    surf: &Surface,
+    dom: &Extent2d,
+    grow: BoxSide,
+    picked: EdgeId,
+    to: Grown,
+    keep_side_splits: bool,
+) -> solidcore::Result<Result<Brep>> {
     let edges = face_p4::edges(b, f, None, false, None)?;
     let on = near(b);
-    let (grown, mapped) = match extension(surf.extended_by_distance(k, dom, grow, how, distance))? {
-        Ok(made) => made,
-        Err(e) => return Ok(Err(e)),
-    };
+    let Grown {
+        surface: grown,
+        rect,
+        mapped,
+    } = to;
     // the extension's sides are found on it as the kernel made it, whatever kind it is given
-    let grown_dom = grown.natural_uv_domain_with_nurb(k)?;
     let grown_eval = grown.copy(k)?;
-    let whole = surf.is_whole_box(k, dom)?;
-    let face_dom = if whole {
-        grown_dom
-    } else {
-        grow.extended_box(dom, &grown_dom)
+    let whole = rect.is_none();
+    let face_dom = match rect {
+        Some(rect) => rect,
+        None => grown.natural_uv_domain_with_nurb(k)?,
     };
     let (mut r, nf) = if whole {
         let grown = grown.copy_and_add_analytics(k)?;
@@ -1701,13 +1798,14 @@ mod tests {
     }
 
     /// The natural cubic through `points`, extruded from z = `low` to `high`, and with
-    /// `floor` extended down past it and cut there: every point put by `place`, read back from its
-    /// record as an application keeps it. A cut leaves a face the box it had, so the face's is the
-    /// support's whole box.
+    /// `floor` extended down past it and cut there, its curve kept from parameter `from` on (a span
+    /// each 1): every point put by `place`, read back from its record as an application keeps it. A
+    /// cut leaves a face the box it had, so the face's is the support's whole box.
     fn drawn_wall(
         points: &[[f64; 2]],
         [low, high]: [f64; 2],
         floor: Option<f64>,
+        from: f64,
         place: &dyn Fn(Vec3) -> Vec3,
     ) -> (Body, Order) {
         use solidcore::curve::fit_projection::fit_beziers;
@@ -1753,6 +1851,7 @@ mod tests {
             let v = (floor - low) / (high - low);
             dom = Extent2d::from_bounds(dom.min().x, v, dom.max().x, dom.max().y);
         }
+        dom = Extent2d::from_bounds(from, dom.min().y, dom.max().x, dom.max().y);
         let whole = surface.natural_uv_domain_with_nurb(&k).unwrap();
         let (b, _) = sheet_on_box(&mut k, surface, &dom, 1e-6).unwrap();
         let (mut record, _) = Body::new(b).to_record().unwrap();
@@ -1786,7 +1885,7 @@ mod tests {
         ];
         for (name, place) in places {
             for points in &walls {
-                let (wall, order) = drawn_wall(points, [4.0, 26.0], Some(0.0), &place);
+                let (wall, order) = drawn_wall(points, [4.0, 26.0], Some(0.0), 0.0, &place);
                 let before = wall.area(1e-8).unwrap();
                 for [x, y] in [points[0], points[2]] {
                     let p = place(Vec3::new(x, y, 13.0));
@@ -1824,6 +1923,63 @@ mod tests {
         }
     }
 
+    /// #43241: a wall cut at the floor and across, by another wall, is extended past the second cut
+    /// along itself: first over what the cut left of its surface, then on past that, with no
+    /// geodesic shot. The wall through (0, 0), (10, 4), (20, 0), x = 10 t, y = 6 t - 2 t^3 on its
+    /// first span, z = 4 to 26, is cut at z = 0 and at t = 1/2, x = 5. Extended by the length of the
+    /// curve from t = 1/2 to 1/5 it ends at (2, 1.184), inside its surface; by that to t = -1, at
+    /// (-10, -4), past it. Either adds 26 times the length, by Simpson's rule on the speed
+    /// (100 + 36 (1 - t^2)^2)^(1/2), to its area.
+    #[test]
+    fn a_wall_cut_across_is_extended_along_itself_without_a_geodesic() {
+        type Place = fn(Vec3) -> Vec3;
+        let places: [(&str, Place); 3] = [
+            ("as drawn", |p| p),
+            ("mirrored", |p| Vec3::new(-p.x, p.y, p.z)),
+            ("tilted", |p| {
+                Vec3::new(p.x, 0.6 * p.y - 0.8 * p.z, 0.8 * p.y + 0.6 * p.z)
+            }),
+        ];
+        let arc = |from: f64, to: f64| {
+            let step = (to - from) / 2000.0;
+            let speed = |i: i32| {
+                let t = from + step * f64::from(i);
+                (100.0 + 36.0 * (1.0 - t * t) * (1.0 - t * t)).sqrt()
+            };
+            let inner = |i: i32| f64::from(2 + 2 * (i % 2)) * speed(i);
+            (speed(0) + speed(2000) + (1..2000).map(inner).sum::<f64>()) * step / 3.0
+        };
+        let points = [[0.0, 0.0], [10.0, 4.0], [20.0, 0.0]];
+        for (name, place) in places {
+            let (wall, order) = drawn_wall(&points, [4.0, 26.0], Some(0.0), 0.5, &place);
+            let p = place(Vec3::new(5.0, 2.75, 13.0));
+            let side = edge_at(&wall, &order, [p.x, p.y, p.z]);
+            let before = wall.area(1e-8).unwrap();
+            for to in [0.2, -1.0] {
+                let distance = arc(to, 0.5);
+                for measure in [Measure::ToTarget, Measure::AllAlong] {
+                    let row = format!("{name}, {to}, {measure:?}");
+                    let natural = Continuation::Natural;
+                    let (made, shot) = session::counted(
+                        |c| c.geodesics_integrated() + c.geodesics_unrolled(),
+                        || extend_sheet_measured(&wall, &order, side, distance, natural, measure),
+                    );
+                    let (grown, note) = made.unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    assert_eq!(shot, 0, "{row}");
+                    assert!(note.is_none(), "{row}: {note:?}");
+                    let added = grown.area(1e-8).unwrap() - before;
+                    assert!((added - 26.0 * distance).abs() < 1e-5, "{row}: {added}");
+                    let (_, order) = grown.to_record().unwrap();
+                    let end = place(Vec3::new(10.0 * to, 6.0 * to - 2.0 * to * to * to, 13.0));
+                    let k = Kernel::default();
+                    let b = grown.lock();
+                    let near = |&e: &EdgeId| edge_distance(&k, &b, e, end) < 1e-6;
+                    assert!(order.edges.iter().any(near), "{row}");
+                }
+            }
+        }
+    }
+
     /// #43241: an extension that has passed a target for good is told, and one that has not is
     /// never. The wall through (0, 0), (10, 4), (20, 0) is x = 10 t, y = 6 t - 2 t^3 on its first
     /// span, so before its start it falls to y = -4 at t = -1 and then climbs without end, x
@@ -1842,7 +1998,7 @@ mod tests {
         ];
         for (turn, place) in places.into_iter().enumerate() {
             let points = [[0.0, 0.0], [10.0, 4.0], [20.0, 0.0]];
-            let (wall, order) = drawn_wall(&points, [0.0, 10.0], None, &place);
+            let (wall, order) = drawn_wall(&points, [0.0, 10.0], None, 0.0, &place);
             let p = place(Vec3::new(0.0, 0.0, 5.0));
             let side = edge_at(&wall, &order, [p.x, p.y, p.z]);
             let array = |p: Vec3| [p.x, p.y, p.z];

@@ -157,69 +157,77 @@ impl Extended {
         let Some(new) = new else {
             return Ok(false);
         };
-        // the drawn curves (one at each end of the rulings) and whether the new part runs along
-        // them, or along the rulings
-        let off = match new.as_slice() {
-            [low, high] if rows.q == 1 => off_square(low, high, true),
-            many if rows.p == 1 => {
-                let end = |i: usize| -> Option<Vec<Vec3>> {
-                    many.iter().map(|r| r.get(i).copied()).collect()
-                };
-                match (end(0), end(1)) {
-                    (Some(low), Some(high)) => off_square(&low, &high, false),
-                    _ => None,
-                }
-            }
-            _ => None,
+        // the drawn curves, one at each row of points along the rulings (a wall that was itself
+        // continued along them keeps its joint: three rows or more), and the way each leaves the
+        // side, where the new part runs along them; or the new part's two ends, square across
+        let off = if rows.q == 1 {
+            let leaving: Vec<Vec3> = new
+                .iter()
+                .filter_map(|c| Some(*c.get(1)? - *c.first()?))
+                .collect();
+            off_square(&new, &leaving)
+        } else if rows.p == 1 {
+            off_square(&columns(&new), &[])
+        } else {
+            None
         };
         // each point of the new part is within the extension's own bound of its construction
         Ok(off.is_some_and(|off| off + 4.0 * self.extension <= within))
     }
 }
 
-/// How far the strip between the curves with control points `low` and `high`, ruled from each
-/// point to the one across, is from a square extrusion of `low` ([`Extended::uniform_within`]):
-/// `grown`, the curves are what was continued, from their first point; else the rulings are.
-/// `None` for rulings of no length, a curve with no direction at the side, or a size that is not
-/// finite.
-fn off_square(low: &[Vec3], high: &[Vec3], grown: bool) -> Option<f64> {
-    let (&from, &to) = (low.first()?, high.first()?);
-    let across = to - from;
-    let length = across.length();
-    if low.len() != high.len() || !(length.is_finite() && length > 0.0) {
+/// The columns of `rows`, as far as the shortest row goes.
+pub(super) fn columns(rows: &[Vec<Vec3>]) -> Vec<Vec<Vec3>> {
+    let across = rows.iter().map(Vec::len).min().unwrap_or(0);
+    (0..across)
+        .map(|j| rows.iter().filter_map(|r| r.get(j).copied()).collect())
+        .collect()
+}
+
+/// How far the strip whose rulings join the control points of `curves`, in their order, point to
+/// point, is from a square extrusion of the first ([`Extended::uniform_within`]); `leaving`, the
+/// directions in which the curves leave the side the strip is grown from, none where it is grown
+/// along the rulings. `None` for fewer than two curves or curves of different lengths, rulings of
+/// no length, a curve with no direction at the side, or a size that is not finite.
+pub(super) fn off_square(curves: &[Vec<Vec3>], leaving: &[Vec3]) -> Option<f64> {
+    let first = curves.first()?;
+    let (&from, &to) = (first.first()?, curves.last()?.first()?);
+    let length = (to - from).length();
+    if curves.len() < 2 || !(length.is_finite() && length > 0.0) {
         return None;
     }
-    let ruling = across * (1.0 / length);
+    let ruling = (to - from) * (1.0 / length);
     let (mut skew, mut strays, mut run, mut most) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
-    let mut before = [from, to];
-    for (&a, &b) in low.iter().zip(high) {
-        skew = skew.max(((b - a) - across).length());
-        strays = strays
-            .max((a - from).dot(ruling).abs())
-            .max((b - to).dot(ruling).abs());
-        // the control polygon is no shorter than its curve
-        let [a0, b0] = before;
-        run += (a - a0).length().max((b - b0).length());
-        most = most.max(a.length()).max(b.length());
-        before = [a, b];
-    }
-    let slope = if grown {
-        let mut slope = 0.0_f64;
-        for curve in [low, high] {
-            let leg = *curve.get(1)? - *curve.first()?;
-            let size = leg.length();
-            if !size.is_finite() || size <= 0.0 {
-                return None;
-            }
-            slope = slope.max(leg.dot(ruling).abs() / size);
+    for curve in curves {
+        let &start = curve.first()?;
+        if curve.len() != first.len() {
+            return None;
         }
-        slope
-    } else {
-        0.0
-    };
+        // the ruling at the start of the curves, straight, and every other one like it
+        let across = start - from;
+        skew = skew.max((across - ruling * across.dot(ruling)).length());
+        let (mut long, mut before) = (0.0, start);
+        for (&a, &b) in curve.iter().zip(first) {
+            skew = skew.max(((a - b) - across).length());
+            strays = strays.max((a - start).dot(ruling).abs());
+            // the control polygon is no shorter than its curve
+            long += (a - before).length();
+            most = most.max(a.length());
+            before = a;
+        }
+        run = run.max(long);
+    }
+    let mut slope = 0.0_f64;
+    for way in leaving {
+        let size = way.length();
+        if !(size.is_finite() && size > 0.0) {
+            return None;
+        }
+        slope = slope.max(way.dot(ruling).abs() / size);
+    }
     // a skew ruling lengthens the row it ends by at most twice itself at each of its points
     #[allow(clippy::cast_precision_loss)]
-    let points = low.len() as f64;
+    let points = first.len() as f64;
     let off = 2.0 * points * skew + 2.0 * strays + slope * run + gamma(32) * most;
     off.is_finite().then_some(off)
 }
@@ -364,17 +372,29 @@ mod tests {
         ];
         let up = |c: &[Vec3]| -> Vec<Vec3> { c.iter().map(|p| *p + Vec3::Z * 17.0).collect() };
         for grown in [true, false] {
-            assert!(off_square(&low, &up(&low), grown).unwrap() < 1e-12);
+            let off = |curves: &[Vec<Vec3>]| {
+                let leaving: Vec<Vec3> = curves.iter().map(|c| c[1] - c[0]).collect();
+                off_square(curves, if grown { &leaving } else { &[] })
+            };
+            let square = [low.to_vec(), up(&low)];
+            assert!(off(&square).unwrap() < 1e-12);
+            // a joint along the rulings, as a wall continued along them has
+            let joint: Vec<Vec3> = low.iter().map(|p| *p + Vec3::Z * 4.0).collect();
+            let mut jointed = [low.to_vec(), joint, up(&low)];
+            assert!(off(&jointed).unwrap() < 1e-12);
+            jointed[1][3] += Vec3::X * 1e-6;
+            assert!(off(&jointed).unwrap() >= 1e-6);
             let lean: Vec<Vec3> = low
                 .iter()
                 .map(|p| *p + Vec3::Z * (1e-3 * p.length()))
                 .collect();
-            assert!(off_square(&lean, &up(&lean), grown).unwrap() >= 5e-3);
+            assert!(off(&[lean.clone(), up(&lean)]).unwrap() >= 5e-3);
             let mut skew = up(&low);
             skew[2] += Vec3::X * 1e-6;
-            assert!(off_square(&low, &skew, grown).unwrap() >= 1e-6);
+            assert!(off(&[low.to_vec(), skew]).unwrap() >= 1e-6);
+            assert!(off(&[low.to_vec(), low.to_vec()]).is_none());
+            assert!(off(&[low.to_vec()]).is_none());
         }
-        assert!(off_square(&low, &low, true).is_none());
     }
 
     fn row(points: &[[f64; 3]], w: &[f64]) -> Vec<[f64; 4]> {
