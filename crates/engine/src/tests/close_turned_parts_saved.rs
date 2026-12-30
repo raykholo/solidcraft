@@ -24,3 +24,26 @@ fn a_shell_between_close_turned_parts_saved_by_0_77_0_is_sound_once_rebuilt() {
     measured(&mut s, "rebuilt");
     assert_eq!(errors(&mut s), json!(0));
 }
+
+#[test]
+fn probe_close_turned_parts_both_ways() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/close-turned-parts-0.77.0.sc");
+    let said = |s: &mut Session, when: &str| {
+        let m = run(s, "inspect.measure", json!({"bodies": ["Q"]}));
+        let b = &m["bodies"][0];
+        eprintln!("PROBE {when}: {} volume {} by {} errors {}", b["kernel"], b["volume_mm3"], b["measured_by"],
+            run(s, "inspect.check_body", json!({"bodies": ["Q"]}))["bodies"][0]["errors"]);
+    };
+    for order in ["rebuild first", "recheck first", "rebuild first", "recheck first"] {
+        let mut s = Session { open_stale: Some(Box::new(|_| {})), ..Session::default() };
+        run(&mut s, "doc.open", json!({"path": path}));
+        said(&mut s, &format!("{order}, as opened"));
+        if order == "recheck first" {
+            let t = s.settle_recheck(true).join(" ");
+            eprintln!("PROBE {order}: said {t:?}");
+            said(&mut s, &format!("{order}, rechecked"));
+        }
+        run(&mut s, "timeline.compute_all", json!({}));
+        said(&mut s, &format!("{order}, rebuilt"));
+    }
+}
