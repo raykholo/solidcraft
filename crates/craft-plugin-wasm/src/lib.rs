@@ -102,9 +102,9 @@ pub fn dialog_fields<H: PluginHost + 'static>(
 /// Checks `component` against `manifest` the way a call would, without running any of its code:
 /// the runtime declaration, the component's size, that it is a component (not a core module) that
 /// compiles, imports nothing but this host's interfaces at its version (never WASI or the network),
-/// and exports the interfaces of its world (`command-plugin`, `panel-plugin`, `importer-plugin`, or
-/// the additive `importer-plugin-with-storage`). The error names what is wrong; `plugin check` adds
-/// how to fix it.
+/// and exports the interfaces of its world (`command-plugin`, `panel-plugin` or a later version of
+/// it, `importer-plugin`, or the additive `importer-plugin-with-storage`). The error names what is
+/// wrong; `plugin check` adds how to fix it.
 pub fn check_component(manifest: &Manifest, component: &[u8]) -> Result<()> {
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
