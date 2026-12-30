@@ -954,6 +954,7 @@ fn trimmed_rectangle(
         // no box, no rectangle: the face is grown as a trimmed one, as it was before
         Ok(None) | Err(_) => return Ok(None),
     };
+    eprintln!("PROBE box: trims {trims:?}");
     let Some(rect) = surf.trims_on_own_box(k, &trims)? else {
         return Ok(None);
     };
@@ -2056,6 +2057,14 @@ mod tests {
         let uses: Vec<_> = b.edgeuses().ids().collect();
         let mut fitted = 0;
         for eu in uses {
+            eprintln!(
+                "PROBE trim: {:?} {:?}",
+                b.edgeuse(eu).unwrap().uv_trim_curve.is_some(),
+                b.edgeuse(eu).unwrap().uv_trim_curve.as_ref().map(|t| {
+                    let i = t.natural_interval();
+                    (t.evaluate_point(&k, i.min()), t.evaluate_point(&k, i.max()))
+                })
+            );
             let Some(trim) = b.edgeuse(eu).unwrap().uv_trim_curve.clone() else {
                 continue;
             };

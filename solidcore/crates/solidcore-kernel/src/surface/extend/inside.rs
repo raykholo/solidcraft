@@ -132,6 +132,23 @@ impl Surface {
         if !self.is_free_or_extruded() {
             return Ok(false);
         }
+        {
+            let kind = match self.kind() {
+                crate::surface::surface::SurfaceKind::BSpline(_) => "bspline",
+                crate::surface::surface::SurfaceKind::SurfOfExtrusion(_) => "extrusion",
+                _ => "other",
+            };
+            let form = as_b_spline(k, self)?;
+            let net = form.as_ref().and_then(|f| f.gw_nurb());
+            eprintln!(
+                "PROBE wall: kind {kind} form {} net {:?} drawn {:?} exact u {:?} v {:?}",
+                form.is_some(),
+                net.map(|n| (n.p(), n.q(), n.is_rational(), n.cpts().len(), n.cpts().first().and_then(|r| r.first()).map(|c| c.w))),
+                self.is_drawn_wall(k),
+                self.distance_is_uniform(k, BoxSide::UMin, Continuity::Natural),
+                self.distance_is_uniform(k, BoxSide::VMin, Continuity::Natural)
+            );
+        }
         // (square one way is square the other)
         Ok(self.is_drawn_wall(k)?
             || self.distance_is_uniform(k, BoxSide::UMin, Continuity::Natural)?
