@@ -565,6 +565,7 @@ fn one_face(
     };
     let holed = face_p2::loops(b, f, false, None)?.len() != 1;
     let dom = face_p2::uv_domain(b, f)?;
+    eprintln!("PROBE one_face past {} holed {holed} dom {dom:?} natural {:?} free {} may {:?} measure all {} dist {distance}", surf.reaches_past_trims(), surf.natural_uv_domain_with_nurb(k), surf.is_free_or_extruded(), surf.may_grow_from_inside(k), measure == Measure::AllAlong);
     if !surf.reaches_past_trims() {
         // a face that is its surface's whole box, the edge all of one side of it, grows its
         // surface past that side where one parameter means one distance all along it (or the
@@ -573,6 +574,7 @@ fn one_face(
         // (a flat run-off is not the trim grown along the bending surface: it is refused with
         // its own reason, for the caller to build from the edge)
         let side = whole_box_side(k, b, f, &surf, &dom, holed, picked, how, distance)?;
+        eprintln!("PROBE side {side:?} uniform {:?}", side.as_ref().ok().map(|(g, d)| surf.extends_uniformly(k, d, *g, how, distance, as_a_geodesic(b))));
         // (`dom` from here on is the rectangle the face fills, which its box may only contain)
         let (grow, dom) = match side {
             Ok(s) => s,

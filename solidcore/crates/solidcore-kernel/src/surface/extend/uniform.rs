@@ -172,6 +172,7 @@ impl Extended {
             None
         };
         // each point of the new part is within the extension's own bound of its construction
+        eprintln!("PROBE uniform off {off:?} extension {:e} within {within:e} p {} q {}", self.extension, rows.p, rows.q);
         Ok(off.is_some_and(|off| off + 4.0 * self.extension <= within))
     }
 }

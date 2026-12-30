@@ -349,6 +349,7 @@ impl Surface {
             return Ok(false);
         }
         let form = crate::blend::fillet_section::station::as_b_spline(k, self)?;
+        eprintln!("PROBE drawn {:?}", form.as_ref().and_then(|f| f.gw_nurb()).map(|n| (n.is_rational(), n.p(), n.q())));
         Ok(form
             .as_ref()
             .and_then(|f| f.gw_nurb())
