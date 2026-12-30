@@ -197,7 +197,9 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
         };
         let first = match along {
             // (equal distances: either face is the first)
-            None => solidcore::topology::edge::faces(b, e, None)?.first().copied(),
+            None => solidcore::topology::edge::faces(b, e, None)?
+                .first()
+                .copied(),
             Some(along) => first_faces(k, b, order.as_ref(), &[e], along)?
                 .and_then(|faces| faces.first().copied()),
         };
@@ -213,7 +215,7 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
         let Some(curve) = found.curve.as_ref().filter(|_| !far.is_empty()) else {
             return Ok(Ok(None));
         };
-        let middle = curve.evaluate_point(k, found.interval.evaluate(0.5))?;
+        let middle = curve.evaluate_point(k, found.interval.mid())?;
         let between = between_twins(k, b, e, first, size)?;
         let expect = blend_expect(k, b, asked.contract)?.judged_by(asked.judge);
         Ok(Ok::<_, Error>(Some((
@@ -362,7 +364,7 @@ fn without(
             let Some(curve) = e.curve.as_ref() else {
                 continue;
             };
-            let at = curve.evaluate_point(k, e.interval.evaluate(0.5))?;
+            let at = curve.evaluate_point(k, e.interval.mid())?;
             if !planned.reach.holds(at, tol) {
                 return Ok(Ok(None));
             }
