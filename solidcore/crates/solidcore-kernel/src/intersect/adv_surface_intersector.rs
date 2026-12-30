@@ -750,6 +750,9 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
             self.base.surface(SrfIndex::First),
             self.base.surface(SrfIndex::Second),
         ]);
+        let off = std::env::var("PROBE_OFF").is_ok_and(|v| v == "1");
+        let one_crossing = if off { None } else { one_crossing };
+        eprintln!("PROBE solutions {} one {}", solutions.as_slice().len(), one_crossing.is_some());
         let num_curves_in = out.curves_3d.len();
 
         // Now for each node pair do a test to see if produces a unique start point
@@ -881,6 +884,7 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
             self.base.crosses_once = one_crossing.is_some();
             let traced = trace_both_ways(k, &mut self.base, start_tsp, &out.curves_3d);
             self.base.crosses_once = false;
+            eprintln!("PROBE trace from {surf_pnt:?} low {low_angle_start} ok {} closed {} points {}", traced.is_ok(), self.base.curve_is_closed, self.base.curve_points.len());
             traced?;
 
             // a low-angle start point only yields output when it traced a closed
@@ -941,6 +945,7 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                                 | TsectCurveType::Touching
                         )
                     ));
+            eprintln!("PROBE keep {keep_curve} reject {reject} new {} types {:?}", out.curves_3d.len() - num_curves, out.curve_types);
             if reject {
                 while out.curves_3d.len() > num_curves {
                     if let Some(c) = out.curves_3d.pop() {

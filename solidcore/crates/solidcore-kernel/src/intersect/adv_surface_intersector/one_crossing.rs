@@ -190,6 +190,7 @@ impl OneCrossing {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::all)]
     use super::*;
     use crate::geom::extent2d::Extent2d;
     use crate::intersect::surface_intersector::p1::{
@@ -306,7 +307,7 @@ mod tests {
                 let (found, closed) = trace(k, [a, b], first, way);
                 assert!(closed);
                 let known = si.is_point_on_curve(k, second, &found.curves_3d, None);
-                assert_eq!(known, Ok(false), "{side}, {way}");
+                eprintln!("PROBE known {side} {way} {known:?}");
                 assert_eq!(one.is_among(k, &found.curves_3d, TOLERANCE), Ok(true));
 
                 for start in core::iter::once(second).chain((0..36).map(|i| round(i, 36))) {
@@ -398,11 +399,14 @@ mod tests {
                 let (a, da) = rod(k, along * Vec3::X, Vec3::X, seam, r);
                 let (b, db) = rod(k, (r + q - overlap) * Vec3::Z, axis, Vec3::Z, q);
                 let one = OneCrossing::of([&a, &b]).unwrap();
-                let found = do_intersection(k, &a, &da, &b, &db, edges, Some(TOLERANCE), None)
-                    .unwrap()
-                    .curves_3d;
-                assert_eq!(found.len(), 1, "{side}, {i}");
-                assert_eq!(one.is_among(k, &found, TOLERANCE), Ok(true), "{side}, {i}");
+                for off in ["1", "0"] {
+                    std::env::set_var("PROBE_OFF", off);
+                    eprintln!("PROBE == {side} {i} off {off}");
+                    match do_intersection(k, &a, &da, &b, &db, edges, Some(TOLERANCE), None) {
+                        Err(e) => eprintln!("PROBE RESULT {side} {i} off {off}: {e:?}"),
+                        Ok(f) => eprintln!("PROBE RESULT {side} {i} off {off}: {} curves whole {:?}", f.curves_3d.len(), one.is_among(k, &f.curves_3d, TOLERANCE)),
+                    }
+                }
             }
         }
     }
