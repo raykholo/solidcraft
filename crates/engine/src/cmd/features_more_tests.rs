@@ -12787,9 +12787,31 @@ fn ruled_corner_cuts_and_their_mirrors_keep_their_pieces() {
     /// `d`, `r`, `R`, the first arc's start and the second's end.
     type Patch = (f64, f64, f64, [f64; 2], [f64; 2]);
     enum Tool {
-        Plane { origin: [f64; 3], x: [f64; 3], y: [f64; 3] },
-        Ball { centre: [f64; 3], radius: f64 },
+        Plane {
+            origin: [f64; 3],
+            x: [f64; 3],
+            y: [f64; 3],
+        },
+        Ball {
+            centre: [f64; 3],
+            radius: f64,
+        },
+        /// All on the side of the plane its normal x cross y points to, as one Combine: a slab on the
+        /// plane, then a ball and a box in what the slab took.
+        Slab {
+            origin: [f64; 3],
+            x: [f64; 3],
+            y: [f64; 3],
+        },
     }
+    /// The report's solid, and its plane: a point on it and two directions.
+    const REPORTED: Patch =
+        (9.429971751710266, 15.0, 20.922377621490103, [5.655778588019867, 13.89288193872301], [-12.92813395545119, 16.45020479404861]);
+    const PLANE: [[f64; 3]; 3] = [
+        [-3.4981622037409235, 16.45020479404861, 0.0],
+        [0.0, 0.5952940297081631, -0.8035079453209014],
+        [-0.8471754395399043, -0.42691442162123094, -0.31628760843918624],
+    ];
     struct Row {
         name: String,
         patch: Patch,
@@ -12847,6 +12869,22 @@ fn ruled_corner_cuts_and_their_mirrors_keep_their_pieces() {
                 step(&mut s, "solid.sphere", json!({"center": lies.of(centre), "radius": radius, "operation": "new", "body_name": "T"}))?;
                 step(&mut s, "solid.combine", json!({"operation": "cut", "target": "P", "tools": ["T"]}))?;
             }
+            Tool::Slab { origin, x, y } => {
+                let n = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+                let plane = json!({"origin": lies.of(origin), "x_dir": lies.of(x), "y_dir": lies.of(y)});
+                // (reflected, x cross y points the other way)
+                let deep = if matches!(lies, Lies::Mirrored) { -90 } else { 90 };
+                step(&mut s, "sketch.create", json!({"plane": plane, "name": "K"}))?;
+                step(&mut s, "sketch.rectangle.two_point", json!({"p0": [-80, -80], "p1": [80, 80]}))?;
+                step(&mut s, "sketch.finish", json!({}))?;
+                step(&mut s, "solid.extrude", json!({"sketch": "K", "distance": deep, "operation": "new", "body_name": "T1"}))?;
+                let within = lies.of(std::array::from_fn(|i| origin[i] + 3.0 * n[i]));
+                step(&mut s, "solid.sphere", json!({"center": within, "radius": 2, "operation": "new", "body_name": "T2"}))?;
+                let corner = within.map(|v| v - 0.5);
+                let block = json!({"corner": corner, "length": 1, "width": 1, "height": 1, "operation": "new", "body_name": "T3"});
+                step(&mut s, "solid.box", block)?;
+                step(&mut s, "solid.combine", json!({"operation": "cut", "target": "P", "tools": ["T1", "T2", "T3"]}))?;
+            }
         }
         let mut sizes = Vec::new();
         for b in &s.model.state().bodies {
@@ -12876,14 +12914,30 @@ fn ruled_corner_cuts_and_their_mirrors_keep_their_pieces() {
         },
         Row {
             name: "the report's solid".into(),
-            patch: (9.429971751710266, 15.0, 20.922377621490103, [5.655778588019867, 13.89288193872301], [-12.92813395545119, 16.45020479404861]),
+            patch: REPORTED,
             solid: true,
-            tool: Tool::Plane {
-                origin: [-3.4981622037409235, 16.45020479404861, 0.0],
-                x: [0.0, 0.5952940297081631, -0.8035079453209014],
-                y: [-0.8471754395399043, -0.42691442162123094, -0.31628760843918624],
-            },
+            tool: Tool::Plane { origin: PLANE[0], x: PLANE[1], y: PLANE[2] },
             want: vec![227.38, 14654.56],
+            near: 1.0,
+            crumb: 1e-6,
+        },
+        // the same plane as the side of a slab, on either side of it. The ball among the tools has the cuts
+        // made first and judged after; the slab's has none itself, and is to be held to the check too
+        Row {
+            name: "the report's solid less the larger side".into(),
+            patch: REPORTED,
+            solid: true,
+            tool: Tool::Slab { origin: PLANE[0], x: PLANE[1], y: PLANE[2].map(|v| -v) },
+            want: vec![227.38],
+            near: 1.0,
+            crumb: 1e-6,
+        },
+        Row {
+            name: "the report's solid less the smaller side".into(),
+            patch: REPORTED,
+            solid: true,
+            tool: Tool::Slab { origin: PLANE[0], x: PLANE[1], y: PLANE[2] },
+            want: vec![14654.56],
             near: 1.0,
             crumb: 1e-6,
         },

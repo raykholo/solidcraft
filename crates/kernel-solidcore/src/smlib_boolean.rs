@@ -164,13 +164,15 @@ mod smlib {
     /// each span at that corner fitted over its own length
     /// ([`solidcore_ops::session::settling_folds`], #38128).
     pub(crate) fn boolean(a: &Body, b: &Body, op: BoolOp) -> Result<Option<Body>> {
-        // (a cut that runs ahead is judged later, and made again here where that refuses it)
-        let ahead = || AHEAD.with(|h| h.borrow().is_some());
+        // (a cut left to be judged later is made again here where that refuses it; any other is
+        // judged now, one made ahead of others too, as not every one of those is left for later)
+        let left = || AHEAD.with(|h| h.borrow().as_ref().map_or(0, Vec::len));
+        let before = left();
         solidcore_ops::session::settling_folds(
             || boolean_every_way(a, b, op),
             |r| {
                 let made = r.as_ref().map(Option::as_ref);
-                (r.is_ok() && ahead()) || leaving_no_form(made.ok().flatten(), || passes(made, &[a, b]))
+                (r.is_ok() && left() > before) || leaving_no_form(made.ok().flatten(), || passes(made, &[a, b]))
             },
         )
     }
