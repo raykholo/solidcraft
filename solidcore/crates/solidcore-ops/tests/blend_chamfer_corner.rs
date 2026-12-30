@@ -5512,14 +5512,18 @@ fn a_chamfer_wider_than_the_side_beside_it_still_needs_valid_arguments() {
 /// arcs run tangent into the top face at `x = +-14`; at 8.5 and 9 they meet it at an angle, at
 /// `x = +-(14 - sqrt(15) / 2)` and `x = +-(14 - sqrt 7)`.
 fn round_sided_section(axis: f64) -> Vec<Curve> {
+    round_sided_section_between(axis, 8.0, 12.0)
+}
+
+/// The section of [`round_sided_section`] from the height `floor` to the height `top`.
+fn round_sided_section_between(axis: f64, floor: f64, top: f64) -> Vec<Curve> {
     use std::f64::consts::PI;
     let at = |x: f64, z: f64| [x, 0.0, z];
     let half = |z: f64| 14.0 - (16.0 - det::powi(z - axis, 2)).sqrt();
-    let (floor, top) = (half(8.0), half(12.0));
     // about +y from +x an angle leads to z = axis - 4 sin(angle)
     let (low, high) = (
-        det::asin((axis - 8.0) / 4.0),
-        det::asin((12.0 - axis) / 4.0),
+        det::asin((axis - floor) / 4.0),
+        det::asin((top - axis) / 4.0),
     );
     let arc = |x: f64, start: f64, end: f64| Curve::Arc {
         center: at(x, axis),
@@ -5531,9 +5535,9 @@ fn round_sided_section(axis: f64) -> Vec<Curve> {
     };
     let line = |start, end| Curve::Line { start, end };
     vec![
-        line(at(-floor, 8.0), at(floor, 8.0)),
+        line(at(-half(floor), floor), at(half(floor), floor)),
         arc(14.0, PI - low, PI + high),
-        line(at(top, 12.0), at(-top, 12.0)),
+        line(at(half(top), top), at(-half(top), top)),
         arc(-14.0, -high, low),
     ]
 }
@@ -5575,9 +5579,10 @@ fn along_the_end_wall_takes(axis: f64, d: f64, wide: impl Fn(f64) -> f64) -> f64
 }
 
 /// How many faces of `b` are planes, cylinders of radius 4, other cylinders, cones and anything
-/// else, by the record's label. A cylinder of radius 4 or a cone the kernel holds as one counts
-/// as that also where the record writes the face as its net: the record proves each label again
-/// on the face's net, and of two cones that mirror each other one may pass and the other not.
+/// else, by the record's label, which is what SolidCraft and an exported file name a face by. A
+/// cone the kernel holds as one counts as that also where the record writes the face as its net:
+/// the record proves each label again on the face's net, and of two cones that mirror each other
+/// one may pass and the other not. A cylinder gets no such help.
 fn face_kinds(b: &Body) -> [usize; 5] {
     use solidcore::surface::surface::SurfaceKind;
     use solidcore_record::brep::Surface;
@@ -5593,21 +5598,17 @@ fn face_kinds(b: &Body) -> [usize; 5] {
         kinds[kind] += 1;
     }
     let (_, brep) = kernel_copy(b);
-    let (mut walls, mut cones) = (0, 0);
+    let mut cones = 0;
     for &face in brep.face_list() {
         if let SurfaceKind::Cone(c) = brep.face(face).unwrap().surface.as_ref().unwrap().kind() {
             if !c.is_cylinder() {
                 cones += 1;
-            } else if (c.base_radius() - 4.0).abs() < 1e-9 {
-                walls += 1;
             }
         }
     }
-    for (kind, held) in [(1, walls), (3, cones)] {
-        let as_nets = held.saturating_sub(kinds[kind]);
-        kinds[kind] += as_nets;
-        kinds[4] -= as_nets;
-    }
+    let as_nets = cones.saturating_sub(kinds[3]).min(kinds[4]);
+    kinds[3] += as_nets;
+    kinds[4] -= as_nets;
     kinds
 }
 
@@ -5673,9 +5674,9 @@ fn a_pocket_s_round_sides_stay_cylinders_beside_a_blend_of_its_end_edge() {
 }
 
 /// A groove with a round bottom, of radius 4 about the line x = 0, z = 9 in the same block, from
-/// its front to `y = 20`. The wall starts and ends on the top, so the band's rail on the top lies
-/// at the height of the wall's far ruling: that wall is continued past every side, as ever, and
-/// the blend of the end wall's top edge takes what it did.
+/// its front to `y = 20`. The wall starts and ends on the top, and both ends of the blend of the
+/// end wall's top edge are on it. It stays the cylinder it was, continued along its straight lines
+/// for both.
 ///
 /// At the depth `q` the groove is `2 sqrt(16 - (3 - q)^2) = 2 sqrt(7 + 6 q - q^2)` wide, and so is
 /// the band, between the groove's cylinder carried on past the end wall.
@@ -5719,12 +5720,68 @@ fn a_blend_of_a_round_groove_s_end_edge_ends_on_the_groove() {
         let b = solidcore_ops::boolean::boolean(block, tool, solidcore_ops::BooleanOp::Subtract)
             .unwrap()
             .unwrap();
+        let mut kinds = face_kinds(&b);
+        assert!(kinds[1] > 0 && kinds[2..] == [0, 0, 0], "{kinds:?}, before");
         let before = b.volume(1e-12).unwrap();
         let e = edge_at(&b, [0.0, 20.0, 12.0]);
         blend(&b, kind, &[e], &[1.0], &[], Corners::Filled)
             .unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+        // the band is one more plane, or the round's own cylinder
+        kinds[if matches!(kind, Blend::Chamfer) { 0 } else { 2 }] += 1;
+        assert_eq!(face_kinds(&b), kinds, "{kind:?}");
         let taken = before - b.volume(1e-12).unwrap();
         assert!((taken - want).abs() < 1e-4, "{kind:?}: {taken} vs {want}");
+        let report = b.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{kind:?}: {report}");
+    }
+}
+
+/// A concave edge: a ridge 3 high on the same block, from `y = 5` to `y = 20`, whose sides are
+/// hollow, arcs of radius 4 about (+-14, 13), and rise from the block's top at an angle. The foot
+/// of its end wall is chamfered or rounded 1, which adds the band outside the wall. The sides stay
+/// the cylinders they were.
+///
+/// At the height `q` over the top the band is `wide(q)` wide, as a pocket's is at the depth `q`,
+/// and `2 (14 - sqrt(16 - (q - 1)^2))` long between the sides' cylinders.
+#[test]
+fn a_ridge_s_hollow_sides_stay_cylinders_beside_a_blend_of_its_end_wall_s_foot() {
+    all_fixes();
+    let flat = |q: f64| 1.0 - q;
+    let round = |q: f64| 1.0 - (q * (2.0 - q)).max(0.0).sqrt();
+    let gives = |wide: &dyn Fn(f64) -> f64| {
+        let slice = |u: f64| {
+            let q = u * u;
+            let root = (16.0 - (q - 1.0) * (q - 1.0)).sqrt();
+            2.0 * u * wide(q) * 2.0 * (14.0 - root)
+        };
+        simpson(slice, 0.0, 1.0)
+    };
+    for (kind, kinds, want) in [
+        (Blend::Chamfer, [10, 2, 0, 0, 0], gives(&flat)),
+        (Blend::Round, [9, 2, 1, 0, 0], gives(&round)),
+    ] {
+        let block = make_box([-40.0, 0.0, 0.0], [80.0, 30.0, 12.0]).unwrap();
+        let section = round_sided_section_between(13.0, 12.0, 15.0);
+        let (along, corner) = ([0.0, 1.0, 0.0], DraftCorner::Curvature);
+        let ridge = extrude(&section, along, 15.0, 0.0, corner, true).unwrap();
+        let shift = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 5.0, 0.0, 1.0],
+        ];
+        ridge.transform(&shift).unwrap();
+        let b = solidcore_ops::boolean::boolean(block, ridge, solidcore_ops::BooleanOp::Union)
+            .unwrap()
+            .unwrap();
+        assert_eq!(face_kinds(&b), [9, 2, 0, 0, 0], "before");
+        let before = b.volume(1e-12).unwrap();
+        let e = edge_at(&b, [0.0, 20.0, 12.0]);
+        blend(&b, kind, &[e], &[1.0], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+        assert_eq!(face_kinds(&b), kinds, "{kind:?}");
+        let given = b.volume(1e-12).unwrap() - before;
+        assert!((given - want).abs() < 1e-4, "{kind:?}: {given} vs {want}");
         let report = b.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{kind:?}: {report}");
     }
@@ -5752,12 +5809,12 @@ fn a_closed_pocket_s_round_sides_stay_cylinders_between_two_unequal_chamfers() {
 }
 
 /// A pocket as in [`round_sided_pocket`] whose front end, at `y = 5` in the middle, is a wall round
-/// the upright axis at (0, 55), of radius 50, so its top edge is an arc. The round sides run
-/// tangent into the top there as well.
-fn round_ended_pocket() -> Body {
+/// the upright axis at (0, 55), of radius 50, so its top edge is an arc. The round sides meet the
+/// top there as `axis` says ([`round_sided_section`]).
+fn round_ended_pocket(axis: f64) -> Body {
     let block = make_box([-40.0, 0.0, 0.0], [80.0, 30.0, 12.0]).unwrap();
     let (along, corner) = ([0.0, 1.0, 0.0], DraftCorner::Curvature);
-    let long = extrude(&round_sided_section(8.0), along, 20.0, 0.0, corner, true).unwrap();
+    let long = extrude(&round_sided_section(axis), along, 20.0, 0.0, corner, true).unwrap();
     let round = solidcore_ops::make_cylinder([0.0, 55.0, -1.0], 50.0, 14.0).unwrap();
     let tool = solidcore_ops::boolean::boolean(long, round, solidcore_ops::BooleanOp::Intersect)
         .unwrap()
@@ -5768,21 +5825,24 @@ fn round_ended_pocket() -> Body {
 }
 
 /// What a blend of size `d` along the round end of [`round_ended_pocket`] takes. At the depth `q`
-/// it reaches `wide(q)` past the wall's radius, between the round sides, `w = 14 - sqrt(8 q - q^2)`
-/// either way. The part of a disc of radius `r` within `w` of a diameter, on one side of the
+/// it reaches `wide(q)` past the wall's radius, between the round sides,
+/// `w = 14 - sqrt(16 - (12 - q - axis)^2)` either way. The part of a disc of radius `r` within `w` of a diameter, on one side of the
 /// centre, is `w sqrt(r^2 - w^2) + r^2 asin(w / r)`.
-fn along_the_round_end_takes(d: f64, wide: impl Fn(f64) -> f64) -> f64 {
+fn along_the_round_end_takes(axis: f64, d: f64, wide: impl Fn(f64) -> f64) -> f64 {
     let strip = |r: f64, w: f64| w * (r * r - w * w).sqrt() + r * r * det::asin(w / r);
     let slice = |u: f64| {
         let q = u * u;
-        let w = 14.0 - u * (8.0 - q).sqrt();
+        // the root as in `along_the_end_wall_takes`
+        let h = 12.0 - axis;
+        let w = 14.0 - (16.0 - h * h + q * (2.0 * h - q)).max(0.0).sqrt();
         2.0 * u * (strip(50.0 + wide(q), w) - strip(50.0, w))
     };
     simpson(slice, 0.0, d.sqrt())
 }
 
 /// The top edge of a pocket's rounded end wall, an arc, chamfered or rounded 1: the band is a cone
-/// or a torus, and the two round sides it ends on stay the cylinders they were.
+/// or a torus, and the two round sides it ends on stay the cylinders they were, tangent to the top
+/// (arcs about 8) or at an angle to it (about 9).
 #[test]
 fn a_pocket_s_round_sides_stay_cylinders_beside_a_blend_of_its_rounded_end() {
     all_fixes();
@@ -5790,22 +5850,18 @@ fn a_pocket_s_round_sides_stay_cylinders_beside_a_blend_of_its_rounded_end() {
         solidcore_ops::affine::rotation([3.0, -2.0, 5.0], [1.0, 2.0, -0.5], 0.7_f64).unwrap();
     let flat = |q: f64| 1.0 - q;
     let round = |q: f64| 1.0 - (q * (2.0 - q)).max(0.0).sqrt();
-    for (kind, kinds, want) in [
-        (
-            Blend::Chamfer,
-            [8, 2, 1, 1, 0],
-            along_the_round_end_takes(1.0, flat),
-        ),
-        // the torus is counted among the others
-        (
-            Blend::Round,
-            [8, 2, 1, 0, 1],
-            along_the_round_end_takes(1.0, round),
-        ),
+    // the torus is counted among the others
+    let (cone, torus) = ([8, 2, 1, 1, 0], [8, 2, 1, 0, 1]);
+    let takes = |axis: f64, wide: &dyn Fn(f64) -> f64| along_the_round_end_takes(axis, 1.0, wide);
+    for (axis, kind, kinds, want) in [
+        (8.0, Blend::Chamfer, cone, takes(8.0, &flat)),
+        (8.0, Blend::Round, torus, takes(8.0, &round)),
+        (9.0, Blend::Chamfer, cone, takes(9.0, &flat)),
+        (9.0, Blend::Round, torus, takes(9.0, &round)),
     ] {
         for turned in [false, true] {
-            let what = format!("{kind:?}, turned {turned}");
-            let b = round_ended_pocket();
+            let what = format!("arcs about {axis}, {kind:?}, turned {turned}");
+            let b = round_ended_pocket(axis);
             let mut p = [0.0, 5.0, 12.0];
             if turned {
                 b.transform(&turn).unwrap();
@@ -5831,7 +5887,7 @@ fn a_pocket_s_round_sides_stay_cylinders_beside_a_blend_of_its_rounded_end() {
 fn a_pocket_s_round_sides_stay_cylinders_between_a_straight_and_a_rounded_end() {
     all_fixes();
     for [arc, straight] in [[1.0, 2.0], [2.0, 1.0]] {
-        let b = round_ended_pocket();
+        let b = round_ended_pocket(8.0);
         let before = b.volume(1e-12).unwrap();
         let e = [[0.0, 5.0, 12.0], [0.0, 20.0, 12.0]].map(|p| edge_at(&b, p));
         blend(
@@ -5844,7 +5900,7 @@ fn a_pocket_s_round_sides_stay_cylinders_between_a_straight_and_a_rounded_end() 
         )
         .unwrap();
         assert_eq!(face_kinds(&b), [9, 2, 1, 1, 0], "{arc} and {straight}");
-        let want = along_the_round_end_takes(arc, |q| arc - q)
+        let want = along_the_round_end_takes(8.0, arc, |q| arc - q)
             + along_the_end_wall_takes(8.0, straight, |q| straight - q);
         let taken = before - b.volume(1e-12).unwrap();
         assert!(
