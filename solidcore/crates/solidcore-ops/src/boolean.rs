@@ -799,7 +799,7 @@ impl Hairpin {
     /// Whether `result` has material at the points between the walls where `op` of the operands
     /// has. A point within a zone tolerance of a boundary of any of the three tells nothing: there
     /// the walls are nearer than that, and either answer is within the tolerance. `false` where
-    /// `result` cannot be asked.
+    /// `result` or an operand cannot be asked.
     fn right_between(&self, k: &Kernel, result: &Brep, op: BooleanOp) -> bool {
         let zone = |b: &Brep| brep_zone_tol_3d(k, b, SmallTopoType::NormalSize);
         let tolerance = zone(&self.a).max(zone(&self.b));
@@ -821,7 +821,17 @@ impl Hairpin {
                 }),
             ) = (a, b)
             else {
-                return true;
+                // (a point that cannot be told of an operand is not taken for right)
+                return [a, b].iter().all(|found| {
+                    matches!(
+                        found,
+                        Ok(Located::OnBoundary
+                            | Located::InRegion {
+                                material: Some(_),
+                                ..
+                            })
+                    )
+                });
             };
             let want = match op {
                 BooleanOp::Union => *a || *b,

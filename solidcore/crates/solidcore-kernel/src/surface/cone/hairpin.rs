@@ -19,7 +19,8 @@
 //!
 //! and beside the hairpin the root of least size is the crossing: one height for every angle, smooth
 //! through the tip ([`Crossing::at`]). [`hairpin_crossing`] fits a cubic to it that keeps its
-//! points and tangents, and holds that to a hundredth of the tolerance.
+//! points and tangents, and holds that to a hundredth of the tolerance: off the two walls by a bound
+//! over every whole span ([`Crossing::off_walls`]), off the crossing itself where each span is read.
 //!
 //! No recursion.
 
@@ -33,7 +34,7 @@ use crate::kernel::Kernel;
 use crate::math::{det, max2, min2, EFF_ZERO, EFF_ZERO_PARAM, PI};
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::crv_basic::Curve as NlCurve;
-use crate::nurbs::math::{CPoint, NOW};
+use crate::nurbs::math::{gamma, CPoint, NOW};
 use crate::surface::surf_of_revolution::p3::Revolved;
 use crate::surface::surface::p2::{SurfaceIntersection, TsectCurveType};
 
@@ -118,11 +119,44 @@ impl Crossing {
         })
     }
 
-    /// How far `point` is off the farther of the two walls.
-    fn off_walls(&self, point: Point3) -> f64 {
+    /// How far the cubic with the Bézier points `controls` is off the farther of the two walls, at
+    /// most, all along it: rounding included.
+    ///
+    /// With `q_i` the way from a wall's axis to a control point, square to the axis, the square of
+    /// the cubic's distance from the axis less the wall's radius squared is a polynomial of degree 6
+    /// with the Bernstein coefficients
+    ///
+    /// ```text
+    /// c_k = sum over i + j = k of C(3, i) C(3, j) / C(6, k) q_i . q_j - r²
+    /// ```
+    ///
+    /// and nowhere farther from 0 than the greatest of them. It is the cubic's distance from the
+    /// wall times a factor of `r` at least.
+    fn off_walls(&self, controls: [Point3; 4]) -> f64 {
         let off = |origin: Point3, axis: Vec3, radius: f64| {
-            let from = point - origin;
-            ((from - from.dot(axis) * axis).length() - radius).abs()
+            let (mut widest, mut farthest) = (radius, radius);
+            let ways = controls.map(|p| {
+                let from = p - origin;
+                let way = from - from.dot(axis) * axis;
+                widest = max2(widest, way.length());
+                farthest = max2(farthest, from.length());
+                way
+            });
+            let [first, second, third, last] = ways;
+            let squares = [
+                first.dot(first),
+                first.dot(second),
+                (2.0 * first.dot(third) + 3.0 * second.dot(second)) / 5.0,
+                (first.dot(last) + 9.0 * second.dot(third)) / 10.0,
+                (2.0 * second.dot(last) + 3.0 * third.dot(third)) / 5.0,
+                third.dot(last),
+                last.dot(last),
+            ];
+            let most = squares.iter().fold(0.0, |most, square| {
+                max2(most, (square - radius * radius).abs())
+            });
+            // (each way is rounded by the length it was read from, and enters twice)
+            (most + gamma(48) * widest * farthest) / radius
         };
         max2(
             off(self.origin, self.axis, self.radius),
@@ -146,8 +180,9 @@ impl Crossing {
     }
 
     /// The crossing between the angles `from` and `to` as a cubic B-spline through its points with
-    /// its tangents, and how far that is off the walls; `None` where [`MOST_SPANS`] spans stray
-    /// farther than `share` from the crossing. Its parameter runs evenly with the angle, over about
+    /// its tangents, and how far that is off the walls at most ([`Self::off_walls`]); `None` where
+    /// [`MOST_SPANS`] spans may be farther than `share` off them, or stray farther than that from
+    /// the crossing where they are read. Its parameter runs evenly with the angle, over about
     /// the curve's length.
     fn fitted(&self, from: f64, to: f64, share: f64) -> Result<Option<(BSplineCurve, f64)>> {
         let mut spans = 4_u32;
@@ -166,7 +201,7 @@ impl Crossing {
                 met.push(here);
             }
             let (strays, off) = self.strays(&met, from, step);
-            if strays <= share {
+            if max2(strays, off) <= share {
                 return Ok(cubic_through(&met, step)?.map(|curve| (curve, off)));
             }
             spans *= 2;
@@ -175,8 +210,8 @@ impl Crossing {
     }
 
     /// How far the cubics between neighbours of `met`, `step` apart from the angle `from` on, stray
-    /// from the crossing and from the walls, read at the quarters of each. Infinite where the
-    /// crossing cannot be read.
+    /// from the crossing, read at the quarters of each, and how far they are off the walls at most,
+    /// all along them. Infinite where the crossing cannot be read.
     fn strays(&self, met: &[Met], from: f64, step: f64) -> (f64, f64) {
         let (mut strays, mut off) = (0.0, 0.0);
         let mut start = from;
@@ -191,8 +226,17 @@ impl Crossing {
                     return (f64::INFINITY, f64::INFINITY);
                 };
                 strays = max2(strays, point.distance(there.point));
-                off = max2(off, self.off_walls(point));
             }
+            let arm = step / 3.0;
+            off = max2(
+                off,
+                self.off_walls([
+                    a.point,
+                    a.point + arm * a.along,
+                    b.point - arm * b.along,
+                    b.point,
+                ]),
+            );
             start += step;
         }
         (strays, off)
@@ -596,7 +640,8 @@ mod tests {
                         for j in 0..=400_u32 {
                             let t = over.evaluate(f64::from(j) / 400.0);
                             let p = curve.evaluate_point(&k, t).unwrap();
-                            assert!(pair.off(p) < FIT_SHARE * TOL, "{at}: {p:?}");
+                            // (what is reported bounds the whole curve, not only where it was read)
+                            assert!(pair.off(p) <= *off, "{at}: {p:?} is farther than {off}");
                             top = top.max(p.z);
                             if j == 0 || j == 400 {
                                 ends.push(p);
