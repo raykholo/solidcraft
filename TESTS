@@ -1,0 +1,12 @@
+solidcraft-doc amalgam
+solidcraft-doc feature_walk
+solidcraft-doc clipboard
+solidcraft-doc joints
+solidcraft-engine amalgam
+solidcraft-engine every_body_key
+solidcraft-engine schemas_and_the_key_check_agree
+solidcraft-engine every_command_has_input_and_output_schemas
+solidcraft-engine component_clone
+solidcraft-engine internal_relationships
+solidcraft-ui-egui dialogs_frame
+solidcraft-ui-egui registration
