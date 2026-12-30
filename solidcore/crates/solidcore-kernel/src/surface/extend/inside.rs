@@ -21,7 +21,7 @@ use crate::curve::curve::Curve;
 use crate::error::Result;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::vector2d::Point2;
-use crate::geom::vector3d::Vec3;
+use crate::geom::vector3d::{Point3, Vec3};
 use crate::kernel::Kernel;
 use crate::nurbs::b_spline_surface::{IsoCurveOptions, SurfParamType};
 use crate::surface::side::BoxSide;
@@ -38,6 +38,12 @@ pub struct GrownInside {
     /// The extension of the source, where the distance runs past its end.
     pub past: Option<Extended>,
 }
+
+/// The most steps [`Surface::side_through`] takes to a point's parameters: each squares how far off
+/// the last was, so a start within the surface's own bend of the point needs four or five.
+const FOOT_STEPS: usize = 16;
+/// The last step's length (mm) that ends it: the next would be its square.
+const FOOT_STOP: f64 = 1e-9;
 
 /// `answer`, or none for a failure that is not a stop asked for: here a question that has no
 /// answer leaves the face to the way that asks fewer.
@@ -61,6 +67,60 @@ impl Surface {
             return Ok(None);
         }
         trims.intersect(&own).map(Some)
+    }
+
+    /// `rect` with its side `side` moved to run through `on`, a point of the surface beside that
+    /// side's middle: the side's parameter is the point's own, found by Newton's steps from the
+    /// middle. `None` where they do not settle, or the rectangle would be left with no width.
+    ///
+    /// The box of a face's trims is the box of curves fitted to its edges in the parameters, and
+    /// of their control points: where an edge was cut on a wall turned out of the axes, it
+    /// reaches past the edge by what the fit left. The edge itself says where it is.
+    ///
+    /// # Errors
+    ///
+    /// Those of reading the surface's box, and a stop asked for.
+    pub fn side_through(
+        &self,
+        k: &Kernel,
+        rect: &Extent2d,
+        side: BoxSide,
+        on: Point3,
+    ) -> Result<Option<Extent2d>> {
+        let natural = self.natural_uv_domain_with_nurb(k)?;
+        let mut at = natural.clamp_point(side.point(rect, 0.5));
+        let mut settled = false;
+        for _ in 0..FOOT_STEPS {
+            let (u_left, v_left) = (at.x >= natural.max().x, at.y >= natural.max().y);
+            let ways = self.evaluate_1st_derivatives(k, at, u_left, v_left);
+            let Some((p, du, dv)) = answered(ways)? else {
+                return Ok(None);
+            };
+            let off = on - p;
+            let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
+            let (ou, ov) = (off.dot(du), off.dot(dv));
+            let area = uu * vv - uv * uv;
+            if !(area.is_finite() && area > 0.0) {
+                return Ok(None);
+            }
+            let next = natural.clamp_point(Point2::new(
+                at.x + (vv * ou - uv * ov) / area,
+                at.y + (uu * ov - uv * ou) / area,
+            ));
+            let moved = (du * (next.x - at.x) + dv * (next.y - at.y)).length();
+            at = next;
+            if moved <= FOOT_STOP {
+                settled = true;
+                break;
+            }
+        }
+        if !settled {
+            return Ok(None);
+        }
+        let to = if side.is_u() { at.x } else { at.y };
+        let moved = side.extended_box(rect, &Extent2d::from_bounds(to, to, to, to));
+        let (lo, hi) = (moved.min(), moved.max());
+        Ok((lo.x < hi.x && lo.y < hi.y).then_some(moved))
     }
 
     /// Whether [`Surface::grown_from_inside`] can hold for some rectangle, told from the surface

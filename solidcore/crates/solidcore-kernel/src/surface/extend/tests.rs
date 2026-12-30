@@ -5144,3 +5144,53 @@ fn distance_is_uniform_on_every_kind_and_side() {
     );
     assert!(!uniform(&off, BoxSide::UMax, Continuity::Natural));
 }
+
+/// A side of a rectangle put on the point an edge has beside it. The wall is the cubic of control
+/// points (0, -80), (250, 260), (350, -330), (600, -40), 300 high at a millimetre a unit of v, tilted
+/// 3-4-5 about x. At u = 1/2 the curve is at the sum of 1, 3, 3 and 1 eighths of them,
+/// (300, -41.25), and at u = 1/4 at that of 27, 27, 9 and 1 sixty-fourths, (164.0625, 28.90625). So
+/// the side v = 150.00001 or 140, put through the point 150 up at u = 1/2, is v = 150, and the side
+/// u = 0.3, put through the one at u = 1/4, is u = 0.25; the other sides stay.
+#[test]
+fn a_side_is_put_through_the_point_beside_it() {
+    let kk = k();
+    let place = |x: f64, y: f64, z: f64| [x, 0.6 * y - 0.8 * z, 0.8 * y + 0.6 * z, 1.0];
+    let row = |x: f64, y: f64| vec![place(x, y, 0.0), place(x, y, 300.0)];
+    let wall = spline(
+        &[
+            row(0.0, -80.0),
+            row(250.0, 260.0),
+            row(350.0, -330.0),
+            row(600.0, -40.0),
+        ],
+        3,
+        1,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        &[0.0, 0.0, 300.0, 300.0],
+        false,
+    );
+    let on = |x: f64, y: f64, z: f64| {
+        let [x, y, z, _] = place(x, y, z);
+        Vec3::new(x, y, z)
+    };
+    let put = |rect: [f64; 4], side: BoxSide, p: Vec3, want: [f64; 4]| {
+        let of = |[a, b, c, d]: [f64; 4]| Extent2d::from_bounds(a, b, c, d);
+        let made = wall.side_through(&kk, &of(rect), side, p).unwrap();
+        let made = made.unwrap_or_else(|| panic!("{rect:?}: no side"));
+        assert!(made.are_equal(&of(want), 1e-9), "{rect:?}: {made:?}");
+    };
+    for top in [150.00001, 140.0] {
+        put(
+            [0.0, 0.0, 1.0, top],
+            BoxSide::VMax,
+            on(300.0, -41.25, 150.0),
+            [0.0, 0.0, 1.0, 150.0],
+        );
+    }
+    put(
+        [0.0, 0.0, 0.3, 150.0],
+        BoxSide::UMax,
+        on(164.0625, 28.90625, 75.0),
+        [0.0, 0.0, 0.25, 150.0],
+    );
+}
