@@ -220,10 +220,13 @@ fn moved_as_one(
     }
     let editing = b.editing_enabled();
     b.set_editing_enabled(true);
+    let since = std::time::Instant::now();
     let kept = whole_turns_again(k, b, &supports).and_then(|mut told| {
+        eprintln!("PROBE whole turns again: {:?}", since.elapsed());
         told.extend(keep_analytic(k, b, &supports)?);
         Ok(told)
     });
+    eprintln!("PROBE cylinders again, with those: {:?}", since.elapsed());
     b.set_editing_enabled(editing);
     let told = kept?;
     b.refresh_cached_topology();
@@ -239,17 +242,26 @@ fn moved_as_one(
 /// Those of [`slide_out_with_fillets`].
 fn slid(k: &mut Kernel, b: &mut Brep, moving: &[FaceId], along: Vec3, reach: f64) -> Result<bool> {
     let tol = b.tolerance();
-    if !(clear(k, b, moving, along, reach, &[], &[])?
-        || clear_in_its_own_frame(k, b, moving, &BTreeSet::new(), along, reach, None)?)
-    {
+    let since = std::time::Instant::now();
+    let is_clear = clear(k, b, moving, along, reach, &[], &[])?;
+    eprintln!("PROBE clear: {is_clear} {:?}", since.elapsed());
+    let since = std::time::Instant::now();
+    if !(is_clear || clear_in_its_own_frame(k, b, moving, &BTreeSet::new(), along, reach, None)?) {
+        eprintln!("PROBE clear in its own frame: false {:?}", since.elapsed());
         return Ok(false);
     }
-    let Some(slide) = planned(k, b, moving, along, reach, tol)? else {
+    eprintln!("PROBE clear in its own frame, if asked: {:?}", since.elapsed());
+    let since = std::time::Instant::now();
+    let plan = planned(k, b, moving, along, reach, tol)?;
+    eprintln!("PROBE planned: {} {:?}", plan.is_some(), since.elapsed());
+    let Some(slide) = plan else {
         return Ok(false);
     };
     let editing = b.editing_enabled();
     b.set_editing_enabled(true);
+    let since = std::time::Instant::now();
     let made = apply(k, b, slide);
+    eprintln!("PROBE applied: {:?}", since.elapsed());
     b.set_editing_enabled(editing);
     made?;
     Ok(true)

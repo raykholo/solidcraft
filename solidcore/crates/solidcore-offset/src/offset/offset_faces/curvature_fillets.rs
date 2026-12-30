@@ -95,6 +95,7 @@ pub(super) fn curvature_fillets(
     along: Vec3,
     reach: f64,
 ) -> Result<Vec<(FaceId, f64)>> {
+    let since = std::time::Instant::now();
     let mut found: Vec<(FaceId, f64)> = Vec::new();
     for e in face_edges(b, picked)? {
         k.check_cancelled(OP)?;
@@ -113,6 +114,7 @@ pub(super) fn curvature_fillets(
             Ok(None) | Err(_) => {}
         }
     }
+    eprintln!("PROBE curvature fillets beside: {found:?} {:?}", since.elapsed());
     Ok(found)
 }
 
@@ -247,7 +249,10 @@ fn bends_as_beside(
     for face in [f, beside] {
         let _ = edge::uv_trim_curve_of_surface(k, b, e, Some(face))?;
     }
-    if let Some(proved) = bends_as_support(k, b, e, f, support, ALIKE, ALIKE / size)? {
+    let since = std::time::Instant::now();
+    let rows = bends_as_support(k, b, e, f, support, ALIKE, ALIKE / size);
+    eprintln!("PROBE proof from the rows, edge {e:?}: {rows:?} {:?}", since.elapsed());
+    if let Some(proved) = rows? {
         return Ok(proved);
     }
     if !straight {
@@ -259,5 +264,9 @@ fn bends_as_beside(
     // `ALIKE length / size` that is a jump of `ALIKE / size`, and at a smaller share a smaller one.
     let length = crate::mass::integrator::properties::edge_length(k, b, e, 1e-6)?;
     let jump = (ALIKE * length / size).min(MOST_ALIKE);
-    Ok(g2_all_along(k, b, e, ALIKE, jump)? == Some(G2::Continuous))
+    eprintln!("PROBE proof for any two faces, edge {e:?}: starts (the slow one)");
+    let since = std::time::Instant::now();
+    let any = g2_all_along(k, b, e, ALIKE, jump);
+    eprintln!("PROBE proof for any two faces, edge {e:?}: {any:?} {:?}", since.elapsed());
+    Ok(any? == Some(G2::Continuous))
 }

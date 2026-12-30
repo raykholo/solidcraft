@@ -1583,6 +1583,7 @@ fn transform_face_once(
                 ],
             };
             for way in ways {
+                let since = std::time::Instant::now();
                 let onto = &moved.surface;
                 let made = match way {
                     FlatMove::Refilleted => {
@@ -1602,6 +1603,13 @@ fn transform_face_once(
                         moved_trimming(k, b, picked, onto, contract, expect, kept)
                     }
                 };
+                let name = match way {
+                    FlatMove::Refilleted => "round fillets put back",
+                    FlatMove::SlidOut => "round fillets slid",
+                    FlatMove::Slid => "curvature fillets slid",
+                    FlatMove::Trimming => "by itself",
+                };
+                eprintln!("PROBE way, {name}: {made:?} {:?}", since.elapsed());
                 match made {
                     Ok(Ok(false)) => {}
                     Ok(stop) => return Ok(stop),
@@ -1826,10 +1834,12 @@ fn settled(
     kept: &mut Proof,
 ) -> solidcore::Result<Result<bool>> {
     let moved = std::mem::take(b);
+    let since = std::time::Instant::now();
     let made = match contract {
         Contract::Proved => replace_keeping(k, b, moved, expect, kept)?,
         Contract::Closed => replace_closed(k, b, moved, expect)?,
     };
+    eprintln!("PROBE result's check: {} {:?}", made.is_ok(), since.elapsed());
     Ok(match made {
         Ok(()) => Ok(true),
         Err(e) => ring_failed(e).map_or(Ok(false), Err),
