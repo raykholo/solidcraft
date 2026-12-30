@@ -90,6 +90,25 @@ fn stretch_rails_whose_guided_points_pass_apart_stay_refused() {
             vec![Vec3::new(mirror * 17.9, 35.0, 0.0), Vec3::new(-mirror * 26.35, 20.0, 200.0)],
             vec![Vec3::new(-mirror * 1.9, 35.0, 0.0), Vec3::new(-mirror * 15.15, 37.5, 200.0)],
         ];
+        let turned: Vec<_> = [
+            [p(-25.0, 35.0), p(30.0, 35.0), p(50.0, -35.0), p(-50.0, -35.0)],
+            [p(-20.1, 37.5), p(34.9, 37.5), p(54.9, -32.5), p(-45.1, -32.5)],
+        ]
+        .iter()
+        .zip([0.0, 200.0])
+        .map(|(c, z)| (at(z), Loop2::polygon(c)))
+        .collect();
+        for (way, s) in [("as drawn", &sections[..]), ("turned", &turned[..])] {
+            for swap in [false, true] {
+                let mut r = rails.to_vec();
+                if swap {
+                    r.reverse();
+                }
+                let (made, _) = crate::validating(crate::Validation::EachStep, || loft_with_rails(s, &r, RailFit::Stretch));
+                let said = made.as_ref().map(|b| (volume(b), b.face_count(), format!("{:?}", b.validity()))).map_err(|e| format!("{e:?}"));
+                eprintln!("PROBE mirror {mirror} {way} swap {swap}: {said:?}");
+            }
+        }
         for fit in [RailFit::Scale, RailFit::Stretch] {
             // checked as a feature's result is at its end
             let (made, _) = crate::validating(crate::Validation::EachStep, || loft_with_rails(&sections, &rails, fit));
