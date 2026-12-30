@@ -11,6 +11,7 @@
 //! - [`transform_face`]: one support moved rigidly, its neighbours retrimmed on their own
 //!   supports, without rebuilding tangent blends.
 //! - [`thicken`]: a sheet thickened to one side, or half each way.
+//!   [`wall_leaves_the_rim`] says whether its wall has a corner cut off at the end of a fold.
 //! - [`offset_sheet`]: every face of a sheet moved onto its surface's offset
 //!   (`SmApiOffsetBrepFull`).
 //! - [`offset_sheet_joined`]: a sheet's faces moved as one sheet, extended or trimmed to meet
@@ -85,7 +86,7 @@ use crate::body::{finish_closed, finish_proved, finish_under, Body, Contract, Ex
 use crate::error::status as kernel_status;
 use crate::measure::{locate_points, Located};
 use crate::order::{self, Order};
-use crate::session::{read_body, with_body, with_body_proof};
+use crate::session::{read_body, run_on, with_body, with_body_proof};
 use crate::trim::{cut_edges, KernelCutAt};
 use crate::{EdgeCloses, Error, OffsetRefusal, RecordEntity, Result, Unsoundness};
 
@@ -2475,6 +2476,122 @@ fn thicken_back_from_moved(
         Err(e) if e.is_cancelled() => Err(e),
         Err(_) => Ok(false),
     }
+}
+
+/// Whether the one-sided `wall` thickened from `sheet` has left the sheet's rim at the end of a
+/// fold: a rim edge there that no edge of the wall runs along.
+///
+/// A one-sided wall stands on the whole sheet, so each rim edge is an edge of it. Where two faces
+/// meet at an angle and their rims slant against the fold, their side walls end at two points of
+/// the moved fold, and a flat triangle from those points to the rim's corner closes the wall. The
+/// wall built back from the moved sheet (`thicken_back_from_moved`) has a side wall square to one
+/// of the faces on the short edge between the two points instead. That one cuts the corner off:
+/// the rim starts where it stands, and the wall is a closed solid without the piece between it and
+/// the triangle.
+///
+/// `false` where the wall has no vertex at the rim's corner: nothing is shown there.
+///
+/// # Errors
+/// [`Error::Argument`] for one body given as both; [`Error::Cancelled`]; the kernel's, for an edge
+/// that cannot be read.
+pub fn wall_leaves_the_rim(sheet: &Body, wall: &Body) -> Result<bool> {
+    if std::ptr::eq(sheet, wall) {
+        return Err(Error::Argument);
+    }
+    run_on(
+        "wall_leaves_the_rim",
+        &[("sheet", sheet), ("wall", wall)],
+        |k| {
+            let (sheet, wall) = Body::lock_pair(sheet, wall);
+            leaves_the_rim(k, &sheet, &wall)
+        },
+    )
+}
+
+/// [`wall_leaves_the_rim`] of the kernel's bodies.
+fn leaves_the_rim(k: &Kernel, sheet: &Brep, wall: &Brep) -> solidcore::Result<bool> {
+    use solidcore::topology::{edgeuse::p1::edge_is_lamina, vertex};
+    let bodies = sheet.tolerance().max(wall.tolerance());
+    for &corner in sheet.vertex_list() {
+        k.check_cancelled("wall_leaves_the_rim")?;
+        let mut rims = Vec::new();
+        let mut folds = false;
+        for e in vertex::edges(sheet, corner, None)? {
+            if edge_is_lamina(sheet, e)? {
+                rims.push(e);
+            } else {
+                folds = true;
+            }
+        }
+        if !folds || rims.is_empty() {
+            continue;
+        }
+        let at = vertex::point(sheet, corner)?;
+        let mut there = Vec::new();
+        for &v in wall.vertex_list() {
+            let within = bodies.max(vertex::tolerance(wall, v)?);
+            if vertex::point(wall, v)?.distance(at) <= within {
+                there.extend(vertex::edges(wall, v, None)?);
+            }
+        }
+        if there.is_empty() {
+            continue;
+        }
+        for rim in rims {
+            let mut kept = false;
+            for &e in &there {
+                // (the wall's edge can be a part of the rim's, or run on past its other end)
+                if edge_lies_along(k, wall, e, sheet, rim)?
+                    || edge_lies_along(k, sheet, rim, wall, e)?
+                {
+                    kept = true;
+                    break;
+                }
+            }
+            if !kept {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Whether edge `e` of `b` lies on edge `on` of `other`: its two ends and its middle within the
+/// bodies' and the two edges' tolerances of it. An edge without a curve or an end lies on none.
+fn edge_lies_along(
+    k: &Kernel,
+    b: &Brep,
+    e: EdgeId,
+    other: &Brep,
+    on: EdgeId,
+) -> solidcore::Result<bool> {
+    use solidcore::query::edge::closest_point;
+    use solidcore::topology::{edge, vertex};
+    let within = b
+        .tolerance()
+        .max(other.tolerance())
+        .max(edge::tolerance(b, e)?)
+        .max(edge::tolerance(other, on)?);
+    let (Some(curve), Some(start), Some(end), Some(_)) = (
+        edge::curve(b, e)?,
+        edge::start_vertex(b, e)?,
+        edge::end_vertex(b, e)?,
+        edge::curve(other, on)?,
+    ) else {
+        return Ok(false);
+    };
+    let points = [
+        vertex::point(b, start)?,
+        curve.evaluate_point(k, edge::interval(b, e)?.mid())?,
+        vertex::point(b, end)?,
+    ];
+    for p in points {
+        // (a point that does not drop onto the edge is not on it)
+        if closest_point(k, other, on, p)?.is_none_or(|near| near.distance > within) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Whether `e` is the extended offset's refusal of a face whose offset collapses to no surface
