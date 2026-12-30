@@ -1,0 +1,13 @@
+solidcore-kernel face_boxes
+solidcore-kernel query::api_queries
+solidcore-ops measure
+solidcraft-kernel-solidcore nearest
+solidcraft-kernel-solidcore kept
+solidcraft-kernel-solidcore loopback
+solidcraft-doc appearance
+solidcraft-engine appearance
+solidcraft-engine coloring
+solidcraft-engine face_at
+solidcraft-engine split_face
+solidcraft-engine delete_face
+solidcraft-engine shell
