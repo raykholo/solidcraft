@@ -8563,12 +8563,15 @@ fn a_notched_spline_band_joins_neighbouring_seam_crossings_in_every_orientation(
 
 /// The column at exactly the bowed edge's lowest y, y(1/2) = 3-8+4 = -1 at z=13: it only touches
 /// that edge there, with the wall on both sides, and leaves the wall at the straight edge, at
-/// z = 20-2*3/7 = 134/7. The seam runs from 0 to 134/7 past the touch and the wall is one face.
+/// z = 20-2*3/7 = 134/7. A seam there would run from 0 to 134/7 past the touch, and the kernel's
+/// check takes an edge that meets a seam's line inside its own interval for one that crosses it.
+/// The wall is read on the surface started half way round instead, at x=-10, y=0, which each rim
+/// crosses once: the same points, so the same volume, and one face, seven in all.
 ///
 /// At -1.000005 the column stops half the file's tolerance (1e-5) short of the edge: they meet
 /// within it, and the wall is on both sides as before.
 ///
-/// The last case is the highest point of an edge that bows the other way: with the inner controls
+/// The last cases are the highest point of an edge that bows the other way: with the inner controls
 /// at y=7/2 it is y(1/2) = 3/4+21/8 = 27/8 at z=13, and the column touches it from the notch's
 /// side, having left the wall at z = 8+6*3/8 = 41/4. There ∮y dz = 1-10*(13/4)+48 = 33/2 mm².
 #[test]
@@ -8586,6 +8589,8 @@ fn a_notched_spline_band_whose_seam_line_touches_the_curved_edge_is_one_face() {
         ("just short of touching", -7.0 / 3.0, -1.000_005, bowed, false, false, false),
         ("just short of touching, upward edge", -7.0 / 3.0, -1.000_005, bowed, true, false, false),
         ("highest point", 3.5, 3.375, shallow, false, false, false),
+        ("highest point, upward edge", 3.5, 3.375, shallow, true, false, false),
+        ("highest point, closed in v", 3.5, 3.375, shallow, false, true, false),
     ] {
         let r = read_solids_with(&notched_spline_bar(inner_y, start_y, reverse, transpose, turn), &KernelTrims);
         let [s] = r.solids.as_slice() else {
