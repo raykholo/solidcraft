@@ -1635,7 +1635,9 @@ fn a_cut_through_a_folded_corner_is_made_again_only_where_it_is_refused() {
         };
         let own = FoldedCorners::default();
         let readings = ContactReadings::default().with_folds(own.clone());
-        let got = with_readings(readings, || settling_folds(attempt, Result::is_ok));
+        let got = with_readings(readings, || {
+            settling_folds(attempt, std::result::Result::is_ok)
+        });
         let words = take_failure_detail();
         let right = got == answer
             && runs.borrow().as_slice() == ran.as_slice()
