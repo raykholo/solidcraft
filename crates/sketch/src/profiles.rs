@@ -743,8 +743,12 @@ fn restore_exact(
         return (segs.clone(), (0..n).filter_map(source).collect(), Vec::new());
     }
     let key = |i: usize| tags.get(i % n).copied().flatten().map(|((ci, k, _, _), fwd)| (ci, k, fwd));
+    // Whether the piece at `i` leaves a corner where the pieces meet. A run ends there, also in a
+    // loop that goes straight on along its curve: the loops that turn there keep the chords on
+    // both sides of the corner, and the copy in this loop has to be the same (#44445).
+    let parted = |i: usize| corners.is_some_and(|(by_chords, _)| nodes.get((i + n - 1) % n).is_some_and(|e| by_chords.contains(&e.1)));
     // Start where a run begins so no run wraps around.
-    let r = (0..n).find(|i| key(*i) != key(*i + n - 1)).unwrap_or(0);
+    let r = (0..n).find(|i| key(*i) != key(*i + n - 1) || parted(*i)).unwrap_or(0);
     let mut runs: Vec<Run> = Vec::new();
     // The node each run ends at.
     let mut ends_at: Vec<Option<usize>> = Vec::new();
@@ -752,7 +756,7 @@ fn restore_exact(
     while i < n {
         let k0 = key(r + i);
         let mut j = i + 1;
-        while j < n && key(r + j) == k0 && k0.is_some() {
+        while j < n && key(r + j) == k0 && k0.is_some() && !parted(r + j) {
             j += 1;
         }
         let run: Vec<usize> = (i..j).map(|x| (r + x) % n).collect();
@@ -875,6 +879,32 @@ fn restore_exact(
     let corners = without.iter().filter_map(|a| ends_at.get(*a).copied().flatten()).filter(|n| !by_chords.contains(n)).collect();
     runs.into_iter().for_each(|r| r.push_into(true, &mut segs, &mut sources));
     (segs, sources, corners)
+}
+
+/// Whether `walk` goes round a region between its `corners`, but no longer does as `restored`, with
+/// the curves back. A strip between two curves can be a hundred times narrower than the chords
+/// stray from them. Where it keeps a chord on one side and has the curve on the other, the two
+/// sides change places and its area is lost, while the areas beside it keep its outline (#44445).
+/// Both are judged with their corners closed, as the loop that is kept or dropped is: closing one
+/// can move a side by more than such a strip is wide.
+fn turned_over(walk: &Walk, restored: &[Seg2], corners: &[Vec2]) -> bool {
+    let bounds = |segs: Vec<Seg2>| {
+        let lp = Loop2 { segs: close_line_joints(segs, ENDPOINT_JOIN_TOL) };
+        bounds_a_region(lp.signed_area(), lp.segs.iter().map(Seg2::length).sum())
+    };
+    if bounds(restored.to_vec()) {
+        return false;
+    }
+    let pieces: Vec<Seg2> = walk
+        .segs
+        .iter()
+        .zip(&walk.nodes)
+        .map(|(seg, (from, to))| match (seg, corners.get(*from), corners.get(*to)) {
+            (Seg2::Line { .. }, Some(&a), Some(&b)) => Seg2::Line { a, b },
+            _ => *seg,
+        })
+        .collect();
+    bounds(pieces)
 }
 
 /// Source identity of an exact free-form span carried through [`restore_exact`].
@@ -2411,16 +2441,18 @@ enum Turns {
     ByPieces,
 }
 
-/// [`island_loops`], found again with [`Turns::ByPieces`] where that brings an area back (#38165),
-/// and without the curves drawn a second time a hair off the first ([`Drawings`], #38512) where
-/// that does, or leaves the same area without the crumbs between the two drawings. Regions found
-/// whole at first stay as they are.
+/// [`island_loops_by`], found again with [`Turns::ByPieces`] where that brings an area back (#38165)
+/// or finds the two sides of one that a curve cuts across (#44445), and without the curves drawn
+/// a second time a hair off the first ([`Drawings`], #38512) where that does, or leaves the same
+/// area without the crumbs between the two drawings. Regions found whole at first stay as they
+/// are.
 ///
 /// Where two curves leave a point so nearly the same way that their bend alone would turn
 /// another way than their exact directions, both ways are tried. The one whose regions join into
 /// more area is taken, and of two within a strip of each other the one that joins into fewer
 /// outlines and pieces: there the regions' copies of a shared boundary are one curve. Chords left
 /// beside the curve they were sampled from are no outline of their own ([`cancel_chorded_curves`]).
+/// See [`bend_reads_better`].
 fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
     let close = Close::exact();
     let exact = island_drawn(sk, curves, max_edges, &close);
@@ -2428,6 +2460,17 @@ fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island 
         return exact;
     }
     let by_bend = island_drawn(sk, curves, max_edges, &Close::by_bend());
+    if bend_reads_better(&exact, &by_bend) { by_bend } else { exact }
+}
+
+/// Whether [`island_drawn_once`] takes the regions `by_bend` and not the `exact` ones. Two readings
+/// that join equally well can still differ: one goes round both sides of a cut as one region, so
+/// that neither side can be picked. Where both hold the same ground, the one with more regions
+/// wider than a strip is taken (#44445).
+fn bend_reads_better(exact: &Island, by_bend: &Island) -> bool {
+    if exact.incomplete != by_bend.incomplete {
+        return exact.incomplete;
+    }
     let joined = |i: &Island| {
         let regions: Vec<Region2> = i.loops.iter().map(|l| Region2 { outer: l.lp.clone(), holes: Vec::new() }).collect();
         let joined = merge_regions(&regions);
@@ -2436,15 +2479,16 @@ fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island 
         (joined.iter().map(Region2::area).sum::<f64>(), (outlines, pieces))
     };
     let strip = exact.loops.iter().flat_map(|l| &l.lp.segs).map(Seg2::length).sum::<f64>() * APART;
-    let ((area, plain), (bend_area, bend_plain)) = (joined(&exact), joined(&by_bend));
-    let bend_first = if exact.incomplete != by_bend.incomplete {
-        exact.incomplete
-    } else if (area - bend_area).abs() > strip {
-        bend_area > area
-    } else {
-        bend_plain <= plain
-    };
-    if bend_first { by_bend } else { exact }
+    let ((area, plain), (bend_area, bend_plain)) = (joined(exact), joined(by_bend));
+    if (area - bend_area).abs() > strip {
+        return bend_area > area;
+    }
+    if bend_plain != plain {
+        return bend_plain < plain;
+    }
+    let ground = |i: &Island| i.loops.iter().map(|l| l.area).sum::<f64>();
+    let wide = |i: &Island| i.loops.iter().filter(|l| !l.is_crumb()).count();
+    wide(by_bend) >= wide(exact) || (ground(exact) - ground(by_bend)).abs() > strip
 }
 
 /// The regions of [`island_drawn_once`] with one reading of curves that leave nearly the same way.
@@ -2456,7 +2500,7 @@ fn island_drawn(sk: &Sketch, curves: &[usize], max_edges: usize, close: &Close) 
     let area = |i: &Island| i.loops.iter().map(|l| l.area).sum::<f64>();
     // The most that a strip between two drawings of the same outline can hold.
     let strip = |i: &Island| i.loops.iter().flat_map(|l| &l.lp.segs).map(Seg2::length).sum::<f64>() * APART;
-    let crumb = |l: &IslandLoop| l.area <= l.lp.segs.iter().map(Seg2::length).sum::<f64>() * APART;
+    let crumb = IslandLoop::is_crumb;
     // Lines and arcs drawn twice next to nothing apart can lose their whole area, or keep crumbs
     // beside it: their corners are then too near each other to be told apart.
     let straight = curves.iter().filter(free_form).nth(1).is_none();
@@ -2466,7 +2510,14 @@ fn island_drawn(sk: &Sketch, curves: &[usize], max_edges: usize, close: &Close) 
     }
     let only_crumbs = straight && !settled && area(&all) <= strip(&all);
     let by_pieces = if all.whole || straight { None } else { Some(island_loops_by(sk, curves, max_edges, Turns::ByPieces, close)) };
-    let better = by_pieces.filter(|b| !b.incomplete && area(b) > area(&all) + strip(b));
+    let wide = |i: &Island| i.loops.iter().filter(|l| !crumb(l)).count();
+    let better = by_pieces.filter(|b| {
+        let found_again = area(b) > area(&all) + strip(b);
+        // A walk by the curves that misses the turn into one across an area goes round both its
+        // sides as one region.
+        let parted = area(b) >= area(&all) - strip(b) && wide(b) > wide(&all);
+        !b.incomplete && (found_again || parted)
+    });
     let all = better.unwrap_or(all);
     let Some(mut drawings) = Drawings::new(sk, curves, only_crumbs) else { return all };
     let found = [LeaveOut::Crossing, LeaveOut::Any].into_iter().find_map(|leave_out| {
@@ -2543,6 +2594,11 @@ impl IslandLoop {
     fn with_alternates(mut self, alternates: Vec<Vec<String>>) -> IslandLoop {
         self.alternates = alternates;
         self
+    }
+
+    /// Whether it holds no more than a strip between two drawings of one outline can.
+    fn is_crumb(&self) -> bool {
+        self.area <= self.lp.segs.iter().map(Seg2::length).sum::<f64>() * APART
     }
 
     /// Rough size, for bounding the cache.
@@ -3014,7 +3070,7 @@ fn conic_lies_on_its_chord(sk: &Sketch, ci: usize, tol: f64) -> bool {
     a.dist(b) > MERGE_TOL && side_of(&Shape::Line { a, b }, apex).abs() <= tol
 }
 
-/// [`island_loops_by`] the exact directions.
+/// [`island_loops_by`] with the exact directions.
 #[cfg(test)]
 fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -> Island {
     island_loops_by(sk, curves, max_edges, turns, &Close::exact())
@@ -3870,7 +3926,7 @@ fn island_loops_by(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns
         }
         // By pieces, the curves come back in all loops together: a corner where one keeps the
         // chords is one of chords in each that has it, or two regions' copies of a shared edge
-        // would differ.
+        // would differ. A strip the curves would turn over keeps its chords all round.
         let mut by_chords: HashSet<usize> = HashSet::new();
         let mut restored: Vec<(Vec<Seg2>, Vec<LoopSegSource>)> = vec![Default::default(); traces.len()];
         let mut again: Vec<usize> = (0..traces.len()).collect();
@@ -3879,8 +3935,11 @@ fn island_loops_by(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns
             for &i in &again {
                 let (Some(w), Some(to)) = (traces.get(i), restored.get_mut(i)) else { continue };
                 let (segs, sources, without) = restore_exact(w, &exact, &straight_conic_segs, corners.map(|at| (&by_chords, at)));
-                *to = (segs, sources);
                 more.extend(without);
+                if corners.is_some_and(|at| turned_over(w, &segs, at)) {
+                    more.extend(w.nodes.iter().map(|e| e.1).filter(|n| !by_chords.contains(n)));
+                }
+                *to = (segs, sources);
             }
             again = if more.is_empty() {
                 Vec::new()
@@ -6236,9 +6295,9 @@ mod tests {
     }
 
     /// A rectangle with a fit spline drawn twice across it, both copies ending in the same
-    /// points and up to 0.00001 mm apart between them. The areas found are the whole rectangle
-    /// and a strip between the copies that lies in it; together they are the rectangle, at any
-    /// angle. Area 54.921317970424106 x 74.68165052872297 = 4101.614675244.
+    /// points and up to 0.00001 mm apart between them. The areas found are its two sides, or the
+    /// whole rectangle and a strip between the copies that lies in it; together they are the
+    /// rectangle, at any angle. Area 54.921317970424106 x 74.68165052872297 = 4101.614675244.
     #[test]
     fn a_strip_between_two_copies_of_a_spline_leaves_the_rectangle_whole() {
         let (w, h) = (54.921317970424106, 74.68165052872297);
@@ -6273,6 +6332,11 @@ mod tests {
     /// and in the first sketch the two sides were not found, only the rectangle. 0.01 mm apart,
     /// the strip is an area of its own.
     ///
+    /// With three splines a strip 0.00001 mm wide begins where the first and the third are told
+    /// apart. Its sides are the curve on one side and a chord of the other, up to 0.00025 mm off its
+    /// curve, so its area came out below zero: it was dropped, and the rectangle kept its outline
+    /// as a hole. In the last sketch the walk by the curves went round both sides as one area.
+    ///
     /// By hand: the splines run inside the rectangle, so the areas found are the two sides and
     /// the strips between. All of them join to the rectangle, `w * h` with four straight edges.
     /// The strips are no longer than 250 mm, so in the close sketches they hold less than
@@ -6286,6 +6350,8 @@ mod tests {
             (113.3, 185.7, 93.8, 80.3, 60.6, vec![0.0, 0.00007], 103.6, 2),
             (141.9, 170.8, 71.8, 105.4, 41.1, vec![0.0, 0.01], 62.6, 3),
             (97.4, 71.9, 38.6, 24.3, 22.8, vec![0.0, 0.00003, 0.00005], 33.1, 2),
+            (136.4, 76.5, 30.6, 87.6, 21.5, vec![0.0, 0.00003, 0.00005], 33.9, 2),
+            (187.5, 173.4, 79.4, 128.0, 57.4, vec![0.0, 0.00002, 0.00006], 92.9, 2),
         ];
         let mut wrong = Vec::new();
         for (w, h, left, x, y, gaps, right, areas) in rows {
@@ -6326,6 +6392,101 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+    }
+
+    /// A strip 3 long and 0.00001 wide between two chords holds 0.00003 mm^2. The curve of the lower
+    /// chord has `y = 3e*t*(1-t)`, so it takes 1.5e of that. At e = 0.0004 (0.0003 mm off its chord)
+    /// 0.0006 goes and the strip is turned over; at e = 0.000001 only 0.0000015 goes and it is not.
+    /// Run the other way round, as the outside of an area, there is no strip to turn over.
+    #[test]
+    fn a_strip_narrower_than_its_curve_strays_from_the_chord_is_turned_over() {
+        let v = Vec2::new;
+        let line = |a, b| Seg2::Line { a, b };
+        let corners = [v(0.0, 0.0), v(3.0, 0.0), v(3.0, 1e-5), v(0.0, 1e-5)];
+        let nodes = vec![(0, 1), (1, 2), (2, 3), (3, 0)];
+        let walk = |segs: Vec<Seg2>, nodes: Vec<(usize, usize)>| Walk {
+            start: 0,
+            segs,
+            hs: Vec::new(),
+            nodes,
+            ids: Vec::new(),
+            curves: Vec::new(),
+            param_ranges: Vec::new(),
+            alts: Vec::new(),
+            ptags: Vec::new(),
+            coverage_tags: Vec::new(),
+        };
+        let chords: Vec<Seg2> = nodes.iter().map(|&(a, b): &(usize, usize)| line(corners[a], corners[b])).collect();
+        for (e, over) in [(4e-4, true), (1e-6, false)] {
+            let mut restored = chords.clone();
+            restored[0] = Seg2::Cubic { p0: v(0.0, 0.0), p1: v(1.0, e), p2: v(2.0, e), p3: v(3.0, 0.0) };
+            assert_eq!(turned_over(&walk(chords.clone(), nodes.clone()), &restored, &corners), over, "e={e}");
+            let back = |segs: &[Seg2]| segs.iter().rev().map(Seg2::reversed).collect::<Vec<_>>();
+            let outside = walk(back(&chords), nodes.iter().rev().map(|&(a, b)| (b, a)).collect());
+            assert!(!turned_over(&outside, &back(&chords), &corners), "outside, e={e}");
+        }
+    }
+
+    /// The bottom of a 3 x 2 rectangle is a curve in four chords. Nothing turns at its middle, so
+    /// the loop has the whole curve back: four pieces. Where another loop keeps its chords at the
+    /// middle, this one keeps the two beside it as well: a quarter of the curve, two chords, the last
+    /// quarter and three sides, seven pieces.
+    #[test]
+    fn a_loop_straight_on_along_a_curve_keeps_the_chords_another_loop_keeps() {
+        let v = Vec2::new;
+        let curve = Seg2::Cubic { p0: v(0.0, 0.0), p1: v(1.0, 0.0048), p2: v(2.0, 0.0048), p3: v(3.0, 0.0) };
+        let mut corners: Vec<Vec2> = [0.0, 0.25, 0.5, 0.75, 1.0].iter().map(|t| curve.point_at(*t)).collect();
+        corners.extend([v(3.0, 2.0), v(0.0, 2.0)]);
+        let nodes: Vec<(usize, usize)> = (0..7).map(|i| (i, (i + 1) % 7)).collect();
+        let ptags: Vec<Option<(Piece, bool)>> = (0..7).map(|i| (i < 4).then_some(((0, 0, i, 4), true))).collect();
+        let walk = Walk {
+            start: 0,
+            segs: nodes.iter().map(|&(a, b)| Seg2::Line { a: corners[a], b: corners[b] }).collect(),
+            hs: Vec::new(),
+            nodes,
+            ids: ["bow", "bow", "bow", "bow", "right", "top", "left"].map(str::to_string).to_vec(),
+            curves: vec![0, 0, 0, 0, 1, 2, 3],
+            param_ranges: vec![None; 7],
+            alts: Vec::new(),
+            ptags,
+            coverage_tags: Vec::new(),
+        };
+        let exact = std::collections::HashMap::from([(0, vec![curve])]);
+        let conics = std::collections::HashMap::new();
+        for (kept, want) in [(None, 4), (Some(2), 7)] {
+            let by_chords: HashSet<usize> = kept.into_iter().collect();
+            let (segs, sources, more) = restore_exact(&walk, &exact, &conics, Some((&by_chords, corners.as_slice())));
+            assert_eq!((segs.len(), sources.len(), more.len()), (want, want, 0), "{kept:?}: {segs:?}");
+            assert!(segs.iter().zip(segs.iter().cycle().skip(1)).all(|(a, b)| a.end().dist(b.start()) < 1e-9), "{kept:?}: {segs:?}");
+            let straight: Vec<bool> = segs.iter().map(|s| matches!(s, Seg2::Line { .. })).collect();
+            let chords = if want == 7 { vec![false, true, true, false, true, true, true] } else { vec![false, true, true, true] };
+            assert_eq!(straight, chords, "{kept:?}: {segs:?}");
+        }
+    }
+
+    /// Both readings of a 3 x 2 rectangle cut at y = 1 join to the same four sides. The one that has
+    /// the two sides of the cut, 3 and 3 mm^2, is taken over the one that went round both as 6. A
+    /// reading with a side and the whole rectangle has 9, the same ground twice, and is not.
+    #[test]
+    fn of_two_readings_that_join_alike_the_one_with_both_sides_of_a_cut_is_taken() {
+        let island = |rects: &[(f64, f64)]| Island {
+            loops: rects
+                .iter()
+                .enumerate()
+                .map(|(i, &(from, to))| IslandLoop::new(rect_loop(0.0, from, 3.0, to), Vec::new(), 0, None, (1, 0, i)))
+                .collect(),
+            incomplete: false,
+            whole: false,
+            loose: false,
+        };
+        let (whole, sides, twice) = ([(0.0, 2.0)], [(0.0, 1.0), (1.0, 2.0)], [(0.0, 2.0), (0.0, 1.0)]);
+        assert!(!bend_reads_better(&island(&sides), &island(&whole)));
+        assert!(bend_reads_better(&island(&whole), &island(&sides)));
+        assert!(bend_reads_better(&island(&twice), &island(&whole)));
+        assert!(bend_reads_better(&island(&sides), &island(&sides)));
+        let cut_short = Island { incomplete: true, ..island(&sides) };
+        assert!(bend_reads_better(&cut_short, &island(&whole)));
+        assert!(!bend_reads_better(&island(&whole), &cut_short));
     }
 
     /// Two rectangles 3 wide and 1 high meet at `y = 1`. The lower one's top edge bows up by
