@@ -2414,6 +2414,9 @@ enum Turns {
     ByPieces,
 }
 
+/// How many searches [`island_drawn_once`] makes with one curve in the place of several.
+const MOST_SHEAF_SEARCHES: usize = 4;
+
 /// The regions of an island. Curves that share both ends and lie a hair apart without ever crossing
 /// between them ([`Sheaf`]) are searched as one of them. Near their ends they are closer to each
 /// other than the corners of the search's graph can be told apart, so all of them together would
@@ -2422,10 +2425,14 @@ enum Turns {
 ///
 /// The regions beside such curves then get the one that bounds them, and the strips between are
 /// regions of their own. That needs each region to have the searched curve whole. Where one hasn't,
-/// or no region has it, all curves are searched together.
+/// or no region has it, all curves are searched together. So they are where a few searches have
+/// not told which of them can be taken as one.
 fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
     let mut sheaves = Sheaf::all(sk, curves);
-    while !sheaves.is_empty() {
+    for _ in 0..MOST_SHEAF_SEARCHES {
+        if sheaves.is_empty() {
+            break;
+        }
         let left_out: HashSet<usize> = sheaves.iter().flat_map(Sheaf::left_out).collect();
         let rest: Vec<usize> = curves.iter().copied().filter(|ci| !left_out.contains(ci)).collect();
         let mut island = island_searched(sk, &rest, max_edges);
@@ -6778,6 +6785,61 @@ mod tests {
             let curves: Vec<usize> = (0..sk.curves.len()).collect();
             assert_eq!(Sheaf::all(&sk, &curves).len(), want, "{first} {second} {across}");
         }
+    }
+
+    /// The areas beside two control splines from (0, 0) to (30, 0), the second with its inner control
+    /// points higher by e = 0.00005, closed on one side only: by a line along y = 0 below them, or by
+    /// three lines round y = 9 above them. Either spline is drawn first, and the second one also from
+    /// (30, 0) to (0, 0).
+    ///
+    /// By hand: x = 30t and y = 15t(1 - t), so the lower one has 30 * 15 / 6 = 75 mm^2 under it, and the
+    /// higher one 30 * 3e / 6 = 15e = 0.00075 more. Below, the area is 75. Above, it is
+    /// 30 * 9 - 75 - 15e. The strip between is 15e. Only one spline bounds each side, and the outline
+    /// has the parameters of the exact curve, from end to end.
+    #[test]
+    fn a_side_of_two_splines_that_only_one_area_lies_at_is_bounded_by_the_nearer_one() {
+        let v = Vec2::new;
+        let e = 5e-5;
+        let mut wrong = Vec::new();
+        for (over, swapped, back) in (0..8).map(|k| (k & 1 != 0, k & 2 != 0, k & 4 != 0)) {
+            let mut sk = Sketch::new();
+            let lines = if over { vec![v(30.0, 0.0), v(30.0, 9.0), v(0.0, 9.0), v(0.0, 0.0)] } else { vec![v(30.0, 0.0), v(0.0, 0.0)] };
+            for ends in lines.windows(2) {
+                sk.add_line(ends[0], ends[1], None, None, None).unwrap();
+            }
+            let mut splines = Vec::new();
+            for (k, higher) in [swapped, !swapped].into_iter().enumerate() {
+                let y = if higher { 5.0 + e } else { 5.0 };
+                let mut points = [v(0.0, 0.0), v(10.0, y), v(20.0, y), v(30.0, 0.0)];
+                if back && k == 1 {
+                    points.reverse();
+                }
+                let pts = points.map(|p| sk.add_point(p, None).unwrap()).to_vec();
+                let spline = CurveKind::Spline { pts, control: true, degree: 3, periodic: false, nurbs: None, handles: Vec::new() };
+                splines.push((higher, sk.add_curve(spline, None).unwrap()));
+            }
+            let case = format!("over={over}, swapped={swapped}, back={back}");
+            let mut found = find_profiles(&sk);
+            found.sort_by(|a, b| b.area.total_cmp(&a.area));
+            let [side, strip] = found.as_slice() else {
+                wrong.push(format!("{case}: {} areas", found.len()));
+                continue;
+            };
+            let want = if over { 30.0 * 9.0 - 75.0 - 15.0 * e } else { 75.0 };
+            if (side.area - want).abs() > 1e-9 || (strip.area - 15.0 * e).abs() > 1e-9 {
+                wrong.push(format!("{case}: areas {} and {}, not {want} and {}", side.area, strip.area, 15.0 * e));
+            }
+            let nearer = splines.iter().find(|(higher, _)| *higher == over).map(|(_, ci)| *ci).unwrap();
+            let on: Vec<&LoopSegSource> = side.outer_seg_sources.iter().filter(|s| splines.iter().any(|(_, ci)| *ci == s.curve)).collect();
+            let whole = |s: &LoopSegSource| matches!(s.span, Some(LoopParamSpan::Exact { u0, u1, .. }) if (u0 - u1).abs() == 1.0);
+            if on.len() != 1 || !on.iter().copied().all(|s| s.curve == nearer && whole(s)) {
+                wrong.push(format!("{case}: the side has {on:?}, not curve {nearer}"));
+            }
+            if strip.outer_seg_sources.len() != strip.region.outer.segs.len() {
+                wrong.push(format!("{case}: the strip has {:?}", strip.outer_seg_sources));
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
     }
 
     /// An island of the loops `loops`, every segment from the curve of the same place in `curves`.
