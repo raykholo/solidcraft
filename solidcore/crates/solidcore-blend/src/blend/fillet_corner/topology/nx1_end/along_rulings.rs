@@ -1,4 +1,4 @@
-//! An End on a cylinder or cone that a blended face runs tangent into: the wall keeps itself.
+//! An End on a cylinder or cone that meets a blended face along a ruling: the wall keeps itself.
 //!
 //! The cap of an End is a piece of the end face's surface continued ([`super`]), and once the
 //! edge between the two is taken away the face has that surface. Continued past every side, a
@@ -7,12 +7,22 @@
 //! surface lies on the wall's own cylinder and can still not be labelled as one. So the wall
 //! came out of the blend as a spline face (#44916).
 //!
-//! At a tangent end nothing lies out there. The blended face touches the wall along one of the
-//! wall's rulings, the tangent rail ends on that ruling run on past the vertex, and the cap lies
-//! on the wall's side of it. If the other rail ends within the wall's own sweep too, the cap lies
-//! between two rulings the wall has, and only the ends of the rulings are to be moved. That keeps
-//! the arcs as they are, so the continuation is the wall's own cylinder or cone, on its own axis
-//! and radius ([`AnalyticSupport::build`], which proves it).
+//! Often nothing lies out there. Where one blended face has an edge with the wall that is one of
+//! the wall's rulings (the seam), that face's rail ends on the ruling run on past the vertex, and
+//! the cap lies on the wall's side of it. If the other rail ends within the wall's own sweep too,
+//! the cap lies between two rulings the wall has, and only the ends of the rulings are to be moved.
+//! That keeps the arcs as they are, so the continuation is the wall's own cylinder or cone, on its
+//! own axis and radius ([`AnalyticSupport::build`], which proves it).
+//!
+//! The blended face may run tangent into the wall at the seam ([`band_ends_along_rulings`]), or be
+//! a plane that meets it there at an angle ([`band_ends_along_angled_rulings`]). In the second case
+//! the wall goes on past the seam on the other side of the plane, so the way the rib goes is
+//! settled too. The band lies on one side of the plane, and touches it only at its rail. The plane
+//! has the seam in common with the wall, and at most one more ruling. So the rib leaves the seam to
+//! the side the band lies on and does not come back to the plane: if the wall rises to that side
+//! from the seam into its own sweep, the rib can only leave the sweep over the ruling on the far
+//! side. Nothing of this is taken for granted ([`AngledSeam`]): where a part is not proved, the
+//! wall is continued past every side as before.
 //!
 //! Whether the cap lies there is decided here, before the trace, for a chamfer of constant
 //! offsets or a constant round: its section is known in closed form ([`Band`]), and the ruling on
@@ -25,6 +35,7 @@
 
 use super::chord_end::{AlongChords, Chords};
 use crate::blend::fillet_geom::p4::rail_crossing_nearest;
+use crate::blend::fillet_geom::p5::turned_back_arc;
 use crate::blend::fillet_solver::p1::{
     FilletSolver, FilletSurfaceGenerator, FilletSurfaceGeneratorType,
 };
@@ -36,6 +47,7 @@ use crate::error::Result;
 use crate::geom::extent1d::Extent1d;
 use crate::kernel::Kernel;
 use crate::math::{det, Point2, Point3, Vec3};
+use crate::nurbs::b_spline_surface_n_lib::p2::EvaluateFlags;
 use crate::nurbs::knots::Side as KnotSide;
 use crate::surface::extend::Continuity;
 use crate::surface::implicit::{AnalyticSupport, Implicit};
@@ -51,6 +63,16 @@ const TURN: f64 = 360.0;
 /// The sine of the angle between two faces' lines in a section below which they have no crossing
 /// to read a blend's centre from.
 const PARALLEL: f64 = 1e-9;
+
+/// The angle (radians) the cap's edge along an angled seam may be off the seam's own tangent, as
+/// where that edge is built (`fillet_geom::p5`): two degrees.
+const CAP_EDGE_ANGLE: f64 = core::f64::consts::PI / 90.0;
+
+/// How far `point` is off the line through `low` and `high`; not a number where they are one.
+fn off_line(point: Point3, [low, high]: [Point3; 2]) -> f64 {
+    let along = high - low;
+    (point - low).cross(along).length() / along.length()
+}
 
 /// The rulings of `own`, where it is a cylinder or cone that is part of a turn; `None` for any
 /// other surface.
@@ -370,13 +392,26 @@ impl Band {
         }
     }
 
-    /// Whether rail `rail` ends on `surface`, the wall continued by `distance`, at the corner's
+    /// A point where the band leaves blended face `rail`.
+    fn contact_point(&self, rail: usize) -> Option<Point3> {
+        match self {
+            Self::Straight {
+                planes, offsets, ..
+            } => planes.contact(rail, *offsets.get(rail)?),
+            Self::Turned(turned) => {
+                let &(radius, height) = turned.contacts.get(rail)?;
+                Some(turned.origin + turned.axis * height + turned.out * radius)
+            }
+        }
+    }
+
+    /// Where rail `rail` ends on `surface`, the wall continued by `distance`, at the corner's
     /// vertex `from`: within the edge's length and that distance of it, or the blend uses the
-    /// edge up; round a circle, on the vertex's side of the axis.
+    /// edge up; round a circle, on the vertex's side of the axis. `None` where it does not.
     ///
     /// # Errors
     /// Those of making the rail and of its crossings.
-    fn rail_ends_on(
+    fn rail_end(
         &self,
         k: &Kernel,
         rail: usize,
@@ -384,16 +419,11 @@ impl Band {
         from: Point3,
         distance: f64,
         tol: f64,
-    ) -> Result<bool> {
+    ) -> Result<Option<Point3>> {
         let curve = match self {
-            Self::Straight {
-                planes, offsets, ..
-            } => {
-                let contact = offsets
-                    .get(rail)
-                    .and_then(|&offset| planes.contact(rail, offset));
-                let Some(contact) = contact else {
-                    return Ok(false);
+            Self::Straight { planes, .. } => {
+                let Some(contact) = self.contact_point(rail) else {
+                    return Ok(None);
                 };
                 let near = contact + planes.d * (from - contact).dot(planes.d);
                 let [e0, e1] = planes.ends;
@@ -407,14 +437,221 @@ impl Band {
             }
             Self::Turned(turned) => match turned.rail(k, rail)? {
                 Some(circle) => circle,
-                None => return Ok(false),
+                None => return Ok(None),
             },
         };
         let crossing = rail_crossing_nearest(k, &curve, surface, from, tol)?;
-        Ok(crossing.is_some_and(|(_, end)| match self {
+        Ok(crossing.map(|(_, end)| end).filter(|&end| match self {
             Self::Straight { .. } => true,
             Self::Turned(turned) => (end - turned.origin).dot(turned.out) > 0.0,
         }))
+    }
+}
+
+/// The seam of a wall with a blended plane that meets it at an angle, proved to be one of the
+/// wall's rulings.
+struct AngledSeam<'a> {
+    /// The blended plane.
+    plane: &'a Surface,
+    /// Its unit normal.
+    normal: Vec3,
+    /// The ruling, by its ends on the wall's box.
+    ruling: [Point3; 2],
+    /// The unit direction from the corner's vertex along the seam's edge.
+    leaving: Vec3,
+    /// The tolerance of the seam's edge, or the corner's where that is larger.
+    edge_tol: f64,
+    /// The sine of the angle the wall must rise from the plane at the least.
+    least_rise: f64,
+}
+
+impl<'a> AngledSeam<'a> {
+    /// The side edge `seam` at the corner's vertex `at`, between the wall `own` and the blended
+    /// face `face`. `None` where that face is not a plane, or the wall's ruling at the vertex does
+    /// not hold both of the edge's vertices or does not lie on the plane, within `tol`.
+    /// `angle_tol` (radians) is the angle up to which two faces count as tangent.
+    ///
+    /// # Errors
+    /// Those of the topology queries, the drop and the evaluations.
+    #[allow(clippy::too_many_arguments)] // the seam, its two faces and the tolerances
+    fn of(
+        k: &Kernel,
+        target: &'a Brep,
+        seam: EdgeId,
+        face: FaceId,
+        at: VertexId,
+        own: &Surface,
+        rulings: &Chords,
+        tol: f64,
+        angle_tol: f64,
+    ) -> Result<Option<Self>> {
+        if edge::edgeuse_of_face(target, seam, Some(face))?.is_none() {
+            return Ok(None);
+        }
+        let Some(plane) = target.face(face)?.surface.as_ref() else {
+            return Ok(None);
+        };
+        let far = match edge::vertices(target, seam, None)?.as_slice() {
+            &[Some(first), Some(second)] if first == at && second != at => second,
+            &[Some(first), Some(second)] if second == at && first != at => first,
+            _ => return Ok(None),
+        };
+        let (from, far) = (vertex::point(target, at)?, vertex::point(target, far)?);
+        let edge_tol = edge::tolerance(target, seam)?.max(tol);
+        Self::between(
+            k,
+            plane,
+            own,
+            rulings,
+            [from, far],
+            tol,
+            edge_tol,
+            angle_tol,
+        )
+    }
+
+    /// [`Self::of`] of the edge from the corner's vertex `from` to `far`, of tolerance `edge_tol`,
+    /// between the surfaces `plane` and `own`.
+    ///
+    /// # Errors
+    /// Those of the drop and the evaluations.
+    #[allow(clippy::too_many_arguments)] // the seam's two surfaces, its ends and the tolerances
+    fn between(
+        k: &Kernel,
+        plane: &'a Surface,
+        own: &Surface,
+        rulings: &Chords,
+        [from, far]: [Point3; 2],
+        tol: f64,
+        edge_tol: f64,
+        angle_tol: f64,
+    ) -> Result<Option<Self>> {
+        let Some(Implicit::Plane { origin, normal }) =
+            AnalyticSupport::of(plane).map(|support| support.implicit())
+        else {
+            return Ok(None);
+        };
+        let foot =
+            own.drop_point::<NoObject>(k, from, &rulings.face_box, &DropPointOptions::default())?;
+        if !foot.success || from.distance(far) <= tol {
+            return Ok(None);
+        }
+        let Ok(leaving) = (far - from).unitize() else {
+            return Ok(None);
+        };
+        let (low, high) = (rulings.face_box.min(), rulings.face_box.max());
+        let station = foot.result_uv;
+        let (first, second) = if rulings.along_u {
+            (
+                Point2::new(low.x, station.y),
+                Point2::new(high.x, station.y),
+            )
+        } else {
+            (
+                Point2::new(station.x, low.y),
+                Point2::new(station.x, high.y),
+            )
+        };
+        let ruling = [
+            own.evaluate_point(k, first)?,
+            own.evaluate_point(k, second)?,
+        ];
+        let on_ruling = [from, far].iter().all(|&p| off_line(p, ruling) <= tol);
+        let on_plane = ruling
+            .iter()
+            .chain(&[from, far])
+            .all(|&p| (p - origin).dot(normal).abs() <= tol);
+        Ok((on_ruling && on_plane).then_some(Self {
+            plane,
+            normal,
+            ruling,
+            leaving,
+            edge_tol,
+            least_rise: det::sin(angle_tol),
+        }))
+    }
+
+    /// Whether the wall `own` rises from the plane at an angle, to the side `to` lies on, where it
+    /// goes into its sweep from the ruling on the side `side` of its box (0 the low one, 1 the
+    /// high one), which the seam is on. `to` is a point of the band off the plane by more than
+    /// `tol`, or it does not.
+    ///
+    /// # Errors
+    /// Those of the evaluation.
+    fn rises_into_the_sweep(
+        &self,
+        k: &Kernel,
+        own: &Surface,
+        rulings: &Chords,
+        side: usize,
+        to: Point3,
+        tol: f64,
+    ) -> Result<bool> {
+        let [on_plane, _] = self.ruling;
+        let height = (to - on_plane).dot(self.normal);
+        if height.is_nan() || height.abs() <= tol {
+            return Ok(false);
+        }
+        let (low, high) = (rulings.face_box.min(), rulings.face_box.max());
+        let (at, knot_side, inward) = if side == 0 {
+            (low, KnotSide::Left, 1.0)
+        } else {
+            (high, KnotSide::Right, -1.0)
+        };
+        let uv = if rulings.along_u {
+            Point2::new(0.5 * (low.x + high.x), at.y)
+        } else {
+            Point2::new(at.x, 0.5 * (low.y + high.y))
+        };
+        let flags = EvaluateFlags {
+            u_side: knot_side,
+            v_side: knot_side,
+            only_upper_half: false,
+            non_zero_tangents: false,
+        };
+        let ders = own.evaluate(k, uv, 1, 1, flags)?;
+        // across the rulings
+        let (i, j) = if rulings.along_u { (0, 1) } else { (1, 0) };
+        let Some(&across) = ders.get(i).and_then(|row| row.get(j)) else {
+            return Ok(false);
+        };
+        let rise = across.dot(self.normal) * inward * height.signum();
+        Ok(rise > self.least_rise * across.length())
+    }
+
+    /// Whether the cap's edge along the seam, from the corner's vertex `from` to the rail's end
+    /// `end`, is found on the plane and the continued wall `wall`. It runs along the wall's
+    /// boundary there, so it is asked for here as it is when the cap is built.
+    ///
+    /// # Errors
+    /// Those of the plane's continuation and of the intersection.
+    fn cap_edge_is_found(
+        &self,
+        k: &Kernel,
+        wall: &Surface,
+        from: Point3,
+        end: Point3,
+    ) -> Result<bool> {
+        let plane = self
+            .plane
+            .extended_sides(
+                k,
+                &BoxSide::ALL,
+                Continuity::Natural,
+                2.0 * from.distance(end),
+            )?
+            .surface;
+        let found = turned_back_arc(
+            k,
+            [from, end],
+            true,
+            self.leaving,
+            [&plane, wall],
+            self.edge_tol,
+            CAP_EDGE_ANGLE,
+            true,
+        )?;
+        Ok(found.is_some())
     }
 }
 
@@ -461,6 +698,55 @@ pub(super) fn band_ends_along_rulings(
     other: EdgeId,
     tol: f64,
 ) -> Result<Option<AlongChords>> {
+    ends_along_rulings(k, target, solver, own, how, distance, at, None, other, tol)
+}
+
+/// [`band_ends_along_rulings`] where the blended face is a plane that meets the end face at an
+/// angle along the side edge `seam`, one of the wall's rulings ([`AngledSeam`]). `angle_tol`
+/// (radians) is the angle up to which two faces count as tangent. `None` also where any of that,
+/// or the wall's own label on the continuation, is not proved.
+///
+/// # Errors
+/// Only a cancelled step: this is evidence for the shorter continuation, not a new refusal, so
+/// without it the end face is continued past every side as before.
+#[allow(clippy::too_many_arguments)] // the End as `finish_nx1_end` holds it
+pub(super) fn band_ends_along_angled_rulings(
+    k: &Kernel,
+    target: &Brep,
+    solver: &FilletSolver,
+    own: &Surface,
+    how: Continuity,
+    distance: f64,
+    at: VertexId,
+    [seam, other]: [EdgeId; 2],
+    tol: f64,
+    angle_tol: f64,
+) -> Result<Option<AlongChords>> {
+    let seam = Some((seam, angle_tol));
+    match ends_along_rulings(k, target, solver, own, how, distance, at, seam, other, tol) {
+        Err(e) if !e.is_cancelled() => Ok(None),
+        answer => answer,
+    }
+}
+
+/// [`band_ends_along_rulings`], or with an angled `seam` (and the angle up to which two faces
+/// count as tangent) [`band_ends_along_angled_rulings`].
+///
+/// # Errors
+/// Those of [`band_ends_along_rulings`], and of [`AngledSeam::of`].
+#[allow(clippy::too_many_arguments)] // the End as `finish_nx1_end` holds it
+fn ends_along_rulings(
+    k: &Kernel,
+    target: &Brep,
+    solver: &FilletSolver,
+    own: &Surface,
+    how: Continuity,
+    distance: f64,
+    at: VertexId,
+    seam: Option<(EdgeId, f64)>,
+    other: EdgeId,
+    tol: f64,
+) -> Result<Option<AlongChords>> {
     let flat = match solver
         .fsg
         .as_ref()
@@ -490,34 +776,108 @@ pub(super) fn band_ends_along_rulings(
     let Some(band) = Band::of(k, target, edge, [f0, f1], offsets, flat, at, tol)? else {
         return Ok(None);
     };
-    // the rail on the blended face across from the tangent one: the side edge `other` is that
+    // the rail on the blended face across from the seam's one: the side edge `other` is that
     // face's edge with the wall
     let on_first = edge::edgeuse_of_face(target, other, Some(f0))?.is_some();
     let on_second = edge::edgeuse_of_face(target, other, Some(f1))?.is_some();
-    let rail = match (on_first, on_second) {
-        (true, false) => 0,
-        (false, true) => 1,
+    let (rail, across) = match (on_first, on_second) {
+        (true, false) => (0, f1),
+        (false, true) => (1, f0),
         _ => return Ok(None),
     };
-    // The end rib starts on the seam and never comes back to it: past its start it lies under
-    // the tangent face, which has only the seam in common with the wall. So it stays on the wall
-    // if it does not pass the ruling on the wall's far side, and every ruling is a line.
+    let seam = match seam {
+        None => None,
+        Some((edge, angle_tol)) => {
+            match AngledSeam::of(k, target, edge, across, at, own, &rulings, tol, angle_tol)? {
+                Some(proved) => Some(proved),
+                None => return Ok(None),
+            }
+        }
+    };
     let from = vertex::point(target, at)?;
-    for [low, high] in side_rulings(k, own, &rulings)? {
+    between_rulings(
+        k,
+        &band,
+        rail,
+        own,
+        &rulings,
+        how,
+        distance,
+        from,
+        seam.as_ref(),
+        tol,
+    )
+}
+
+/// `own` continued by `distance` along its `rulings` only, where the band's end at the corner's
+/// vertex `from` lies between two of them. `rail` is the band's rail across from the seam;
+/// `seam` is the seam where the blended face there meets the wall at an angle, and `None` where
+/// it runs tangent into it.
+///
+/// # Errors
+/// Those of the evaluations, of the continuation, of the rails' crossings with it and of the
+/// cap's edge along an angled seam.
+#[allow(clippy::too_many_arguments)] // the band, the wall and the End's measures
+fn between_rulings(
+    k: &Kernel,
+    band: &Band,
+    rail: usize,
+    own: &Surface,
+    rulings: &Chords,
+    how: Continuity,
+    distance: f64,
+    from: Point3,
+    seam: Option<&AngledSeam<'_>>,
+    tol: f64,
+) -> Result<Option<AlongChords>> {
+    // The end rib starts on the seam and never comes back to it: past its start it lies under
+    // the tangent face, which has only the seam in common with the wall, or on the band's side of
+    // the plane, which the wall rises to from the seam (module docs). So it stays on the wall if
+    // it does not pass the ruling on the wall's far side, and every ruling is a line.
+    for (side, [low, high]) in side_rulings(k, own, rulings)?.into_iter().enumerate() {
         let along = high - low;
         if (from - low).cross(along).length() <= tol * along.length() {
-            continue; // the seam
+            // the seam
+            if let Some(seam) = seam {
+                let Some(to) = band.contact_point(rail) else {
+                    return Ok(None);
+                };
+                if !seam.rises_into_the_sweep(k, own, rulings, side, to, tol)? {
+                    return Ok(None);
+                }
+            }
+            continue;
         }
         if band.may_meet([low, high], tol) {
             return Ok(None);
         }
     }
     let surface = own.extended_sides(k, rulings.sides, how, distance)?.surface;
-    if !band.rail_ends_on(k, rail, &surface, from, distance, tol)? {
+    if band
+        .rail_end(k, rail, &surface, from, distance, tol)?
+        .is_none()
+    {
         return Ok(None);
     }
+    let surface = on_own_label(k, own, surface)?;
+    if let Some(seam) = seam {
+        // the label is what the shorter continuation is for
+        if !matches!(surface.kind(), SurfaceKind::Cone(_)) {
+            return Ok(None);
+        }
+        // the plane's rail and the cap's edge end on the wall's boundary: both must be found
+        let end = band.rail_end(k, 1 - rail, &surface, from, distance, tol)?;
+        let Some(end) =
+            end.filter(|&end| off_line(end, seam.ruling) <= tol && from.distance(end) > tol)
+        else {
+            return Ok(None);
+        };
+        if !seam.cap_edge_is_found(k, &surface, from, end)? {
+            return Ok(None);
+        }
+    }
     Ok(Some(AlongChords {
-        surface: on_own_label(k, own, surface)?,
+        surface,
         sides: rulings.sides,
     }))
 }
@@ -525,6 +885,10 @@ pub(super) fn band_ends_along_rulings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geom::extent2d::Extent2d;
+    use crate::geom::vector2d::Vec2;
+    use crate::surface::cone::Cone;
+    use crate::surface::plane::Plane;
 
     /// The line through `low` and `high` against the band of an edge at radius 50 and height 12
     /// about z, cut back 1 along the top and 1 down the wall: the ring from 50 to 51 and from 11
@@ -580,5 +944,169 @@ mod tests {
         assert!(!round.may_meet((6.0, 0.0), (0.0, 1.0)));
         // along the blended edge: not told
         assert!(round.may_meet((9.0, 9.0), (0.0, 0.0)));
+    }
+
+    /// A pocket's round side wall kept to its rulings, or `None`: of radius 4 about the line
+    /// x = 14, z = 9, along y from 0 to 20, from its ruling at z = 12 down to the angle `down`
+    /// (degrees below the middle). The edge between the top, a plane at z = `top`, and the pocket's
+    /// end wall y = 20 is cut by a 1 x 1 chamfer or a round of radius 1, from y = 21 on the top to
+    /// z = 11 on the end wall.
+    fn beside_the_end_wall(down: f64, flat: bool, top: f64) -> Option<Surface> {
+        let k = Kernel::default();
+        let tol = 1e-6;
+        // the wall's angle on the top, from the middle: its height over the axis is 3 of 4
+        let up = det::asin(0.75).to_degrees();
+        let x = 14.0 + 7.0_f64.sqrt();
+        // turned from the top ruling downwards
+        let start = Vec3::new(7.0_f64.sqrt() / 4.0, 0.0, 0.75);
+        let own = Surface::from(Cone::new_cylinder_bounded(
+            Vec3::new(14.0, 0.0, 9.0),
+            start,
+            Vec3::Y.cross(start),
+            4.0,
+            0.0,
+            up + down,
+            20.0,
+            false,
+            false,
+            false,
+        ));
+        let plane = Surface::from(Plane::new(
+            Vec3::new(0.0, 0.0, top),
+            Vec3::X,
+            Vec3::Y,
+            Vec2::new(1.0, 1.0),
+            &Extent2d::from_bounds(-10.0, -10.0, 40.0, 40.0),
+        ));
+        let from = Vec3::new(x, 20.0, 12.0);
+        let far = Vec3::new(x, 0.0, 12.0);
+        let rulings = rulings_of(&k, &own).unwrap().unwrap();
+        let seam = AngledSeam::between(
+            &k,
+            &plane,
+            &own,
+            &rulings,
+            [from, far],
+            tol,
+            tol,
+            1.0_f64.to_radians(),
+        )
+        .unwrap()?;
+        // the section across the edge, seen along x: its first face the plane, its second the wall
+        let m = Vec3::new(5.0, 20.0, 12.0);
+        let planes = PlanarSection {
+            d: Vec3::X,
+            ends: [Vec3::new(-5.0, 20.0, 12.0), from],
+            m,
+            x: Vec3::Z,
+            y: Vec3::new(0.0, -1.0, 0.0),
+            n2: [(1.0, 0.0), (0.0, 1.0)],
+            centre: (-1.0, -1.0),
+        };
+        let offsets = [-1.0, -1.0];
+        let [c0, c1] = [0, 1].map(|i| planes.contact(i, offsets[i]).unwrap() - m);
+        let section = Section {
+            contacts: [c0, c1].map(|c| in_section(&planes, c)),
+            centre: (!flat).then_some(planes.centre),
+        };
+        let band = Band::Straight {
+            planes,
+            offsets,
+            section,
+        };
+        between_rulings(
+            &k,
+            &band,
+            1,
+            &own,
+            &rulings,
+            Continuity::Natural,
+            7.5,
+            from,
+            Some(&seam),
+            tol,
+        )
+        .unwrap()
+        .map(|held| held.surface)
+    }
+
+    /// A round wall that meets the blended plane at an angle stays its own cylinder where the
+    /// band ends within its sweep. The plane's rail ends on the wall's top ruling run on to
+    /// y = 21, the end wall's rail at z = 11, 2 over the axis (30 degrees up) and the wall goes on
+    /// below that, to the middle or under it.
+    #[test]
+    fn a_wall_at_an_angle_to_the_plane_keeps_its_cylinder() {
+        for flat in [true, false] {
+            for down in [0.0, 60.0] {
+                let held = beside_the_end_wall(down, flat, 12.0).unwrap();
+                let SurfaceKind::Cone(wall) = held.kind() else {
+                    panic!("flat {flat} down to {down}: no cylinder");
+                };
+                assert!(wall.is_cylinder());
+                assert!((wall.base_radius() - 4.0).abs() < 1e-9);
+            }
+        }
+    }
+
+    /// A wall that ends at z = 9 + 4 sin 40 = 11.571, over the end wall's rail at z = 11: the band
+    /// goes past its lower ruling, so the wall is not kept to its rulings.
+    #[test]
+    fn a_wall_the_band_runs_past_is_not_kept_to_its_rulings() {
+        for flat in [true, false] {
+            assert!(beside_the_end_wall(-40.0, flat, 12.0).is_none());
+        }
+    }
+
+    /// A plane 0.01 over the edge's vertices does not hold the wall's ruling: not an angled seam.
+    #[test]
+    fn a_plane_off_the_ruling_is_no_angled_seam() {
+        assert!(beside_the_end_wall(0.0, true, 12.01).is_none());
+    }
+
+    /// A quarter of a cylinder rises from its first ruling, at (2, 0), to the side y > 0: to a band
+    /// there from the plane y = 0, not to one on the other side or on the plane, and not at all
+    /// from the plane x = 2, which it is tangent to.
+    #[test]
+    fn an_angled_wall_rises_to_the_band_s_side_only() {
+        let k = Kernel::default();
+        let own = Surface::from(Cone::new_cylinder_bounded(
+            Vec3::ZERO,
+            Vec3::X,
+            Vec3::Y,
+            2.0,
+            0.0,
+            90.0,
+            5.0,
+            false,
+            false,
+            false,
+        ));
+        let rulings = rulings_of(&k, &own).unwrap().unwrap();
+        // the side of the box the seam, at y = 0, is on
+        let side = side_rulings(&k, &own, &rulings)
+            .unwrap()
+            .iter()
+            .position(|[low, _]| low.y.abs() < 1e-9)
+            .unwrap();
+        let rises = |x_axis: Vec3, to: [f64; 3]| {
+            let plane = Surface::from(Plane::new(
+                Vec3::new(2.0, 0.0, 0.0),
+                x_axis,
+                Vec3::Z,
+                Vec2::new(1.0, 1.0),
+                &Extent2d::from_bounds(-10.0, -10.0, 10.0, 10.0),
+            ));
+            let ends = [Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 5.0)];
+            AngledSeam::between(&k, &plane, &own, &rulings, ends, 1e-6, 1e-6, 0.01)
+                .unwrap()
+                .unwrap()
+                .rises_into_the_sweep(&k, &own, &rulings, side, Vec3::from_array(to), 1e-6)
+                .unwrap()
+        };
+        assert!(rises(Vec3::X, [3.0, 1.0, 1.0]));
+        assert!(!rises(Vec3::X, [3.0, -1.0, 1.0]));
+        assert!(!rises(Vec3::X, [3.0, 1e-7, 1.0]));
+        assert!(!rises(Vec3::Y, [1.0, 1.0, 1.0]));
+        assert!(!rises(Vec3::Y, [3.0, 1.0, 1.0]));
     }
 }

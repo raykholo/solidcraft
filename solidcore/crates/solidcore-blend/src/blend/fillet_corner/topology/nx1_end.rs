@@ -150,6 +150,31 @@ fn cylindrical_end_wall_proof(k: &Kernel, surface: &Surface) -> Result<bool> {
     }
 }
 
+/// The two side edges of an End whose blended faces are not tangent to its end face `face`: the
+/// one of the blended edge's convexity (`same`), whose ruling the cap may run on along
+/// (`extend_edge`), then the other one. `None` where the two are not told apart so, or one is no
+/// edge of `face`.
+fn angled_side_edges(
+    target: &Brep,
+    face: FaceId,
+    extend_edge: Option<EdgeId>,
+    same: [bool; 2],
+    sides: [EdgeuseId; 2],
+) -> Result<Option<[EdgeId; 2]>> {
+    let [first, second] = sides;
+    let (seam, other) = match same {
+        [true, false] => (first, second),
+        [false, true] => (second, first),
+        _ => return Ok(None),
+    };
+    let (Some(seam), Some(other)) = (eu1::edge(target, seam)?, eu1::edge(target, other)?) else {
+        return Ok(None);
+    };
+    let bounds = |e| Ok::<_, SolidError>(edge::edgeuse_of_face(target, e, Some(face))?.is_some());
+    Ok((extend_edge == Some(seam) && seam != other && bounds(seam)? && bounds(other)?)
+        .then_some([seam, other]))
+}
+
 /// A tangent end's rail can cross a natural boundary beyond the seam's trim.
 /// Continue parallel to that boundary, on which the rib starts.
 fn tangent_end_extension_sides(
@@ -2933,8 +2958,9 @@ impl FilletCorner {
             // Not upstream (#38632): on a chamfer's face that the band ends on within that
             // face's own length, only the sides across it are continued. Another corner's
             // continuation of the face is not to be lost for it: one must hold the other.
-            // Likewise (#44916) a round wall that a blended face runs tangent into, where the
-            // band ends within the wall's own sweep.
+            // Likewise (#44916) a round wall that a blended face runs tangent into, or a blended
+            // plane meets at an angle along a ruling, where the band ends within the wall's own
+            // sweep.
             let along_chords = if matches!(solver, SolverObject::ConstantRadius(_))
                 && mixed
                 && total == 3
@@ -2944,19 +2970,41 @@ impl FilletCorner {
                 && seam.is_none()
                 && square_end.is_none()
             {
-                chord_end::band_ends_along_chords(
+                let own = need(
+                    target.face(face)?.surface.as_ref(),
+                    "end face without surface",
+                )?;
+                let tol = self.this_approx_tol_3d();
+                let on_chamfer = chord_end::band_ends_along_chords(
                     k,
                     target,
                     solver.base(),
-                    need(
-                        target.face(face)?.surface.as_ref(),
-                        "end face without surface",
-                    )?,
+                    own,
                     extension,
                     ext_dist,
                     vertex,
-                    self.this_approx_tol_3d(),
-                )?
+                    tol,
+                )?;
+                let angled = if on_chamfer.is_none() {
+                    angled_side_edges(target, face, extend_edge, same, sides)?
+                } else {
+                    None
+                };
+                match angled {
+                    Some(seam_and_other) => along_rulings::band_ends_along_angled_rulings(
+                        k,
+                        target,
+                        solver.base(),
+                        own,
+                        extension,
+                        ext_dist,
+                        vertex,
+                        seam_and_other,
+                        tol,
+                        self.tangency_tol_radians,
+                    )?,
+                    None => on_chamfer,
+                }
             } else if let Some((_, _, other)) = one_tangent_side.filter(|_| square_end.is_none()) {
                 along_rulings::band_ends_along_rulings(
                     k,
