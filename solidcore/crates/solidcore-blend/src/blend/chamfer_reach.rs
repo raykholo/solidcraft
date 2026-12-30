@@ -312,9 +312,12 @@ pub struct Between {
     pub first: Vec3,
 }
 
+/// Two opposite corners of a box and the matrix that places it ([`far_box`]).
+type FarBox = ([f64; 3], [f64; 3], [[f64; 4]; 4]);
+
 /// The box from the flat through `origin`, square to the unit `away`, on the side `away` points to and
 /// past every point within `span` of `origin`: its corner, lengths and frame ([`Between`]).
-fn far_box(origin: Point3, away: Vec3, span: f64) -> Result<([f64; 3], [f64; 3], [[f64; 4]; 4])> {
+fn far_box(origin: Point3, away: Vec3, span: f64) -> Result<FarBox> {
     // the axis least along `away` is never parallel to it
     let [x, y, z] = [away.x.abs(), away.y.abs(), away.z.abs()];
     let aside = if x <= y && x <= z {
