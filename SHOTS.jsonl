@@ -1,0 +1,39 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 4}
+{"method": "ui.click", "params": {"x": 1245, "y": 576}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Bracket"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [0, 0, -10], "length": 40, "width": 24, "height": 10, "operation": "new", "body_name": "Bracket"}}}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [0, 4, 0], "length": 28, "width": 20, "height": 4, "operation": "join", "targets": ["Bracket"]}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43616-1-part.png"}}
+{"method": "engine.execute", "params": {"command": "solid.fillet", "params": {"edges": [[14, 4, 0]], "radius": 8}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43616-2-home.png"}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.camera", "params": {"target": [24, 3, 1], "yaw": -0.7, "pitch": 0.45, "distance": 45}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43616-3-near.png"}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.camera", "params": {"target": [14, 3, 0], "yaw": 1.35, "pitch": 0.15, "distance": 40}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43616-4-end.png"}}
