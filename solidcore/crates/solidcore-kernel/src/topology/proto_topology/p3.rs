@@ -132,6 +132,10 @@
 //!   vertex for two classifications onto vertices farther apart than the intersection
 //!   tolerance of the two (a distance upstream's `sm_FindPositionFromPCs` only reports and
 //!   then covers by the new proto vertex's tolerance).
+//! - **An edge clear of a cylinder is off its rim** (not upstream, #39486): only where a cut is made
+//!   again because it was refused, and reads such edges so, a classification onto an edge proved
+//!   clear of a cylinder and one onto an edge of that cylinder's face make no proto vertex
+//!   (`edges_proved_apart`).
 //! - **Recursion.** None.
 //! - **Upper split child's interval** (WR-101): upstream's `SmProtoEdge::Split` sets
 //!   the upper child's interval from this edge's interval after clamping it, so the upper
@@ -148,6 +152,7 @@
 //!   topology, offset and fillet intersector units, four calls replace a group, one
 //!   each.
 
+use crate::curve::contact::proved_off_cylinder;
 use crate::curve::curve::p2::Curve;
 use crate::curve::curve::p6::is_measurable_box;
 use crate::curve::curve::p8::CurveIntersectOptions;
@@ -513,6 +518,20 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                     return Ok((None, false));
                 }
             }
+        }
+
+        // Not upstream (#39486): an edge proved clear of a cylinder has no point in common with an
+        // edge of that cylinder's face, though a curve that ends on the one is still within the
+        // band of both edges' tolerances of the other. No proto vertex is made there where the
+        // operation reads such edges so; the tries before that one note that there was one.
+        let boundaries = k.contact_readings().cylinder_boundaries();
+        if (boundaries.are_apart_from_rims() || boundaries.seek_a_rim())
+            && edges_proved_apart(k, geometry, pc1, pc2)?
+        {
+            if boundaries.are_apart_from_rims() {
+                return Ok((None, false));
+            }
+            boundaries.note_on_rim();
         }
 
         // Not upstream: with no curve, two classifications onto edges are the crossing of
@@ -5266,6 +5285,80 @@ fn only_cuts_a_corner(
     Ok(false)
 }
 
+/// Not upstream (#39486): whether the two edges `pc1` and `pc2` lie on are proved to have no point
+/// in common, because one is a spline that lies all over farther off a cylinder than the two
+/// coincide within ([`proved_off_cylinder`]) and the other is an edge of a face on that cylinder. The
+/// distance is the coincidence rule's own, with the widest tolerance of the edges and the face.
+/// `false` where either is on no edge, and where it is not proved. Where a refused cut is made again
+/// the cylinder may also be one kept as a spline
+/// ([`AnalyticSupport::for_boundary_classification`]).
+///
+/// # Errors
+///
+/// Cancellation; any other failure proves nothing.
+fn edges_proved_apart<O: ClassObject>(
+    k: &Kernel,
+    geometry: &impl ProtoBrep<O>,
+    pc1: &PointClassification<O>,
+    pc2: &PointClassification<O>,
+) -> Result<bool> {
+    let (Some(edge1), Some(edge2)) = (pc1.edge_object(), pc2.edge_object()) else {
+        return Ok(false);
+    };
+    let again = k.contact_readings().cylinder_boundaries().are_apart();
+    for (clear, rim) in [(edge1, edge2), (edge2, edge1)] {
+        let Some(curve) = geometry
+            .edge_curve(clear)
+            .flatten()
+            .and_then(|c| geometry.curve(c))
+        else {
+            continue;
+        };
+        if !matches!(curve.kind(), CurveKind::BSpline(_)) {
+            continue;
+        }
+        let (Some(zone), Some(rim_zone)) = (
+            geometry.topology_tolerance(clear),
+            geometry.topology_tolerance(rim),
+        ) else {
+            continue;
+        };
+        // a walk that fails proves nothing, and is no reason for a first try to end otherwise
+        let faces = match geometry.edge_faces(rim) {
+            Ok(faces) => faces,
+            Err(e) if e.is_cancelled() => return Err(e),
+            Err(_) => continue,
+        };
+        for face in faces {
+            let (Some(surface), Some(face_zone)) = (
+                geometry
+                    .face_surface(face)
+                    .flatten()
+                    .and_then(|s| geometry.surface(s)),
+                geometry.topology_tolerance(face),
+            ) else {
+                continue;
+            };
+            let support = if again {
+                match AnalyticSupport::for_boundary_classification(k, surface) {
+                    Ok(support) => support,
+                    Err(e) if e.is_cancelled() => return Err(e),
+                    Err(_) => None,
+                }
+            } else {
+                AnalyticSupport::of(surface)
+            };
+            let Some(support) = support else {
+                continue;
+            };
+            if proved_off_cylinder(k, curve, zone, &support, max2(rim_zone, face_zone))? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Not upstream (solidcraft#22787): whether `pc` lies on an edge whose curve is `curve`.
 fn on_edge_curve<O: ClassObject>(
     geometry: &impl ProtoBrep<O>,
@@ -5646,6 +5739,8 @@ mod tests {
         use_faces: Vec<Option<H>>,
         /// The surface every face is on.
         surface: Option<Surface>,
+        /// The faces edge 10 is on; any other edge is on none.
+        rim_faces: Vec<H>,
     }
 
     impl Pool {
@@ -5672,6 +5767,7 @@ mod tests {
                 seam: None,
                 use_faces: Vec::new(),
                 surface: None,
+                rim_faces: Vec::new(),
             }
         }
     }
@@ -5755,8 +5851,12 @@ mod tests {
         fn edge_brep(&self, _edge: H) -> Result<Option<crate::geom::attribute::ObjectKey>> {
             Ok(None)
         }
-        fn edge_faces(&self, _edge: H) -> Result<Vec<H>> {
-            Ok(Vec::new())
+        fn edge_faces(&self, edge: H) -> Result<Vec<H>> {
+            Ok(if edge == edg(10) {
+                self.rim_faces.clone()
+            } else {
+                Vec::new()
+            })
         }
     }
 
@@ -6531,6 +6631,133 @@ mod tests {
             .find_or_create_proto_vertex_pcs(&k, &pool, &mut on(4), &mut on(5))
             .unwrap();
         assert!(pv.is_some() && created);
+    }
+
+    /// #39486: a cylinder of radius 32 with an edge along it, x = 32 and y = 0, and a spline that
+    /// climbs round it at the radius 32 + gap, passing that edge at z = 0. The rational quadratic
+    /// quarter circle keeps its radius exactly, so the two are the gap apart there. Both edges are
+    /// held to 1e-5. At 1.5e-5 the spline is proved clear of the cylinder and so of its edge, though
+    /// within the 2e-5 of both tolerances: no proto vertex where the operation reads it so,
+    /// whichever B-rep each edge is of, and a first try notes the pair. So it is as far inside the
+    /// cylinder. At 0.5e-5 nothing is proved. A flat face on the edge proves nothing either. The cylinder kept as a spline is
+    /// known for one only once a refused cut is made again: the first try notes nothing there, the
+    /// second does.
+    #[test]
+    fn an_edge_clear_of_a_cylinder_has_no_vertex_on_the_cylinders_edge() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::kernel::{ContactReadings, CylinderBoundaries};
+        use crate::nurbs::b_spline_curve::BSplineCurve;
+        use crate::nurbs::crv_basic::Curve as NurbCurve;
+        use crate::nurbs::math::CPoint;
+        use crate::surface::plane::Plane;
+
+        let mut k = Kernel::default();
+        let cylinder = Surface::from(
+            Cone::new_cylinder_unbounded(
+                &k,
+                Point3::ZERO,
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                32.0,
+                false,
+                false,
+            )
+            .unwrap(),
+        );
+        let placement = Axis2Placement::new(Vec3::ZERO, Vec3::X, Vec3::Y);
+        let written =
+            Cone::create_canonical_cylinder_from_written_frame(&k, &placement, 32.0).unwrap();
+        let as_spline = Surface::from(
+            crate::blend::fillet_section::station::as_b_spline(&k, &Surface::from(written))
+                .unwrap()
+                .unwrap()
+                .into_owned(),
+        );
+        let climbing = |r: f64| {
+            let w = std::f64::consts::FRAC_1_SQRT_2;
+            Curve::from(BSplineCurve::from_nurb(
+                NurbCurve::new(
+                    vec![
+                        CPoint::new(r, 0.0, 0.0, 1.0),
+                        CPoint::new(r * w, r * w, 0.5 * w, w),
+                        CPoint::new(0.0, r, 1.0, 1.0),
+                    ],
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                )
+                .unwrap(),
+                3,
+                false,
+            ))
+        };
+        let along = Curve::from(
+            Line::create_line_segment(
+                3,
+                Vec3::new(32.0, 0.0, 0.0),
+                Vec3::new(32.0, 0.0, 10.0),
+                None,
+            )
+            .unwrap(),
+        );
+        let start = along.natural_interval().min();
+        let on = |edge: H, t: f64| {
+            let mut pc = PointClassification::new(1e-5);
+            pc.set_class_object(PointClassType::Edge, Some(edge));
+            pc.set_t_param(t, false);
+            pc
+        };
+        let flat = Surface::from(Plane::from_normal(
+            Point3::new(32.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ));
+        for (gap, surface, clear, plain) in [
+            (1.5e-5, &cylinder, true, true),
+            (-1.5e-5, &cylinder, true, true),
+            (0.5e-5, &cylinder, false, true),
+            (1.5e-5, &as_spline, true, false),
+            (0.5e-5, &as_spline, false, false),
+            (1.5e-5, &flat, false, true),
+        ] {
+            let mut pool = Pool::new();
+            pool.curves = vec![along.clone(), climbing(32.0 + gap)];
+            pool.surface = Some(surface.clone());
+            pool.rim_faces = vec![H(0, ClassObjectKind::Face)];
+            for rim_first in [true, false] {
+                let (rim, spline) = (on(edg(10), start), on(edg(11), 0.0));
+                let (pc1, pc2) = if rim_first {
+                    (rim, spline)
+                } else {
+                    (spline, rim)
+                };
+                // The pool has no B-rep to measure an edge's point in, so a pair that is not
+                // turned away here ends in an error: only what the check itself does is asked.
+                let mut asked = |boundaries: &CylinderBoundaries| {
+                    k.set_contact_readings(
+                        ContactReadings::default().with_cylinder_boundaries(boundaries),
+                    );
+                    let (b, e) = (H(100, ClassObjectKind::Other), Brep::new());
+                    let mut m =
+                        ProtoTopologyManager::new(&k, (b, &e), (b, &e), b, 5e-6, 1e-3, -1.0)
+                            .unwrap();
+                    let (mut pc1, mut pc2) = (pc1, pc2);
+                    m.find_or_create_proto_vertex_pcs(&k, &pool, &mut pc1, &mut pc2)
+                        .ok()
+                };
+                let turned_away = asked(&CylinderBoundaries::apart_from_rims());
+                assert_eq!(turned_away == Some((None, false)), clear, "gap {gap}");
+                let watched = CylinderBoundaries::watched();
+                let first = asked(&watched);
+                assert_ne!(
+                    first,
+                    Some((None, false)),
+                    "gap {gap}: the first try is as it was"
+                );
+                assert_eq!(watched.on_rim(), clear && plain, "gap {gap}");
+                let apart = CylinderBoundaries::apart();
+                assert_ne!(asked(&apart), Some((None, false)), "gap {gap}");
+                assert_eq!(apart.on_rim(), clear, "gap {gap}");
+            }
+        }
     }
 
     /// The vertices' distance is measured even when a classification starts without

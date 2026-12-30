@@ -71,11 +71,12 @@ pub(crate) fn note_misread_boundary(
 }
 
 /// Whether the spline `curve` lies all over farther off the cylinder `support` than the two
-/// coincide within. `false` for any other pair, and where it is not proved.
+/// coincide within, however the operation reads such edges. `false` for any other pair, and where
+/// it is not proved.
 ///
 /// # Errors
 /// Cancellation.
-fn proved_off_cylinder(
+pub(crate) fn proved_off_cylinder(
     k: &Kernel,
     curve: &Curve,
     zone: f64,

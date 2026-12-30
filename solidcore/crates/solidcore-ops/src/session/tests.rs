@@ -1456,6 +1456,44 @@ fn a_refused_cut_with_a_closed_edge_across_a_gap_is_first_made_again_without_it(
     assert_eq!(run([Err(1), Err(2), Ok(true)], false), (Err(1), 2));
 }
 
+/// #39486: a refused cut in which an edge clear of a cylinder was given a vertex on the cylinder's rim
+/// is made again without that vertex, after the two other ways. The vertex may be noted by the second
+/// try alone, as on a cylinder kept as a spline.
+#[test]
+fn a_refused_cut_with_a_clear_edge_on_a_rim_is_last_made_again_without_that_vertex() {
+    let run = |answers: [std::result::Result<bool, u8>; 3], met: bool, from: usize| {
+        let mut calls = 0_usize;
+        let answer = settling_cylinder_boundaries(
+            || {
+                calls += 1;
+                CONTACTS.with(|c| {
+                    let readings = c.borrow();
+                    let boundaries = readings.cylinder_boundaries();
+                    if calls >= from {
+                        boundaries.note_on_rim();
+                    }
+                    if met {
+                        boundaries.note_met();
+                    }
+                });
+                answers[calls - 1]
+            },
+            std::result::Result::is_err,
+            |r| matches!(r, Ok(true)),
+            |r| matches!(r, Ok(true)),
+        );
+        (answer, calls)
+    };
+    assert_eq!(run([Ok(true), Err(2), Err(3)], true, 1), (Ok(true), 1));
+    assert_eq!(run([Err(1), Ok(true), Err(3)], true, 1), (Ok(true), 2));
+    assert_eq!(run([Err(1), Err(2), Ok(true)], true, 1), (Ok(true), 3));
+    assert_eq!(run([Err(1), Err(2), Ok(true)], true, 2), (Ok(true), 3));
+    assert_eq!(run([Err(1), Err(2), Ok(true)], true, 3), (Err(1), 2));
+    assert_eq!(run([Err(1), Ok(true), Err(3)], false, 1), (Ok(true), 2));
+    assert_eq!(run([Ok(false), Ok(true), Err(3)], false, 1), (Ok(true), 2));
+    assert_eq!(run([Err(1), Err(2), Err(3)], true, 1), (Err(1), 3));
+}
+
 /// #35484: work tried again because the body check refused it does not settle for the answer
 /// without the added crossings, which nothing holds against the dips here: its refusal stands.
 #[test]

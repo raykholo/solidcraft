@@ -965,6 +965,13 @@ impl ContactReadings {
 /// operation's own tolerance, though both B-reps have one vertex for the two: the curve is then a
 /// closed edge there, which cuts its face in two. [`Self::one_place`] takes it as that vertex, with
 /// the edges read by the tolerance, and [`Self::apart`] does so too.
+///
+/// On a rod the same corner lies outside the part. The curve that a leaning flank makes in the end
+/// face then crosses the rim well before it reaches the corner, and its end there is still within
+/// the band of both edges' tolerances of the rim: the rim gets a second vertex, on the corner's
+/// edge, beside the one where the flank crosses it. [`Self::apart_from_rims`] makes no vertex there:
+/// an edge proved clear of the cylinder meets none of the edges of the cylinder's face.
+///
 /// A clone notes into the same record.
 #[derive(Clone, Debug, Default)]
 pub struct CylinderBoundaries {
@@ -972,6 +979,7 @@ pub struct CylinderBoundaries {
     met: Arc<AtomicBool>,
     misread: Arc<AtomicBool>,
     looped: Arc<AtomicBool>,
+    on_rim: Arc<AtomicBool>,
 }
 
 /// What [`CylinderBoundaries`] does with a spline edge beside a cylinder.
@@ -986,6 +994,8 @@ enum BoundaryReading {
     OnePlace,
     /// Apart where the edge's own polynomial proves it clear; a gap as in [`Self::OnePlace`].
     Apart,
+    /// As [`Self::Apart`], and such an edge meets no edge of the cylinder's face either.
+    ApartFromRims,
 }
 
 impl CylinderBoundaries {
@@ -1018,9 +1028,49 @@ impl CylinderBoundaries {
         }
     }
 
-    /// Whether these are [`Self::apart`].
+    /// As [`Self::apart`], and an edge proved clear of a cylinder has no point in common with an edge
+    /// of that cylinder's face.
+    #[must_use]
+    pub fn apart_from_rims() -> Self {
+        Self {
+            reading: BoundaryReading::ApartFromRims,
+            ..Self::default()
+        }
+    }
+
+    /// Whether these are [`Self::apart`] or [`Self::apart_from_rims`].
     pub(crate) fn are_apart(&self) -> bool {
-        self.reading == BoundaryReading::Apart
+        matches!(
+            self.reading,
+            BoundaryReading::Apart | BoundaryReading::ApartFromRims
+        )
+    }
+
+    /// Whether these are [`Self::apart_from_rims`].
+    pub(crate) fn are_apart_from_rims(&self) -> bool {
+        self.reading == BoundaryReading::ApartFromRims
+    }
+
+    /// Notes that an edge proved clear of a cylinder was given a point in common with an edge of
+    /// that cylinder's face.
+    pub fn note_on_rim(&self) {
+        self.on_rim.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether an edge proved clear of a cylinder was given a point in common with an edge of that
+    /// cylinder's face: [`Self::apart_from_rims`] reads it otherwise.
+    #[must_use]
+    pub fn on_rim(&self) -> bool {
+        self.on_rim.load(Ordering::Relaxed)
+    }
+
+    /// Whether such a point is still to be asked for [`Self::note_on_rim`]: by a first try that
+    /// watches for it, and by [`Self::apart`], which also sees it on a cylinder kept as a spline.
+    pub(crate) fn seek_a_rim(&self) -> bool {
+        matches!(
+            self.reading,
+            BoundaryReading::Watched | BoundaryReading::Apart
+        ) && !self.on_rim()
     }
 
     /// Notes, where these are [`Self::watched`], that a spline edge was read beside a cylinder, or
@@ -1059,7 +1109,7 @@ impl CylinderBoundaries {
     pub(crate) fn gap_is_one_place(&self) -> bool {
         matches!(
             self.reading,
-            BoundaryReading::OnePlace | BoundaryReading::Apart
+            BoundaryReading::OnePlace | BoundaryReading::Apart | BoundaryReading::ApartFromRims
         )
     }
 
