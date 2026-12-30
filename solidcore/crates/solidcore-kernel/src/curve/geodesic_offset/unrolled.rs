@@ -178,10 +178,12 @@ impl Unrolled {
         periods: (f64, f64),
         settle: f64,
     ) -> Result<Option<Self>> {
+        eprintln!("PROBE kind {:.300} domain {domain:?} periods {periods:?}", format!("{:?}", surface.kind()));
+        if !matches!(surface.kind(), SurfaceKind::Plane(_) | SurfaceKind::Cone(_)) { match analytic_of(k, surface, 0.0) { Ok(r) => eprintln!("PROBE analytic {:?}", r.map(|r| (r.exact, r.support.is_some()))), Err(e) => eprintln!("PROBE analytic err {e:?}") } }
         let implicit = match surface.kind() {
             SurfaceKind::Plane(_) | SurfaceKind::Cone(_) => match AnalyticSupport::of(surface) {
                 Some(support) => support.implicit(),
-                None => return Ok(None),
+                None => { eprintln!("PROBE none read 1"); return Ok(None) },
             },
             SurfaceKind::BSpline(_)
             | SurfaceKind::SurfOfExtrusion(_)
@@ -190,21 +192,21 @@ impl Unrolled {
                 // parameter lines rulings and circles)
                 match analytic_of(k, surface, 0.0)? {
                     Some(r) if r.exact && r.support.is_some() => r.implicit,
-                    _ => return Ok(None),
+                    _ => { eprintln!("PROBE none read 2"); return Ok(None) },
                 }
             }
-            _ => return Ok(None),
+            _ => { eprintln!("PROBE none read 3"); return Ok(None) },
         };
         let Some([p, su, sv]) = tangents(k, surface, domain.mid())? else {
-            return Ok(None);
+            { eprintln!("PROBE none read 4"); return Ok(None) };
         };
         let Ok(normal) = su.cross(sv).unitize() else {
-            return Ok(None);
+            { eprintln!("PROBE none read 5"); return Ok(None) };
         };
         let (shape, shape_normal) = match implicit {
             Implicit::Plane { .. } if periods == (0.0, 0.0) => {
                 let Some(plate) = Plate::read(k, surface, domain, p)? else {
-                    return Ok(None);
+                    { eprintln!("PROBE none read 6"); return Ok(None) };
                 };
                 let n = plate.normal;
                 (Shape::Plate(plate), n)
@@ -212,18 +214,18 @@ impl Unrolled {
             Implicit::Cone { .. } => {
                 let Some(round) = Round::read(k, surface, domain, periods, &implicit, [p, su, sv])?
                 else {
-                    return Ok(None);
+                    { eprintln!("PROBE none read 7"); return Ok(None) };
                 };
                 let n = round.normal(round.x);
                 (Shape::Round(round), n)
             }
-            _ => return Ok(None),
+            _ => { eprintln!("PROBE none read 8"); return Ok(None) },
         };
         let facing = normal.dot(shape_normal);
         // (the surface's normal is the shape's, either way: anything else was misread)
         #[allow(clippy::neg_cmp_op_on_partial_ord)] // refuses NaN too
         if !(facing.abs() >= 1.0 - LEAN) {
-            return Ok(None);
+            { eprintln!("PROBE none read 9"); return Ok(None) };
         }
         let slack = SIDE_REL * shape.size();
         Ok((slack.is_finite() && settle.is_finite()).then_some(Self {
@@ -409,11 +411,11 @@ impl Round {
             tan_angle: tan,
         } = *implicit
         else {
-            return Ok(None);
+            { eprintln!("PROBE none round 1"); return Ok(None) };
         };
         let [p, su, sv] = middle;
         let Ok(axis) = axis.unitize() else {
-            return Ok(None);
+            { eprintln!("PROBE none round 2"); return Ok(None) };
         };
         // the unit direction from the axis to a point, and its height
         let about = |p: Vec3| {
@@ -422,7 +424,7 @@ impl Round {
             (d - axis * h).unitize().ok().map(|out| (out, h))
         };
         let Some((x, h_mid)) = about(p) else {
-            return Ok(None);
+            { eprintln!("PROBE none round 3"); return Ok(None) };
         };
         let y = axis.cross(x);
         // which parameter runs round, the other along the ruling
@@ -432,7 +434,7 @@ impl Round {
         } else if share(sv) >= 1.0 - LEAN && share(su) <= LEAN {
             false
         } else {
-            return Ok(None);
+            { eprintln!("PROBE none round 4"); return Ok(None) };
         };
         let (round_period, ruling_period) = if round_u {
             (period_u, period_v)
@@ -440,7 +442,7 @@ impl Round {
             (period_v, period_u)
         };
         if ruling_period != 0.0 {
-            return Ok(None);
+            { eprintln!("PROBE none round 5"); return Ok(None) };
         }
         let mid = domain.mid();
         let (ui, vi) = (domain.u_interval(), domain.v_interval());
@@ -478,7 +480,7 @@ impl Round {
         let least = -1e-9 * (r0.abs() + r1.abs());
         #[allow(clippy::neg_cmp_op_on_partial_ord)] // refuses NaN too
         if !(r_mid > 0.0 && r0 >= least && r1 >= least && heights[0] < heights[1]) {
-            return Ok(None);
+            { eprintln!("PROBE none round 6"); return Ok(None) };
         }
         if round_period > 0.0 {
             return Ok(Some(made));
@@ -508,12 +510,12 @@ impl Round {
             for stop in stops {
                 for at in [0.5 * (from + stop), stop] {
                     let Some((next, _)) = about(s.evaluate_point(k, uv(Some(at), None))?) else {
-                        return Ok(None);
+                        { eprintln!("PROBE none round 7"); return Ok(None) };
                     };
                     let step = det::atan2(out.cross(next).dot(axis), out.dot(next));
                     // (all one way round, and never so far that the way is not told)
                     if step.abs() > LONGEST_STEP || step * sum < 0.0 {
-                        return Ok(None);
+                        { eprintln!("PROBE none round 8"); return Ok(None) };
                     }
                     sum += step;
                     out = next;
