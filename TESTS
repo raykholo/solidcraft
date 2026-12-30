@@ -1,0 +1,10 @@
+solidcore-kernel spline_clear
+solidcore-kernel a_cylinder
+solidcore-ops a_cut_is_made_again
+solidcore-ops normal_plane_coil
+solidcraft-smlib normal_plane_groove
+solidcraft-engine coil
+solidcraft-engine a_grooved_ring
+solidcore-kernel proto_topology
+solidcore-ops session
+solidcraft-kernel-solidcore validation
