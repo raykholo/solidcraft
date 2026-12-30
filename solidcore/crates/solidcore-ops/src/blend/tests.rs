@@ -943,11 +943,21 @@ fn a_refused_attempt_leaves_no_narrow_width_for_the_retry_that_builds() {
             Ok(())
         },
         || Ok(None),
+        None,
+        |_| (),
     );
     assert_eq!((made, runs.get()), (Ok(()), 2));
     assert_eq!(take_narrow_rim_chamfer(), None);
 
-    held_or_one_offset(&part, true, || rolled().map(|_| ()), || Ok(None)).unwrap();
+    held_or_one_offset(
+        &part,
+        true,
+        || rolled().map(|_| ()),
+        || Ok(None),
+        None,
+        |_| (),
+    )
+    .unwrap();
     let [width, asked] = take_narrow_rim_chamfer().expect("the built chamfer's width");
     assert!(
         width < asked && (asked - 1.5).abs() < 1e-9,
