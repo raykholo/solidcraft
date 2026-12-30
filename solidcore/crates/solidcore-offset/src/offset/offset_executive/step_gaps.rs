@@ -5234,6 +5234,11 @@ impl OffsetExecutive {
         } else {
             None
         };
+        eprintln!("PROBE 2 vanishes: offset {f:?}, input edge {edge:?}, input face {face:?}");
+        if let Some((a, z)) = edge.and_then(|e| edge::start_end_vertices(original, e).ok()) {
+            let at = |v: Option<VertexId>| v.and_then(|v| original.vertex(v).ok()).map(|v| v.point);
+            eprintln!("PROBE 2   from {:?} to {:?}", at(a), at(z));
+        }
         Failure::new(OP, OffsetFailure::EdgeVanishes { edge, face }).into_error()
     }
 

@@ -8854,6 +8854,10 @@ impl OffsetGeometryCreation {
             }
             corner += ext.evaluate_point(k, dropped.result_uv)? - point;
         }
+        for &place in places {
+            let off = distance(corner, place);
+            eprintln!("PROBE 6 corner {point:?} carried {off:e} from a touch, tol {tol:e}");
+        }
         Ok(places
             .iter()
             .copied()

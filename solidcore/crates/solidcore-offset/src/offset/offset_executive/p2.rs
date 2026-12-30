@@ -6350,6 +6350,24 @@ pub fn shell_brep_simple_reporting(
     kernel.dip_touches.pass_over(false);
     let first = shell_leaving_out_ledges(kernel, original, options, faces);
     let met = kernel.dip_touches.pass_over(false);
+    eprintln!(
+        "PROBE 1 first: {} met={met}",
+        first.as_ref().map_or_else(ToString::to_string, |_| "built".into())
+    );
+    for v in crate::topology::brep::p1::vertices(original, None)? {
+        let p = original.vertex(v)?;
+        eprintln!("PROBE 0 {v:?} {:?} tol {:e}", p.point, p.tolerance);
+        for e in crate::topology::vertex::edges(original, v, None)? {
+            let kind = original.edge(e)?.curve.as_ref().map(|c| c.kind().clone());
+            let kind = format!("{kind:?}").chars().take(16).collect::<String>();
+            eprintln!(
+                "PROBE 0   {e:?} {kind} {:?} faces {:?} tol {:e}",
+                crate::topology::edge::start_end_vertices(original, e)?,
+                crate::topology::edge::faces(original, e, None)?,
+                original.edge(e)?.tolerance
+            );
+        }
+    }
     let mut refused = match first {
         Err(e) if e.is_offset_edge_vanishes() => e,
         r => return r,
@@ -6363,12 +6381,21 @@ pub fn shell_brep_simple_reporting(
             r => return r,
         };
     }
-    let flush = match super::dip_corners::at_touches(kernel, original) {
+    let flush = super::dip_corners::at_touches(kernel, original);
+    eprintln!(
+        "PROBE 3 corner moved: {:?}",
+        flush.as_ref().map(Option::is_some).map_err(ToString::to_string)
+    );
+    let flush = match flush {
         Ok(Some(flush)) => flush,
         Err(e) if e.is_cancelled() => return Err(e),
         _ => return Err(refused),
     };
     let again = shell_leaving_out_ledges(kernel, &flush, options, faces);
+    eprintln!(
+        "PROBE 4 with it moved: {}",
+        again.as_ref().map_or_else(ToString::to_string, |_| "built".into())
+    );
     whole_or_refused(kernel, original, options, faces, again, refused)
 }
 
@@ -6453,8 +6480,10 @@ fn whole_or_refused(
     let wall = -options.offset.distance;
     let kept = again.and_then(|made| {
         let shell = &made.shell;
-        let whole = !wall_room::opening_lost(kernel, original, shell, faces, wall)?
-            && wall_room::wall_kept(kernel, original, shell, faces, wall)?;
+        let lost = wall_room::opening_lost(kernel, original, shell, faces, wall)?;
+        let kept = wall_room::wall_kept(kernel, original, shell, faces, wall)?;
+        eprintln!("PROBE 5 opening lost {lost}, wall kept {kept}");
+        let whole = !lost && kept;
         Ok(whole.then_some(made))
     });
     match kept {
