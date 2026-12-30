@@ -739,6 +739,13 @@ fn went_past(e: &SmError) -> bool {
     matches!(why, Why::EdgeVanishes { .. } | Why::LoopsCross { .. } | Why::LoopGapUncertified | Why::ReachUncertified | Why::Unsound { .. })
 }
 
+/// Whether the kernel refused a move because the body it made is not sound.
+fn unsound(e: &SmError) -> bool {
+    use solidcore_ops::{Error as Ops, OffsetRefusal as Why};
+    let (SmError::Refused(refusal) | SmError::RefusedWithDiagnostic { refusal, .. }) = e else { return false };
+    matches!(refusal, Ops::OffsetRefused { why: Why::Unsound { .. }, .. })
+}
+
 /// [`crate::offset_faces`] through SMLib: the faces picked at `at`, and those on one surface
 /// with them ([`picked_faces`]), moved `distance` along their outward normals. The moved faces
 /// are the faces themselves, moved (Modified); they are returned too, in `b`'s face order. The body holds the axes of the rounds the move extended
@@ -804,6 +811,7 @@ fn offset_picked(b: &Body, (sb, order): (&Brep, Option<Order>), picked: PickedFa
     };
     let run = tagged.offset_faces_by_index(&picked.smlib, distance);
     let past = run.as_ref().is_err_and(went_past);
+    let unsound = run.as_ref().is_err_and(unsound);
     let (r, extended) = match run.map_err(|e| refused(NAME, None, e)) {
         Ok(r) => r,
         Err(e) if solidcraft_smlib::stop::current().is_some_and(|s| s.is_stopped()) => return Err(e),
@@ -822,9 +830,19 @@ fn offset_picked(b: &Body, (sb, order): (&Brep, Option<Order>), picked: PickedFa
             {
                 return Ok((record::after(moved, &healed, &record::counts(&[b])), picked.input));
             }
-            let moved = moved.ok_or(e)?;
-            one_meant(&moved)?;
-            return Ok((moved, picked.input));
+            if let Some(moved) = moved {
+                one_meant(&moved)?;
+                return Ok((moved, picked.input));
+            }
+            if !unsound {
+                return Err(e);
+            }
+            // (#44447) refused every other way: the edges found again end at the body's own corners
+            match tagged.offset_faces_leaving_corners(&picked.smlib, distance) {
+                Ok(r) => r,
+                Err(stop) if solidcraft_smlib::stop::current().is_some_and(|s| s.is_stopped()) => return Err(refused(NAME, None, stop)),
+                Err(_) => return Err(e),
+            }
         }
     };
     let (r, h) = finish_run(NAME, b, sb, order, r)?;
@@ -888,8 +906,18 @@ pub fn transform_face(b: &Body, at: Vec3, translate: Vec3, origin: Vec3, axis: V
                 let moved = record::after(moved, &healed, &record::counts(&[b]));
                 return Ok(moved.with_split_lines(b.splits.clone()).inherit_regularization_protection(b));
             }
-            let past = past.ok_or_else(|| refused(NAME, None, e))?;
-            return Ok(past.with_split_lines(b.splits.clone()).inherit_regularization_protection(b));
+            if let Some(past) = past {
+                return Ok(past.with_split_lines(b.splits.clone()).inherit_regularization_protection(b));
+            }
+            if !unsound(&e) {
+                return Err(refused(NAME, None, e));
+            }
+            // (#44447) refused every other way: the edges found again end at the body's own corners
+            match tagged.transform_face_leaving_corners(pick, translate.into(), origin.into(), axis.into(), angle) {
+                Ok(r) => r,
+                Err(stop) if stopped() => return Err(refused(NAME, None, stop)),
+                Err(_) => return Err(refused(NAME, None, e)),
+            }
         }
     };
     if !changed {

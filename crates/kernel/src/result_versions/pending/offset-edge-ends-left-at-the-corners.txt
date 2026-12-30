@@ -1,0 +1,1 @@
+offset: a face move refused as unsound every other way ends its edges at the body's own corners, so a feature that did without the move takes it (#44447)

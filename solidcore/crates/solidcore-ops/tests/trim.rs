@@ -2080,43 +2080,63 @@ const PLACES: [Place; 3] = [
     }),
 ];
 
-/// #44447. A plate's top split where its side runs a hair past the cut between two of the places
-/// it crosses it: the piece at the plate's end keeps its area and moves by 3, and what it adds is
-/// its area times 3.
+/// Offset Face by 3.
+fn offset_by_3(cut: &Body, order: &Order, piece: usize) -> Result<(), Error> {
+    solidcore_ops::offset_faces(cut, order, &[piece], 3.0)
+}
+
+/// Transform Face, 3 straight up.
+fn lift_by_3(cut: &Body, order: &Order, piece: usize) -> Result<(), Error> {
+    let (by, up) = ([0.0, 0.0, 3.0], [0.0, 0.0, 1.0]);
+    let moved = solidcore_ops::offset::transform_face(cut, order, piece, by, [0.0; 3], up, 0.0)?;
+    assert!(moved, "a piece lifted by 3 is not where it was");
+    Ok(())
+}
+
+/// #44447. What comes of moving the piece at the plate's end by 3 (`raise`) on the plates `rows`
+/// gives, with the placements each is put in: a line for each that is neither right nor, where
+/// `refusable`, refused because the body it made is not sound. Right is the piece's own area, and
+/// its area times 3 added to the plate.
 ///
-/// By hand, the side is past the cut there by
+/// By hand, the side is past the cut between the two close crossings by
 /// - roots .28 .281 .66: 3 (.0005)² (.379 to .38) = 2.8e-7,
 /// - roots .28 .283 .66: 3 (.0015)² (.377 to .38) = 2.6e-6,
 /// - roots .26 .64 .644: 40 (.002)² (.38 to .384) = 6.1e-5,
 ///
-/// each within or past the 1e-5 the plate and the cut are known to. In the first two the search
-/// finds one of the two crossings. In the third it finds both. A second corner in the first two,
-/// or the same corners moved by 1e-7 in the third, was what the move was refused for.
-#[test]
-fn a_piece_beside_two_close_crossings_can_still_be_moved() {
+/// the first two within the 1e-5 the plate and the cut are known to. There the search finds one of
+/// the two crossings, and in the third plate both.
+fn wrong_moves(
+    rows: &[(f64, f64, [f64; 3], &[Place])],
+    refusable: bool,
+    raise: fn(&Body, &Order, usize) -> Result<(), Error>,
+) -> Vec<String> {
     let mut wrong = Vec::new();
-    for (width, c, roots) in [
-        (50.0, 3.0, [0.28, 0.281, 0.66]),
-        (50.0, 3.0, [0.28, 0.283, 0.66]),
-        (120.0, 40.0, [0.26, 0.64, 0.644]),
-    ] {
+    for &(width, c, roots, places) in rows {
         let plate = Dipped { width, c, roots };
         let low = -plate.over(roots[0]);
         let whole = Dipped::HIGH * (width * Dipped::DEEP - plate.over(1.0));
-        for (name, place) in &PLACES {
+        for (name, place) in places {
             for turn in [0, 2] {
+                // (the split and the piece's area are asked of every row; `None`: refused)
                 let made = plate.split(place, turn).and_then(|(cut, order)| {
                     let piece = plate.low_piece(&cut, &order, place, 0.02)?;
                     let area = cut
                         .face_area(&order, piece, 1e-10)
                         .map_err(|e| format!("area: {e:?}"))?;
-                    solidcore_ops::offset_faces(&cut, &order, &[piece], 3.0)
-                        .map_err(|e| format!("move: {e:?}"))?;
+                    match raise(&cut, &order, piece) {
+                        Ok(()) => {}
+                        Err(Error::OffsetRefused {
+                            why: solidcore_ops::OffsetRefusal::Unsound { .. },
+                            ..
+                        }) if refusable => return Ok((area, None)),
+                        Err(e) => return Err(format!("move: {e:?}")),
+                    }
                     let volume = cut.volume(1e-10).map_err(|e| format!("volume: {e:?}"))?;
-                    Ok((area, volume))
+                    Ok((area, Some(volume)))
                 });
                 let right = made.as_ref().is_ok_and(|(area, volume)| {
-                    (area - low).abs() < 1e-6 && rel(*volume, whole + 3.0 * low) < 1e-8
+                    (area - low).abs() < 1e-6
+                        && volume.is_none_or(|v| rel(v, whole + 3.0 * low) < 1e-8)
                 });
                 if !right {
                     let want = (low, whole + 3.0 * low);
@@ -2127,6 +2147,56 @@ fn a_piece_beside_two_close_crossings_can_still_be_moved() {
             }
         }
     }
+    wrong
+}
+
+/// #44447. A plate's top split where its side runs a hair past the cut between two of the places
+/// it crosses it: the piece at the plate's end moves.
+#[test]
+fn a_piece_beside_two_close_crossings_can_still_be_moved() {
+    let [drawn, mirrored, _] = PLACES;
+    let wrong = wrong_moves(
+        &[(50.0, 3.0, [0.28, 0.281, 0.66], &[drawn, mirrored])],
+        false,
+        offset_by_3,
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #44447. The same where the usual face move makes no sound body, and made none before the split
+/// kept both crossings (#43334): the split leaves the same corners here as it did then. The move
+/// finds the end of an edge at the split's corner again as a crossing, and lands beside the corner
+/// that the edges next to it keep, by up to the .05 or .15 mm between the two crossings, or by the
+/// solve's tolerance over the sine of the angle where the side crosses the cut nearly along it. The
+/// retry that leaves the ends at the corners is to move the piece. A refusal is no wrong part, so
+/// it is let pass here; another shape is not.
+#[test]
+fn a_piece_whose_corner_is_found_again_beside_it_is_moved_right_or_refused() {
+    let [_, _, turned] = PLACES;
+    let wrong = wrong_moves(
+        &[
+            (50.0, 3.0, [0.28, 0.281, 0.66], &[turned]),
+            (50.0, 3.0, [0.28, 0.283, 0.66], &PLACES),
+            (120.0, 40.0, [0.26, 0.64, 0.644], &PLACES),
+        ],
+        true,
+        offset_by_3,
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #44447. Transform Face moves the same pieces by the same kernel step.
+#[test]
+fn a_piece_beside_two_close_crossings_is_lifted_right_or_refused() {
+    let wrong = wrong_moves(
+        &[
+            (50.0, 3.0, [0.28, 0.281, 0.66], &PLACES),
+            (50.0, 3.0, [0.28, 0.283, 0.66], &PLACES),
+            (120.0, 40.0, [0.26, 0.64, 0.644], &PLACES),
+        ],
+        true,
+        lift_by_3,
+    );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
@@ -2181,6 +2251,112 @@ fn a_split_beside_two_close_crossings_is_right_on_both_sides_of_the_tolerance() 
                         "{roots:?} {name}, order {turn}: {made:?}, not {want:?}"
                     ));
                 }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #44447. The retry that leaves the ends of the edges at the corners gives the same part as the
+/// usual move where that one builds. A block 20 x 20 and 20 high, its corner at (20, 20) rounded by
+/// 5 about (15, 15), so the side x = 20 is 15 long and runs into the round without an edge:
+/// - moved out by 3 the side leaves a step at the round: 20 · 15 · 3 more;
+/// - moved in by 0.1 it crosses the round, and its corner is the new crossing, not where the side
+///   ended: 20 (19.9 · 20 - 4.9 · 5 + Q) is left, with Q the integral of √(25 - u²) from 0 to 4.9,
+///   (4.9 √0.99 + 25 asin 0.98) / 2.
+///
+/// And the top of a block 20 x 16 and 10 high split at x = 8, its piece 8 x 16 moved up and down
+/// by 3.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn a_move_that_leaves_its_ends_at_the_corners_makes_the_usual_part() {
+    use solidcore_ops::offset::{offset_faces_leaving_corners, offset_faces_with};
+    use solidcore_ops::Contract;
+
+    let up = [0.0, 0.0, 1.0];
+    let rounded = extrude(
+        &[
+            line([0.0; 3], [20.0, 0.0, 0.0]),
+            line([20.0, 0.0, 0.0], [20.0, 15.0, 0.0]),
+            Curve::Arc {
+                center: [15.0, 15.0, 0.0],
+                axis: up,
+                reference: [1.0, 0.0, 0.0],
+                radius: 5.0,
+                start: 0.0,
+                end: PI / 2.0,
+            },
+            line([15.0, 20.0, 0.0], [0.0, 20.0, 0.0]),
+            line([0.0, 20.0, 0.0], [0.0; 3]),
+        ],
+        up,
+        20.0,
+        0.0,
+        DraftCorner::Tangent,
+        true,
+    )
+    .unwrap();
+    let block = extrude(
+        &polygon(&[
+            [0.0; 3],
+            [20.0, 0.0, 0.0],
+            [20.0, 16.0, 0.0],
+            [0.0, 16.0, 0.0],
+        ]),
+        up,
+        10.0,
+        0.0,
+        DraftCorner::Tangent,
+        true,
+    )
+    .unwrap();
+    let order = block.own_order();
+    let top = block
+        .face_at(&order, [5.0, 5.0, 10.0], 1e-4)
+        .unwrap()
+        .unwrap();
+    let across = Tool {
+        surface: Surface::Plane {
+            origin: [8.0, 0.0, 0.0],
+            u_axis: [0.0, 1.0, 0.0],
+            v_axis: up,
+        },
+        domain: [[-50.0, 50.0], [-50.0, 50.0]],
+    };
+    let (split, _) = split_faces(&block, &order, &[top], &[across])
+        .unwrap()
+        .unwrap();
+
+    let whole = 20.0 * (375.0 + 25.0 * PI / 4.0);
+    let under = 0.5 * (4.9 * 0.99_f64.sqrt() + 25.0 * 0.98_f64.asin());
+    let mut wrong = Vec::new();
+    for (name, body, at, by, want) in [
+        ("out", &rounded, [20.0, 7.0, 10.0], 3.0, whole + 900.0),
+        (
+            "in",
+            &rounded,
+            [20.0, 7.0, 10.0],
+            -0.1,
+            20.0 * (19.9 * 20.0 - 4.9 * 5.0 + under),
+        ),
+        ("piece up", &split, [4.0, 7.0, 10.0], 3.0, 3200.0 + 384.0),
+        ("piece down", &split, [4.0, 7.0, 10.0], -3.0, 3200.0 - 384.0),
+    ] {
+        for leaving in [false, true] {
+            let moved = body.copy().unwrap();
+            let order = moved.own_order();
+            let face = moved.face_at(&order, at, 1e-4).unwrap().unwrap();
+            let proved = Contract::Proved;
+            let made = if leaving {
+                offset_faces_leaving_corners(&moved, &order, &[face], by, proved)
+            } else {
+                offset_faces_with(&moved, &order, &[face], by, proved)
+            };
+            let volume = made.and_then(|_| moved.volume(1e-10));
+            if !volume.as_ref().is_ok_and(|v| rel(*v, want) < 1e-8) {
+                wrong.push(format!(
+                    "{name}, left at the corners {leaving}: {volume:?}, not {want}"
+                ));
             }
         }
     }
