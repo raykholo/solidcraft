@@ -18066,9 +18066,9 @@ fn sloping_block_with_post(
 
 /// solidcraft#43318: a large block with a sloping top and a wide post through it that stands 0, 1,
 /// 2 or 5 millionths proud of a side, shelled inward with the sloping top open. On a part of this
-/// size the two crossings of a dip of 1e-6 or 2e-6 are close enough together for a straight edge's
-/// solve to give them as one, while a curved edge's gives both. The shell was refused as an edge
-/// that vanishes: the one between the two crossings, which the hollow doesn't have. The post stands
+/// size the two crossings of a dip of 1e-6 or 2e-6 are close enough together for the union's solves to
+/// give them as one, and the part's corner stands at a crossing instead of the touch. The shell was
+/// refused as an edge that vanishes, which the hollow doesn't have. The post stands
 /// at either side, the slope falls or rises away from it (each the other's mirror image), and the
 /// part is turned about two axes.
 ///
@@ -18140,12 +18140,53 @@ fn a_large_post_barely_proud_under_an_open_sloping_top_shells() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// solidcraft#43318: the second try beside a post barely proud of a side takes no edge that really
-/// vanishes. The block is 20 to 36 high, lower than its wall of 42: the floor's inset lies over the
-/// whole open top, so every upright edge of the block's hollow ends below where it starts, and the
-/// opening leads nowhere. The shell is refused with the post flush and with it 2e-6 proud.
+/// solidcraft#43318: the part as reported, its post near the high end of the slope and 2 millionths
+/// proud of the side, and the same with the post flush. The sloping top is open and the wall is
+/// 45.0863.
+///
+/// By hand, as above: the top is 335.8515 high at the post's axis, and the outside less the two
+/// hollows is 25177369.354.
 #[test]
-fn a_block_lower_than_its_wall_stays_refused_beside_a_barely_proud_post() {
+#[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
+fn the_reported_sloping_block_with_a_barely_proud_post_shells() {
+    all_fixes();
+    let (x, y, z) = (400.0, 422.296, [375.9834, 202.4526]);
+    let (r, h, wall, post_y) = (64.409, 453.189, 45.0863, 97.663);
+    let level = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mean = (z[0] + z[1]) / 2.0;
+    let at_post = z[0] + (z[1] - z[0]) / y * post_y;
+    let inset = r - wall;
+    let outside = x * y * mean + PI * r * r * (h - at_post);
+    let hollow = (x - 2.0 * wall) * (y - 2.0 * wall) * (mean - wall)
+        + PI * inset * inset * (h - wall - at_post);
+    for out in [0.0, 2e-6] {
+        let (b, o) = sloping_block_with_post([x, y], z, [r - out, post_y], [r, h], &level);
+        let top = through(&b, &o, [x / 2.0, y / 2.0, mean]);
+        shell(&b, &o, &[top], -wall).unwrap();
+        b.check_solid().unwrap();
+        assert!(b.is_manifold_solid().unwrap(), "{out:e} proud");
+        let (measured, want) = (volume(&b), outside - hollow);
+        assert!(
+            rel(measured, want) <= 1e-9,
+            "{out:e} proud: {measured} not {want}"
+        );
+    }
+}
+
+/// solidcraft#43318: a large block with a wide post a hair proud of a side, as above, where the open
+/// top is level, so that the post's edge on it is a circle, and where the post stands at the low
+/// side, so that the top rises square to the side and the post dips through it at the end of its
+/// edge's long axis.
+///
+/// By hand as above, with the top's height at the post's axis.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
+fn a_large_post_barely_proud_under_a_level_top_or_at_its_low_side_shells() {
     all_fixes();
     let level = [
         [1.0, 0.0, 0.0, 0.0],
@@ -18153,14 +18194,84 @@ fn a_block_lower_than_its_wall_stays_refused_beside_a_barely_proud_post() {
         [0.0, 0.0, 1.0, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
+    let (x, y) = (380.0, 400.0);
+    let (r, h, wall) = (60.0, 430.0, 42.0);
+    let inset = r - wall;
+    let mut wrong = Vec::new();
+    for out in [0.0, 1e-6, 2e-6, 5e-6] {
+        for (what, z, at) in [
+            ("level", [270.0, 270.0], [r - out, 92.0]),
+            ("at the low side", [190.0, 350.0], [150.0, r - out]),
+        ] {
+            let (b, o) = sloping_block_with_post([x, y], z, at, [r, h], &level);
+            let mean = (z[0] + z[1]) / 2.0;
+            let top = through(&b, &o, [0.75 * x, y / 2.0, mean]);
+            if let Err(e) = shell(&b, &o, &[top], -wall) {
+                wrong.push(format!("{what}, {out:e} proud: {e}"));
+                continue;
+            }
+            b.check_solid().unwrap();
+            assert!(b.is_manifold_solid().unwrap(), "{what}, {out:e} proud");
+            let at_post = z[0] + (z[1] - z[0]) / y * at[1];
+            let outside = x * y * mean + PI * r * r * (h - at_post);
+            let hollow = (x - 2.0 * wall) * (y - 2.0 * wall) * (mean - wall)
+                + PI * inset * inset * (h - wall - at_post);
+            let (measured, want) = (volume(&b), outside - hollow);
+            if rel(measured, want) > 1e-9 {
+                wrong.push(format!("{what}, {out:e} proud: {measured} not {want}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// solidcraft#43318: the same post in a block 20 to 36 high, lower than its wall of 42, so that no
+/// part of the block is a wall away from its floor. The post alone has a hollow.
+///
+/// By hand: every point of the hollow is at least 42 from the floor and so over z = 42, above the
+/// whole block, where the part is the post only. There it is at least 42 from the post's side and
+/// its end: a cylinder of radius 60 - 42 = 18 from z = 42 to 430 - 42 = 388. The open top meets the
+/// post at 20 + 16 * 92 / 400 = 23.68, under that, so the opening leads into no hollow and the
+/// cylinder is closed all round. What is left is the part less that cylinder.
+///
+/// The flush post's shell is that. The proud post's is the same to 1e-11 of it, or is refused; it is
+/// never another body, and a refusal leaves the part as it was.
+#[test]
+fn a_block_lower_than_its_wall_keeps_its_posts_hollow_only() {
+    all_fixes();
+    let level = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let (x, y, low, high) = (380.0, 400.0, 20.0, 36.0);
+    let (r, h, wall, from_end) = (60.0, 430.0, 42.0, 92.0);
+    let mean = (low + high) / 2.0;
+    let at_post = low + (high - low) / y * from_end;
+    let outside = x * y * mean + PI * r * r * (h - at_post);
+    let inset = r - wall;
+    let want = outside - PI * inset * inset * (h - 2.0 * wall);
     for out in [0.0, 2e-6] {
-        let at = [60.0 - out, 92.0];
         let (b, o) =
-            sloping_block_with_post([380.0, 400.0], [20.0, 36.0], at, [60.0, 430.0], &level);
+            sloping_block_with_post([x, y], [low, high], [r - out, from_end], [r, h], &level);
         let before = volume(&b);
-        let top = through(&b, &o, [190.0, 200.0, 28.0]);
-        assert!(shell(&b, &o, &[top], -42.0).is_err(), "{out:e} proud");
-        assert!(rel(volume(&b), before) <= 1e-12, "{out:e} proud");
+        assert!(rel(before, outside) <= 1e-9, "{out:e} proud: {before}");
+        let top = through(&b, &o, [x / 2.0, y / 2.0, mean]);
+        match shell(&b, &o, &[top], -wall) {
+            Ok(()) => {
+                b.check_solid().unwrap();
+                let measured = volume(&b);
+                assert!(
+                    rel(measured, want) <= 1e-9,
+                    "{out:e} proud: {measured} not {want}"
+                );
+            }
+            Err(e) => {
+                assert!(out > 0.0, "flush: {e}");
+                assert!(rel(volume(&b), before) <= 1e-12, "{out:e} proud");
+            }
+        }
     }
 }
 

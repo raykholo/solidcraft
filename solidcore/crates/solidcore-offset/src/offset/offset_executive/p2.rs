@@ -6313,8 +6313,11 @@ pub struct SimpleShell {
 ///
 /// (not upstream, solidcraft#43318) An inward shell refused because an edge vanishes, after an edge
 /// of its inset ended at the touch between the two points of a dip within the tolerance, is made
-/// again with no edge ended so ([`crate::kernel::DipTouches`]), and kept on the same two terms. An
-/// edge that vanishes elsewhere vanishes in both, and the first refusal stands.
+/// again with no edge ended so ([`crate::kernel::DipTouches`]), and kept on the same two terms. One
+/// still refused so, or that had no edge ended at such a touch, is made of a copy of the body whose
+/// corners beside such a dip stand at the touch (`dip_corners`), where the body has one that doesn't:
+/// the same faces, kept only where it lost no hollow. An edge that vanishes elsewhere vanishes in all
+/// of them, and the first refusal stands.
 ///
 /// # Errors
 ///
@@ -6347,14 +6350,38 @@ pub fn shell_brep_simple_reporting(
     kernel.dip_touches.pass_over(false);
     let first = shell_leaving_out_ledges(kernel, original, options, faces);
     let met = kernel.dip_touches.pass_over(false);
-    let refused = match first {
-        Err(e) if met && e.is_offset_edge_vanishes() => e,
+    let mut refused = match first {
+        Err(e) if e.is_offset_edge_vanishes() => e,
         r => return r,
     };
-    kernel.dip_touches.pass_over(true);
-    let again = shell_leaving_out_ledges(kernel, original, options, faces);
-    kernel.dip_touches.pass_over(false);
-    whole_or_refused(kernel, original, options, faces, again, refused)
+    if met {
+        kernel.dip_touches.pass_over(true);
+        let again = shell_leaving_out_ledges(kernel, original, options, faces);
+        kernel.dip_touches.pass_over(false);
+        refused = match whole_or_refused(kernel, original, options, faces, again, refused) {
+            Err(e) if e.is_offset_edge_vanishes() => e,
+            r => return r,
+        };
+    }
+    let flush = match super::dip_corners::at_touches(kernel, original) {
+        Ok(Some(flush)) => flush,
+        Err(e) if e.is_cancelled() => return Err(e),
+        _ => return Err(refused),
+    };
+    // Not `wall_kept`: this is the ordinary shell of the same part within the tolerance. Under a
+    // sloping open face it rightly runs nearer than the wall to the post beside its ring, as the
+    // flush post's shell does.
+    let kept = shell_leaving_out_ledges(kernel, &flush, options, faces).and_then(|made| {
+        let wall = -options.offset.distance;
+        let lost =
+            crate::offset::wall_room::opening_lost(kernel, original, &made.shell, faces, wall)?;
+        Ok((!lost).then_some(made))
+    });
+    match kept {
+        Ok(Some(made)) => Ok(made),
+        Err(e) if e.is_cancelled() => Err(e),
+        _ => Err(refused),
+    }
 }
 
 /// [`shell_brep_simple_reporting`]'s inward shell, with the edges beside a dip within the tolerance
@@ -6802,10 +6829,10 @@ pub fn faceuse_offset(
 /// The unit `axis` of a cone, a point `origin` of it, and the cone's radius
 /// `radius + tan_angle h` at the height `h` along the axis from there.
 pub(super) struct ConeEquation {
-    origin: crate::math::Point3,
+    pub(super) origin: crate::math::Point3,
     pub(super) axis: Vec3,
-    radius: f64,
-    tan_angle: f64,
+    pub(super) radius: f64,
+    pub(super) tan_angle: f64,
 }
 
 /// The equation of `surface`, where it is a cone or a cylinder.
@@ -6828,7 +6855,7 @@ pub(super) fn cone_equation(surface: &crate::surface::surface::Surface) -> Optio
 }
 
 /// A point and the unit normal of `surface`, where it is a plane.
-fn plane_equation(
+pub(super) fn plane_equation(
     surface: &crate::surface::surface::Surface,
 ) -> Option<(crate::math::Point3, Vec3)> {
     use crate::surface::implicit::{AnalyticSupport, Implicit};
