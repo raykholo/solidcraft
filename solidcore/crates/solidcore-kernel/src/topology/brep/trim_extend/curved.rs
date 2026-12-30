@@ -3186,8 +3186,8 @@ mod tests {
     /// slanted planes, the top moved 4 up the surface: the area is the one worked out by hand on
     /// the unrolled sheet ([`SlantedSheet::grown_area`]: 402.2442 and 444.3274), also for the
     /// sheet's mirror image (the planes' slope along x the other way), in a turned frame, and
-    /// with the surface stored as its B-spline form. On the cylinder and the cone themselves no
-    /// geodesic was marched (#43241).
+    /// with the surface stored as its B-spline form. No geodesic was marched, on that form either,
+    /// which the sheet the trim grows on carries on past its sides (#43241).
     #[test]
     fn slanted_cuts_of_a_cylinder_and_a_cone_grow_by_the_unrolled_strip() {
         for (r0, t, c, slope) in [(10.0, 0.0, 15.0, -0.5), (15.0, 0.5, 14.0, -0.25)] {
@@ -3207,9 +3207,8 @@ mod tests {
                     let mut out =
                         extend_trim_on_surface(&mut k, &b, f, top, 4.0, Continuity::Natural)
                             .unwrap_or_else(|e| panic!("{t} {lean} {spline}: {e:?}"));
-                    if !spline {
-                        assert_eq!(k.work_counters.geodesics_integrated(), 0, "{t} {lean}");
-                    }
+                    let marched = k.work_counters.geodesics_integrated();
+                    assert_eq!(marched, 0, "{t} {lean} {spline}");
                     let a = area(&k, &mut out);
                     let want = sheet.grown_area(4.0);
                     assert!(

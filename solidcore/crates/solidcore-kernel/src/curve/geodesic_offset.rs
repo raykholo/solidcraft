@@ -1245,11 +1245,36 @@ impl Shoot<'_> {
         Ok(((g * wu - f * wv) / det, (e * wv - f * wu) / det))
     }
 
+    /// `at`, the place in the box of state `s`, put on a knot line it lies just short of: nearer
+    /// than the length `near` along the geodesic, or than the rounding of a parameter taken
+    /// back over whole periods. No step is cut at a knot line that near (`Shoot::integrate_over`),
+    /// so the step from there lies in the span past it; read a hair short of the line, its first
+    /// stage alone would take the second derivatives of the span behind.
+    fn onto_knots(&self, at: Point2, s: [f64; 4], near: f64) -> Point2 {
+        let [u, v, a, b] = s;
+        let on = |at: f64, x: f64, rate: f64, knots: &[f64], side: Extent1d| {
+            let size = x.abs().max(side.min().abs()).max(side.max().abs());
+            let reach = near * rate.abs() + 4.0 * f64::EPSILON * size;
+            let ahead = |knot: f64| (knot - at) * rate.signum();
+            knots
+                .iter()
+                .copied()
+                .find(|&knot| rate != 0.0 && ahead(knot) > 0.0 && ahead(knot) <= reach)
+                .unwrap_or(at)
+        };
+        Point2::new(
+            on(at.x, u, a, &self.knots.0, self.domain.u_interval()),
+            on(at.y, v, b, &self.knots.1, self.domain.v_interval()),
+        )
+    }
+
     /// The geodesic equation's right-hand side at state `(u, v, a, b)`: `(a, b, a', b')`, for a
     /// step from state `from`; `None` where the state lies outside the box. A step lives in one
     /// span (it is cut at knot lines): a stage rounded past a knot line from `from` is read on
-    /// the line, on `from`'s side.
-    fn rate(&self, s: [f64; 4], from: [f64; 4]) -> Result<Option<[f64; 4]>> {
+    /// the line, on `from`'s side. A step's first stage is `from` itself, `near` a length its
+    /// knot lines are not told apart in: it is read in the span it runs into
+    /// ([`Shoot::onto_knots`]).
+    fn rate(&self, s: [f64; 4], from: [f64; 4], near: Option<f64>) -> Result<Option<[f64; 4]>> {
         let [u, v, a, b] = s;
         let read = |x: f64, x0: f64, velocity: f64, knots: &[f64], period: f64| -> Result<_> {
             Ok(knot_on_way(x0, x, 1.0, knots, period)?
@@ -1257,9 +1282,12 @@ impl Shoot<'_> {
         };
         let (ue, ua) = read(u, from[0], a, &self.knots.0, self.periods.0)?;
         let (ve, vb) = read(v, from[1], b, &self.knots.1, self.periods.1)?;
-        let Some(at) = self.inside(Point2::new(ue, ve)) else {
+        let Some(mut at) = self.inside(Point2::new(ue, ve)) else {
             return Ok(None);
         };
+        if let Some(near) = near {
+            at = self.onto_knots(at, s, near);
+        }
         let d = self.derivs(at, (ua, vb))?;
         let q = d.suu * (a * a) + d.suv * (2.0 * a * b) + d.svv * (b * b);
         // [E F; F G] (a', b') = -(S_u . Q, S_v . Q)
@@ -1318,20 +1346,22 @@ impl Shoot<'_> {
             }
             s
         };
+        // what a step from here takes for no way at all: a knot line that near ahead is not cut at
+        let near = 2.0 * CUT_MARGIN * h;
         // one step, its stages and end holding the parameters [`Shoot::held`] names; `None`
         // where a stage lies outside the box
         let step = |s: [f64; 4], h: f64| -> Result<Option<[f64; 4]>> {
             let hold = self.held(s);
-            let Some(k1) = self.rate(s, s)? else {
+            let Some(k1) = self.rate(s, s, Some(near))? else {
                 return Ok(None);
             };
-            let Some(k2) = self.rate(pin(add(s, k1, 0.5 * h), hold), s)? else {
+            let Some(k2) = self.rate(pin(add(s, k1, 0.5 * h), hold), s, None)? else {
                 return Ok(None);
             };
-            let Some(k3) = self.rate(pin(add(s, k2, 0.5 * h), hold), s)? else {
+            let Some(k3) = self.rate(pin(add(s, k2, 0.5 * h), hold), s, None)? else {
                 return Ok(None);
             };
-            let Some(k4) = self.rate(pin(add(s, k3, h), hold), s)? else {
+            let Some(k4) = self.rate(pin(add(s, k3, h), hold), s, None)? else {
                 return Ok(None);
             };
             let mut next = s;

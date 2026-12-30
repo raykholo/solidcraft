@@ -936,7 +936,10 @@ fn whole_box_side(
 /// The box of face `f`'s trims on its surface, each side put on the surface's own end where the
 /// face's `edges` run along that within the body's tolerance (a trim fitted to an edge there
 /// ends a hair off it): the rectangle the face fills, if it fills one, which [`grown_side`]
-/// decides. `None` where the trims have no certified box ([`face_p1::certified_uv_trim_domain`])
+/// decides. On a wall that can grow from inside ([`Surface::may_grow_from_inside`]) a side of that
+/// box no edge runs along is put on the edge beside it ([`Surface::side_through`]): the box is the
+/// fitted trims' and reaches past an edge cut on a turned wall by more than the tolerance.
+/// `None` where the trims have no certified box ([`face_p1::certified_uv_trim_domain`])
 /// on the surface.
 fn trimmed_rectangle(
     k: &Kernel,
@@ -951,25 +954,66 @@ fn trimmed_rectangle(
         // no box, no rectangle: the face is grown as a trimmed one, as it was before
         Ok(None) | Err(_) => return Ok(None),
     };
-    let Some(mut rect) = surf.trims_on_own_box(k, &trims)? else {
+    let Some(rect) = surf.trims_on_own_box(k, &trims)? else {
         return Ok(None);
     };
     let natural = surf.natural_uv_domain_with_nurb(k)?;
-    for side in BoxSide::ALL {
-        let out = side.extended_box(&rect, &natural);
-        if on_edges(k, b, surf, &out, side, edges, b.tolerance())? {
-            rect = out;
+    let held =
+        |rect: &Extent2d, side: BoxSide| on_edges(k, b, surf, rect, side, edges, b.tolerance());
+    let on_its_ends = |mut rect: Extent2d| -> solidcore::Result<Extent2d> {
+        for side in BoxSide::ALL {
+            let out = side.extended_box(&rect, &natural);
+            if held(&out, side)? {
+                rect = out;
+            }
         }
+        Ok(rect)
+    };
+    let rect = on_its_ends(rect)?;
+    if !surf.may_grow_from_inside(k)? {
+        return Ok(Some(rect));
     }
-    Ok(Some(rect))
+    let mut put = rect;
+    for side in BoxSide::ALL {
+        if held(&put, side)? {
+            continue;
+        }
+        let middle = surf.evaluate_point(k, side.point(&put, 0.5))?;
+        let Some(on) = nearest_on_edges(k, b, edges, middle) else {
+            return Ok(Some(rect));
+        };
+        let Some(moved) = surf.side_through(k, &put, side, on)? else {
+            return Ok(Some(rect));
+        };
+        put = moved;
+    }
+    // (a side beside the one moved is told on the surface's end only now: it ended where no edge
+    // does)
+    Ok(Some(if put == rect { rect } else { on_its_ends(put)? }))
+}
+
+/// The point of `edges` nearest `p`; none where the kernel finds none.
+fn nearest_on_edges(
+    k: &Kernel,
+    b: &Brep,
+    edges: &[EdgeId],
+    p: solidcore::geom::vector3d::Point3,
+) -> Option<solidcore::geom::vector3d::Point3> {
+    edges
+        .iter()
+        .filter_map(|&e| edge_closest_point(k, b, e, p).ok())
+        .map(|c| c.closest)
+        .filter(|c| c.distance.is_finite())
+        .min_by(|a, b| a.distance.total_cmp(&b.distance))
+        .map(|c| c.point)
 }
 
 /// Face `f`'s rectangle (`holed`: it is none) where a cut left the side that `picked` runs along
 /// all of inside the surface, and that side moved `distance` outward
-/// ([`Surface::grown_from_inside`]): the side, the rectangle as it was, and as it is grown. A wall cut by another across it, extended
-/// again, first takes back what the cut left of its surface and then continues it. `None` for any
-/// other face, and where the kernel does not prove it the geodesic trim's shape, to the same
-/// tenth of the body's tolerance.
+/// ([`Surface::grown_from_inside`]): the side, the rectangle as it was, and as it is grown. A wall
+/// cut by another across it, extended again, first takes back what the cut left of its surface and
+/// then continues it. `None` for any other face, and where the kernel does not prove it the
+/// geodesic trim's shape, to the same tenth of the body's tolerance.
 #[allow(clippy::too_many_arguments)] // the face, its cached geometry and the requested continuation
 fn grown_from_a_cut(
     k: &Kernel,
@@ -1977,6 +2021,87 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// #43241: the box of a cut edge's trim reaches past the edge where the trim is a curve
+    /// fitted to it, as on a wall turned out of the axes. The wall is a cubic 300 high, a
+    /// millimetre a unit of v, tilted 3-4-5 about x, cut square at v = 150; the cut's trim is given
+    /// inner control points 1e-5 above and below it, ten times the tolerance. By hand the wall
+    /// fills v 0 to 150, and its top moved 30 up is v = 180, within the surface.
+    #[test]
+    fn a_cut_wall_s_side_is_its_edge_and_not_its_fitted_trim_s_box() {
+        use solidcore::curve::curve::Curve as KernelCurve;
+        use solidcore::nurbs::b_spline_curve::BSplineCurve;
+        use solidcore::nurbs::b_spline_surface::BSplineSurface;
+        use solidcore::nurbs::math::{CPoint, NOW};
+        use solidcore::nurbs::srf_basic::Surface as Net;
+
+        let ends = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let at = |x: f64, y: f64, z: f64| CPoint::new(x, 0.6 * y - 0.8 * z, 0.8 * y + 0.6 * z, NOW);
+        let rows = [
+            [0.0, -80.0],
+            [250.0, 260.0],
+            [350.0, -330.0],
+            [600.0, -40.0],
+        ]
+        .iter()
+        .map(|&[x, y]| vec![at(x, y, 0.0), at(x, y, 300.0)])
+        .collect();
+        let net = Net::new(rows, 3, 1, ends.clone(), vec![0.0, 0.0, 300.0, 300.0]).unwrap();
+        let surface = Surface::from(BSplineSurface::from_gw_nurb(&net));
+        let mut k = Kernel::default();
+        let cut = Extent2d::from_bounds(0.0, 0.0, 1.0, 150.0);
+        let (mut b, f) = sheet_on_box(&mut k, surface.clone(), &cut, 1e-6).unwrap();
+
+        let uses: Vec<_> = b.edgeuses().ids().collect();
+        let mut fitted = 0;
+        for eu in uses {
+            let Some(trim) = b.edgeuse(eu).unwrap().uv_trim_curve.clone() else {
+                continue;
+            };
+            let ivl = trim.natural_interval();
+            let (p, q) = (
+                trim.evaluate_point(&k, ivl.min()).unwrap(),
+                trim.evaluate_point(&k, ivl.max()).unwrap(),
+            );
+            if (p.y - 150.0).abs() > 1e-9 || (q.y - 150.0).abs() > 1e-9 {
+                continue;
+            }
+            let third = (q.x - p.x) / 3.0;
+            let points = [
+                CPoint::new(p.x, 150.0, 0.0, NOW),
+                CPoint::new(p.x + third, 150.0 + 1e-5, 0.0, NOW),
+                CPoint::new(q.x - third, 150.0 - 1e-5, 0.0, NOW),
+                CPoint::new(q.x, 150.0, 0.0, NOW),
+            ];
+            let bent = BSplineCurve::from_data(2, 3, 7, 3, &points, &ends).unwrap();
+            b.edgeuse_mut(eu).unwrap().uv_trim_curve = Some(KernelCurve::from(bent));
+            fitted += 1;
+        }
+        assert!(fitted > 0);
+        let trims = face_p1::certified_uv_trim_domain(&k, &b, f).unwrap();
+        assert!(trims.unwrap().max().y > 150.000_005);
+
+        let edges = face_p4::edges(&b, f, None, false, None).unwrap();
+        let rect = trimmed_rectangle(&k, &b, f, &surface, &edges).unwrap();
+        assert!(rect.unwrap().are_equal(&cut, 1e-9), "{rect:?}");
+        // the cubic at u = 1/2
+        let top = Vec3::new(
+            300.0,
+            0.6 * -41.25 - 0.8 * 150.0,
+            0.8 * -41.25 + 0.6 * 150.0,
+        );
+        let picked = *edges
+            .iter()
+            .find(|&&e| edge_distance(&k, &b, e, top) < 1e-6)
+            .unwrap();
+        let natural = Continuity::Natural;
+        let grown = grown_from_a_cut(&k, &b, f, &surface, false, picked, natural, 30.0).unwrap();
+        let (side, _, grown) = grown.unwrap();
+        assert_eq!(side, BoxSide::VMax);
+        assert!(grown.past.is_none());
+        let want = Extent2d::from_bounds(0.0, 0.0, 1.0, 180.0);
+        assert!(grown.rect.are_equal(&want, 1e-6), "{:?}", grown.rect);
     }
 
     /// #43241: an extension that has passed a target for good is told, and one that has not is

@@ -231,7 +231,7 @@ fn leaves(rows: &[Vec<H>], p: usize, way: &Way, off: f64, margin: f64, longest: 
 fn going(row: &[H], p: usize, way: &Way, off: f64, margin: f64) -> Option<Going> {
     let piece = row.get(row.len().checked_sub(p + 1)?..)?;
     let mut most = way.reach.abs();
-    let mut heights = Vec::with_capacity(piece.len());
+    let mut heights = Vec::new();
     for h in piece {
         let (mut height, mut size) = (0.0, 0.0);
         for ((x, o), n) in h.iter().zip(way.origin).zip(way.along) {
@@ -259,7 +259,7 @@ fn going(row: &[H], p: usize, way: &Way, off: f64, margin: f64) -> Option<Going>
     }
     let mut level = heights;
     let mut error = each;
-    let mut by = Vec::with_capacity(p);
+    let mut by = Vec::new();
     while level.len() > 1 {
         level = level
             .iter()

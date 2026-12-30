@@ -9,6 +9,8 @@ use crate::math::det;
 use crate::math::Vec3;
 use crate::nurbs::b_spline_curve::{BSplineCurve, BSplineCurveForm, CanonicalData, KnotType};
 use crate::primitive::api_primitives::{create_cylinder, create_plane, create_sphere};
+use crate::surface::extend::Continuity;
+use crate::surface::side::BoxSide;
 use crate::topology::Brep;
 
 /// The surface and parameter box of `b`'s face whose surface `on` accepts a point of.
@@ -1033,12 +1035,247 @@ fn a_geodesic_of_a_cone_is_the_unrolled_line() {
     }
 }
 
+/// The half cylinder of radius 10 about z, z from 0 to 20, on the side y > 0, as its B-spline
+/// form.
+fn half_cylinder(k: &Kernel) -> Surface {
+    use crate::geom::axis2_placement::Axis2Placement;
+    use crate::surface::cone::Cone;
+    let pl = Axis2Placement::new(Vec3::ZERO, Vec3::X, Vec3::Y);
+    let mut c = Cone::create_canonical(k, &pl, 10.0, 10.0, 20.0, false, false).unwrap();
+    c.adjust_step_uv_domain(k, &Extent2d::from_bounds(0.0, 0.0, 180.0, 20.0))
+        .unwrap();
+    let form = crate::blend::fillet_section::station::as_b_spline(k, &Surface::from(c))
+        .unwrap()
+        .unwrap()
+        .into_owned();
+    Surface::from(form)
+}
+
+/// A cylinder kept as a B-spline and carried on 4 past its sides along its rulings, round its axis,
+/// and both, as the sheet a trim is grown on is: it has a joint where each side was, and is still
+/// unrolled (#43241). From (0, 10, 10), on a knot of the circle, the geodesic leaving at
+/// 30 degrees to it is the helix `(-10 sin(s c / 10), 10 cos(s c / 10), 10 + s / 2)`,
+/// `c = cos 30`: 10 long it turns by 0.87, of the 1.57 the half circle has left there, and climbs 5
+/// of the 10 left. No geodesic is marched for it.
+#[test]
+fn a_cylinder_carried_on_as_a_spline_is_still_unrolled() {
+    let c = det::cos(std::f64::consts::FRAC_PI_6);
+    let (along, round) = (
+        [BoxSide::VMin, BoxSide::VMax],
+        [BoxSide::UMin, BoxSide::UMax],
+    );
+    for sides in [&along[..], &round[..], &BoxSide::ALL[..]] {
+        let k = Kernel::default();
+        let grown = half_cylinder(&k)
+            .extended_sides(&k, sides, Continuity::Natural, 4.0)
+            .unwrap()
+            .surface;
+        let dom = grown.natural_uv_domain_with_nurb(&k).unwrap();
+        k.work_counters.reset();
+        let from = Vec3::new(0.0, 10.0, 10.0);
+        let way = Vec3::new(-c, 0.0, 0.5);
+        let g = geodesic_from(&k, &grown, &dom, from, way, 10.0, 1e-7).unwrap();
+        assert_eq!(k.work_counters.geodesics_integrated(), 0, "{sides:?}");
+        assert!(k.work_counters.geodesics_unrolled() > 0, "{sides:?}");
+        for i in 0..=40 {
+            let run = f64::from(i) / 4.0;
+            let (sin, cos) = det::sin_cos(run * c / 10.0);
+            let want = Vec3::new(-10.0 * sin, 10.0 * cos, 10.0 + 0.5 * run);
+            let p = g.curve.evaluate_point(&k, run).unwrap();
+            assert!(
+                p.distance(want) <= 1e-6,
+                "{sides:?} {run}: {p:?} vs {want:?}"
+            );
+        }
+    }
+}
+
+/// The same for a cone kept as a B-spline, its radius `15 - z / 2`: from (0, 10, 10), `10 sqrt 5`
+/// from the apex, the geodesic leaving square to the ruling is `s` along at
+/// `L' = sqrt(500 + s^2)` from it, so at radius `r = L' / sqrt 5`, height `30 - 2 r` and turned
+/// `atan(s / (10 sqrt 5)) sqrt 5`: after 12 at radius 11.35 and height 7.3, turned 1.10 of the 1.57
+/// left.
+#[test]
+fn a_cone_carried_on_as_a_spline_is_still_unrolled() {
+    let root5 = 5.0_f64.sqrt();
+    let slant = 10.0 * root5;
+    let (along, round) = (
+        [BoxSide::VMin, BoxSide::VMax],
+        [BoxSide::UMin, BoxSide::UMax],
+    );
+    for sides in [&along[..], &round[..], &BoxSide::ALL[..]] {
+        let k = Kernel::default();
+        let (s, _) = cone(&k, 180.0, 20.0, true);
+        let grown = s
+            .extended_sides(&k, sides, Continuity::Natural, 4.0)
+            .unwrap()
+            .surface;
+        let dom = grown.natural_uv_domain_with_nurb(&k).unwrap();
+        k.work_counters.reset();
+        let from = Vec3::new(0.0, 10.0, 10.0);
+        let g = geodesic_from(&k, &grown, &dom, from, -Vec3::X, 12.0, 1e-7).unwrap();
+        assert_eq!(k.work_counters.geodesics_integrated(), 0, "{sides:?}");
+        assert!(k.work_counters.geodesics_unrolled() > 0, "{sides:?}");
+        for i in 0..=48 {
+            let run = f64::from(i) / 4.0;
+            let r = det::hypot(slant, run) / root5;
+            let (sin, cos) = det::sin_cos(det::atan(run / slant) * root5);
+            let want = Vec3::new(-r * sin, r * cos, 30.0 - 2.0 * r);
+            let p = g.curve.evaluate_point(&k, run).unwrap();
+            assert!(
+                p.distance(want) <= 1e-6,
+                "{sides:?} {run}: {p:?} vs {want:?}"
+            );
+        }
+    }
+}
+
+/// The half cylinder of radius 10 as a B-spline whose rows round the axis are moved up by
+/// `a x + b y` lies on the cylinder still (the move is linear, so it takes the control points with
+/// it), but its ends are slanted ellipses: its box is no range of heights, and it is not unrolled. Moved by
+/// `0.3 y` the circle's middle is level, so the directions there alone would not tell.
+#[test]
+fn a_cylinder_between_slanted_ends_is_not_unrolled() {
+    use crate::nurbs::b_spline_surface::BSplineSurface;
+    use crate::nurbs::math::CPoint;
+    use crate::nurbs::srf_basic::Surface as Net;
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    for (a, b, unrolled) in [(0.0, 0.0, true), (0.3, 0.0, false), (0.0, 0.3, false)] {
+        let rows = [
+            (10.0, 0.0, 1.0),
+            (10.0, 10.0, half),
+            (0.0, 10.0, 1.0),
+            (-10.0, 10.0, half),
+            (-10.0, 0.0, 1.0),
+        ]
+        .iter()
+        .map(|&(x, y, w)| {
+            let up = a * x + b * y;
+            let at = |z: f64| CPoint::new(x * w, y * w, (z + up) * w, w);
+            vec![at(0.0), at(20.0)]
+        })
+        .collect();
+        let round = vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0];
+        let net = Net::new(rows, 2, 1, round, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+        let k = Kernel::default();
+        let s = Surface::from(BSplineSurface::from_gw_nurb(&net));
+        let dom = s.natural_uv_domain_with_nurb(&k).unwrap();
+        let shoot = Shoot::new(&k, &s, &dom, None, 1.0, Side::Left, 1e-7).unwrap();
+        assert_eq!(shoot.unrolled.is_some(), unrolled, "{a} {b}");
+    }
+}
+
+/// A box whose middle is a rounding off a knot of the circle: the first angle read from it is a
+/// rounding too, of either sign, and says nothing of the way round. The half cylinder's box, its
+/// high end round the axis taken in by some units in the last place, is still unrolled.
+#[test]
+fn a_box_whose_middle_is_a_rounding_off_a_knot_is_unrolled() {
+    let k = Kernel::default();
+    let s = half_cylinder(&k);
+    let whole = s.natural_uv_domain_with_nurb(&k).unwrap();
+    let round_u = {
+        let (_, su, _) = s
+            .evaluate_1st_derivatives(&k, whole.mid(), false, false)
+            .unwrap();
+        su.z.abs() < 1e-9 * su.length()
+    };
+    for ulps in 0..8 {
+        let less = 1.0 - f64::from(ulps) * f64::EPSILON;
+        let (lo, mut hi) = (whole.min(), whole.max());
+        if round_u {
+            hi.x *= less;
+        } else {
+            hi.y *= less;
+        }
+        let dom = Extent2d::from_bounds(lo.x, lo.y, hi.x, hi.y);
+        let shoot = Shoot::new(&k, &s, &dom, None, 1.0, Side::Left, 1e-7).unwrap();
+        assert!(shoot.unrolled.is_some(), "{ulps}");
+    }
+}
+
+/// A march that starts a rounding short of a knot line, or comes to one after whole turns, reads
+/// the span it runs into from its first stage on; reading the span behind there, it ended 2e-4 off.
+/// Against the helix, which with `R` the radius turns by `s cos a / R` and climbs `s sin a` over a
+/// run `s` at the angle `a` to the circle, `a` = 5 degrees either way up and both ways round: on the
+/// half cylinder (`R` = 10) from its middle knot and some units in the last place to either side,
+/// 12 long (1.2 of the 1.57 left, 1 up); and on the whole one (`R` = 5, 10 high) 60 long from off a
+/// knot (11.95, nearly two turns, over its seam; 5.2 up, so from 2 above its foot).
+#[test]
+fn a_march_from_a_knot_reads_the_span_it_runs_into() {
+    let k = Kernel::default();
+    let (whole, whole_dom) = {
+        let mut k = Kernel::default();
+        wall(&mut k)
+    };
+    let half = half_cylinder(&k);
+    let half_dom = half.natural_uv_domain_with_nurb(&k).unwrap();
+    let check = |s: &Surface, dom: &Extent2d, at: Point2, up: &[f64], length: f64| {
+        let shoot = Shoot::new(&k, s, dom, None, length, Side::Left, 1e-7).unwrap();
+        let d = shoot.derivs(at, (0.0, 0.0)).unwrap();
+        let out = Vec3::new(d.p.x, d.p.y, 0.0);
+        let radius = out.length();
+        for &climb in up {
+            for way in [1.0, -1.0] {
+                let round = Vec3::Z.cross(out) * (way / radius);
+                let (sin, cos) = det::sin_cos(climb.to_radians());
+                let w = round * cos + Vec3::Z * sin;
+                let (a, b) = Shoot::parameter_direction(&d, w).unwrap();
+                let (end, _, stopped) = shoot
+                    .integrate_over([at.x, at.y, a, b], 4096, length)
+                    .unwrap();
+                assert!(stopped.is_none(), "{at:?} {climb} {way}");
+                let p = shoot.derivs(end, (0.0, 0.0)).unwrap().p;
+                let (turn_sin, turn_cos) = det::sin_cos(length * cos / radius);
+                let want =
+                    out * turn_cos + round * (radius * turn_sin) + Vec3::Z * (d.p.z + length * sin);
+                assert!(
+                    p.distance(want) <= 1e-7,
+                    "{at:?} {climb} {way}: {p:?} vs {want:?}"
+                );
+            }
+        }
+    };
+    let mid = half_dom.mid();
+    let round_u = {
+        let (_, su, _) = half
+            .evaluate_1st_derivatives(&k, mid, false, false)
+            .unwrap();
+        su.z.abs() < 1e-9 * su.length()
+    };
+    for ulps in -3..=3 {
+        let by = 1.0 + f64::from(ulps) * f64::EPSILON;
+        let at = if round_u {
+            Point2::new(mid.x * by, mid.y)
+        } else {
+            Point2::new(mid.x, mid.y * by)
+        };
+        check(&half, &half_dom, at, &[5.0, -5.0], 12.0);
+    }
+    let low = |t: f64| {
+        let at = |u: f64, v: f64| {
+            Point2::new(
+                whole_dom.u_interval().evaluate(u),
+                whole_dom.v_interval().evaluate(v),
+            )
+        };
+        let (_, su, _) = whole
+            .evaluate_1st_derivatives(&k, at(t, 0.5), false, false)
+            .unwrap();
+        if su.z.abs() < 1e-9 * su.length() {
+            at(t, 0.2)
+        } else {
+            at(0.2, t)
+        }
+    };
+    check(&whole, &whole_dom, low(0.47), &[5.0], 60.0);
+}
+
 /// The unrolled ends against the marched ones, on the same cone and cylinder: one shot each way
 /// round from the same point, the chart taken away for the second. They agree to the settling, the
 /// carried tangent too; also a length that stops at the box, across its top and at its side.
 ///
-/// On the cylinder a long one goes round over many knots of the circle, at each of which the march
-/// is off again. Its end is held against the helix instead: with `R` the radius, a run `s` at the
+/// On the cylinder a long one goes round over many knots of the circle, with too few steps here to
+/// settle. Its end is held against the helix instead: with `R` the radius, a run `s` at the
 /// angle `a` to the circle turns by `s cos a / R` and climbs `s sin a`.
 #[test]
 fn an_unrolled_geodesic_is_the_marched_one() {
@@ -1052,8 +1289,8 @@ fn an_unrolled_geodesic_is_the_marched_one() {
         (false, cone(&k, 150.0, 20.0, true)),
         (true, cylinder),
     ] {
-        // (off the middle, a knot of the circle: the march reads its first step's second
-        // derivatives from the span behind it there, and ends 2e-4 off)
+        // (off the middle, a knot of the circle:
+        // [`a_march_from_a_knot_reads_the_span_it_runs_into`])
         let mid = Point2::new(dom.u_interval().evaluate(0.47), dom.mid().y);
         let start = s.evaluate_point(&k, mid).unwrap();
         let mut shoot = Shoot::new(&k, &s, &dom, None, 1.0, Side::Left, 1e-7).unwrap();
@@ -1083,7 +1320,10 @@ fn an_unrolled_geodesic_is_the_marched_one() {
                     let (sin, cos) = det::sin_cos(run * w.dot(eu) / 5.0);
                     let out = Vec3::new(start.x, start.y, 0.0);
                     let want = out * cos + eu * (5.0 * sin) + Vec3::Z * (start.z + run * w.z);
-                    assert!(end.p.distance(want) <= 1e-9, "{i} {length}: {end:?} vs {want:?}");
+                    assert!(
+                        end.p.distance(want) <= 1e-9,
+                        "{i} {length}: {end:?} vs {want:?}"
+                    );
                     assert!(ran.is_none() || ((want.z - 5.0).abs() - 5.0).abs() <= 1e-9);
                     continue;
                 }
