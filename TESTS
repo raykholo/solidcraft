@@ -1,0 +1,7 @@
+cad-geom fillet_reach
+solidcraft-kernel-solidcore a_recess_corner_is
+solidcraft-kernel-solidcore a_short_rim_whose
+solidcraft-kernel-solidcore a_plates_corner
+solidcraft-kernel-solidcore every_corner_of_a_pocket
+solidcraft-kernel-solidcore one_rim_with_the_upright
+solidcraft-kernel-solidcore as_deep_as
