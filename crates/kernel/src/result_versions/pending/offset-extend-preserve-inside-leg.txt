@@ -1,0 +1,1 @@
+offset: extending an inside edge up to a plane crossing another part of the face keeps the original sheet whole (#43432)

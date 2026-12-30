@@ -2234,13 +2234,19 @@ pub(crate) fn was_stopped(_e: &KernelError) -> bool {
 fn up_to(body: &Body, at: &[Vec3], picked: &[(usize, usize)], tool: &SplitTool, mode: ExtendMode) -> Result<Body> {
     let longest = body.size().max(1e-6) * REACH;
     let first = first_length(body, body.record(), picked.iter().map(|(e, _)| *e), toward_tool(tool), longest);
+    // A target crossing the source must cut only the added strips. Keep the established
+    // whole-face route where it cannot cut away any of the original face.
+    let crosses_source = body.face_count() == 1
+        && matches!(tool, SplitTool::Plane(_))
+        && crate::splitface::split_counted_if_crossed(body, &[0], tool)?.is_some();
     // the cut's first refusal (the target misses the extension), said where no length reaches it
     let mut missed = None;
     let mut reached = Vec::new();
     let attempt = |length: f64| -> Attempted<_> {
         // built long to be cut back to the target: no distance to say anything about
         let (long, grown, free, _, _) = continued(body, at, picked, length, mode, false)?;
-        let cut = match cut_back(body, &long, &grown, tool) {
+        let trimmed = if crosses_source { cut_back_strips(body, &long, &grown, tool) } else { cut_back(body, &long, &grown, tool) };
+        let cut = match trimmed {
             Ok(cut) => cut,
             Err(e @ KernelError::Invalid(_)) => {
                 missed.get_or_insert(e);
@@ -2274,6 +2280,85 @@ fn up_to(body: &Body, at: &[Vec3], picked: &[(usize, usize)], tool: &SplitTool, 
     let out = crate::record::after(cut, &long, &crate::record::counts(&[body]));
     crosses_nothing_now(&out, &free)?;
     Ok(out)
+}
+
+/// Cut only the added strips of a one-face extension. The original boundary partitions
+/// the grown face exactly; a target may cross the source, but is applied only to the pieces
+/// outside it. Regions attached through the picked edges stay; a carried side cannot seed
+/// the far region. The temporary partition is merged away afterwards. The history is over
+/// `[long]`, as for [`cut_back`].
+fn cut_back_strips(body: &Body, long: &Body, grown: &GrownPast, tool: &SplitTool) -> Result<Body> {
+    let name = "cut back the added strips";
+    let SplitTool::Plane(plane) = tool else { return Err(failed(name, "the target is not a plane")) };
+    let (tagged, order) = crate::splitface::tagged(name, long)?;
+    let source = body.smlib()?;
+    let partitioned = tagged.partition_extension(&source).map_err(|e| failed(name, e))?;
+    let (partition, history) = crate::splitface::brought_back(name, long, &order, &partitioned)?;
+    let partition = partition.with_checked_history(Some(history), &record::counts(&[long]));
+    let was = body.ops_body_result(name, || failed(name, "the source has no exact faces"))?;
+    let (ops, own) = &*was;
+    let mut original = BTreeSet::new();
+    let mut strips = Vec::new();
+    for f in 0..partition.face_count() {
+        let p = crate::surface_untrim::face_point(&partition, f)?;
+        let on = ops.point_on_face(own, 0, [p.x, p.y, p.z], body.tolerance()).map_err(|e| crate::body::ops_failure(name, e))?;
+        if on.is_some() {
+            original.insert(f);
+        } else {
+            strips.push(f);
+        }
+    }
+    if original.is_empty() || strips.is_empty() {
+        return Err(failed(name, "the original boundary did not separate the source from its extension"));
+    }
+    let missed = || KernelError::Invalid("the target never meets the added strips past the picked edges".into());
+    let Some((split, map, _)) = crate::splitface::split_counted_if_crossed(&partition, &strips, tool)? else {
+        return Err(missed());
+    };
+    let picked: Vec<usize> = grown.values().flatten().copied().collect();
+    let (region, count) = crate::splitface::regions_where(&split, |_, edge| {
+        let from_source = |f: usize| map.get(f).is_some_and(|from| original.contains(from));
+        let source = edge.uses.iter().any(|u| from_source(u.face as usize));
+        let added = edge.uses.iter().any(|u| !from_source(u.face as usize));
+        if source && added {
+            // The tall leg also touches the strip beyond the target. Only the edges we grew
+            // past connect the source to the kept strip; a carried side is not a seed.
+            return ops
+                .curve_on_edges(own, &picked, edge.parameters(), edge.interval, body.tolerance())
+                .map(|along| !along)
+                .map_err(|e| crate::body::ops_failure(name, e));
+        }
+        if !added {
+            return Ok(false);
+        }
+        let section = solidcore_ops::curve::plane_section(edge.parameters(), edge.interval, plane)
+            .map_err(|e| crate::body::ops_failure(name, e))?;
+        Ok(matches!(section, solidcore_ops::curve::PlaneSection::InPlane))
+    })?;
+    let mut wanted = vec![false; count];
+    for (piece, from) in map.iter().enumerate() {
+        if original.contains(from)
+            && let Some(keep) = region.get(piece).and_then(|r| wanted.get_mut(*r))
+        {
+            *keep = true;
+        }
+    }
+    let dropped: Vec<usize> = region.iter().enumerate().filter(|(_, r)| !wanted.get(**r).copied().unwrap_or(false)).map(|(f, _)| f).collect();
+    if dropped.is_empty() {
+        return Err(KernelError::Invalid("the target runs behind a picked edge instead of cutting off its extension".into()));
+    }
+    let trimmed = crate::surfaces::faces_taken_away(&split, &dropped)?;
+    let trimmed = record::after(trimmed, &split, &record::counts(&[&partition]));
+    let trimmed = record::after(trimmed, &partition, &record::counts(&[long]));
+    if !edges_from(&trimmed, &sides_ending_on(body, long, grown)?)?.is_empty() {
+        return Err(KernelError::Invalid("the target doesn't cut the extension off all along the picked edges".into()));
+    }
+    // Only the temporary seams join: this body had one face before the extension.
+    let (tagged, order) = crate::splitface::tagged(name, &trimmed)?;
+    let merged = tagged.merge_faces_keeping_edges(&[]).map_err(|e| failed(name, e))?;
+    let (out, history) = crate::splitface::brought_back(name, &trimmed, &order, &merged)?;
+    let out = out.with_checked_history(Some(history), &record::counts(&[&trimmed]));
+    Ok(record::after(out, &trimmed, &record::counts(&[long])))
 }
 
 /// What a target face has to part of `long`, `body` with its faces `grown` continued, from the points
@@ -4374,6 +4459,108 @@ mod tests {
             assert!(rel(area(&up), 150.0) < 1e-9, "{what}: {}", area(&up));
             assert!(up.split_lines().is_none(), "{what}: {:?}", up.split_lines());
             assert!(!up.regularization_protected, "{what}");
+        }
+    }
+
+    /// The L is 40 × 10 + 20 × 15 = 700 mm². Moving its inside horizontal edge
+    /// to y = 32 − x/2 adds a trapezoid of width 20 and heights 12 and 2:
+    /// 20 × (12 + 2)/2 = 140, hence 840. The source's triangle (14, 25),
+    /// (20, 22), (20, 25), area 6 × 3/2 = 9, must survive. A level target
+    /// y = 22 adds 20 × 12 = 240, hence 940, retaining the whole tall leg.
+    #[test]
+    fn an_inside_edge_reaches_a_plane_crossing_another_part_of_the_face() {
+        for (name, sign) in [("original", 1.0), ("mirror", -1.0)] {
+            let r = Region2 {
+                outer: Loop2::polygon(&[
+                    Vec2::new(0.0, 0.0),
+                    Vec2::new(40.0, 0.0),
+                    Vec2::new(40.0, 10.0),
+                    Vec2::new(20.0, 10.0),
+                    Vec2::new(20.0, 25.0),
+                    Vec2::new(0.0, 25.0),
+                ]),
+                holes: vec![],
+            };
+            let frame = Plane { origin: Vec3::ZERO, x: Vec3::new(sign, 0.0, 0.0), y: Vec3::Y };
+            let source = patch_region(&frame, &r).unwrap_or_else(|e| panic!("{name}: patch: {e:?}"));
+            let point = |x, y| Vec3::new(sign * x, y, 0.0);
+            for (target, normal, want, tip) in [
+                ("slanted", Vec3::new(sign * 0.5, 1.0, 0.0), 840.0, 12.0),
+                ("level", Vec3::Y, 940.0, 22.0),
+            ] {
+                let plane = Plane::from_normal(point(20.0, 22.0), normal).unwrap_or_else(|| panic!("{name} {target}: plane"));
+                let tool = SplitTool::Plane(plane);
+                let out = extend_surface(&source, &[point(30.0, 10.0)], &with(ExtendMode::Natural, ExtendLimit::UpTo(&tool), true))
+                    .unwrap_or_else(|e| panic!("{name} {target}: extend: {e:?}"));
+                assert!((area(&out) - want).abs() < 1e-6, "{name} {target}: {} vs {want}", area(&out));
+                assert_eq!(out.face_count(), 1, "{name} {target}");
+                assert!(out.face_at(point(19.0, 24.5), 1e-7).is_some(), "{name} {target}: lost the tall leg");
+                assert!(out.face_at(point(40.0, tip), 1e-7).is_some(), "{name} {target}: target end");
+                assert!(out.face_at(point(30.0, 22.1), 1e-7).is_none(), "{name} {target}: excess strip");
+                assert!(out.split_lines().is_none(), "{name} {target}: temporary seams");
+                assert!(!out.regularization_protected, "{name} {target}");
+                assert!(rel(area(&source), 700.0) < 1e-9, "{name}: changed the source");
+            }
+        }
+    }
+
+    /// The neighbouring rectangle [20, 40] × [0, 10] has no tall leg for the same
+    /// target to cross. Its area remains 200 + 20 × (12 + 2)/2 = 340 mm².
+    #[test]
+    fn an_edge_still_reaches_a_plane_that_does_not_cross_the_source() {
+        let source = flat(0.0, 20.0, 40.0, 0.0, 10.0);
+        let plane = Plane::from_normal(Vec3::new(20.0, 22.0, 0.0), Vec3::new(0.5, 1.0, 0.0)).unwrap();
+        let tool = SplitTool::Plane(plane);
+        let out = extend_surface(&source, &[Vec3::new(30.0, 10.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::UpTo(&tool), true)).unwrap();
+        assert!((area(&out) - 340.0).abs() < 1e-6, "{}", area(&out));
+        assert_eq!(out.face_count(), 1);
+        assert!(out.face_at(Vec3::new(40.0, 12.0, 0.0), 1e-7).is_some());
+        assert!(out.face_at(Vec3::new(20.0, 22.0, 0.0), 1e-7).is_some());
+    }
+
+    /// x = 15 − y is ahead of the square's right edge below y = 5 and behind it
+    /// above y = 5. Reaching it all along would cut the source, not just add a strip.
+    #[test]
+    fn a_target_crossing_the_picked_edge_says_it_runs_behind_it() {
+        let source = square();
+        let plane = Plane::from_normal(Vec3::new(15.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0)).unwrap();
+        let tool = SplitTool::Plane(plane);
+        let e = extend_surface(&source, &[Vec3::new(10.0, 5.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::UpTo(&tool), true)).unwrap_err();
+        assert!(e.to_string().contains("runs behind a picked edge"), "{e}");
+        assert!(rel(area(&source), 100.0) < 1e-9);
+    }
+
+    /// Two inside edges of a comb-shaped sheet stop at y = 22. The source is
+    /// 100 × 10 + 3 × 20 × 15 = 1900 mm². Each notch gains 20 × 12 = 240,
+    /// hence 2380. All three tall legs keep their top 3 mm (180 mm² total).
+    #[test]
+    fn two_inside_edges_reach_a_plane_without_cutting_the_legs() {
+        let r = Region2 {
+            outer: Loop2::polygon(&[
+                Vec2::new(0.0, 0.0),
+                Vec2::new(100.0, 0.0),
+                Vec2::new(100.0, 25.0),
+                Vec2::new(80.0, 25.0),
+                Vec2::new(80.0, 10.0),
+                Vec2::new(60.0, 10.0),
+                Vec2::new(60.0, 25.0),
+                Vec2::new(40.0, 25.0),
+                Vec2::new(40.0, 10.0),
+                Vec2::new(20.0, 10.0),
+                Vec2::new(20.0, 25.0),
+                Vec2::new(0.0, 25.0),
+            ]),
+            holes: vec![],
+        };
+        let source = patch_region(&Plane::XY, &r).unwrap();
+        let plane = Plane::from_normal(Vec3::new(0.0, 22.0, 0.0), Vec3::Y).unwrap();
+        let tool = SplitTool::Plane(plane);
+        let at = [Vec3::new(30.0, 10.0, 0.0), Vec3::new(70.0, 10.0, 0.0)];
+        let out = extend_surface(&source, &at, &with(ExtendMode::Natural, ExtendLimit::UpTo(&tool), true)).unwrap();
+        assert!((area(&out) - 2380.0).abs() < 1e-6, "{}", area(&out));
+        assert_eq!(out.face_count(), 1);
+        for x in [10.0, 50.0, 90.0] {
+            assert!(out.face_at(Vec3::new(x, 24.0, 0.0), 1e-7).is_some(), "lost the leg at x = {x}");
         }
     }
 
