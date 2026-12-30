@@ -1304,6 +1304,10 @@ impl Shoot<'_> {
     /// back over whole periods. No step is cut at a knot line that near (`Shoot::integrate_over`),
     /// so the step from there lies in the span past it; read a hair short of the line, its first
     /// stage alone would take the second derivatives of the span behind.
+    ///
+    /// A stage read back from a line (its rates those from the line to the step's start) is put
+    /// on it the same way: the line's copy a whole period on, taken back into the box, can land
+    /// a rounding past the line, and the stage would take the span ahead.
     fn onto_knots(&self, at: Point2, s: [f64; 4], near: f64) -> Point2 {
         let [u, v, a, b] = s;
         let on = |at: f64, x: f64, rate: f64, knots: &[f64], side: Extent1d| {
@@ -1324,24 +1328,26 @@ impl Shoot<'_> {
 
     /// The geodesic equation's right-hand side at state `(u, v, a, b)`: `(a, b, a', b')`, for a
     /// step from state `from`; `None` where the state lies outside the box. A step lives in one
-    /// span (it is cut at knot lines): a stage rounded past a knot line from `from` is read on
-    /// the line, on `from`'s side. A step's first stage is `from` itself, `near` a length its
-    /// knot lines are not told apart in: it is read in the span it runs into
-    /// ([`Shoot::onto_knots`]).
+    /// span (it is cut at knot lines): a stage on a knot line from `from`, or rounded past it, is
+    /// read on the line itself ([`Shoot::onto_knots`]: also after whole turns), on `from`'s side.
+    /// A step's first stage is `from` itself, `near` a length its knot lines are not told apart
+    /// in: it is read in the span it runs into ([`Shoot::onto_knots`]).
     fn rate(&self, s: [f64; 4], from: [f64; 4], near: Option<f64>) -> Result<Option<[f64; 4]>> {
         let [u, v, a, b] = s;
         let read = |x: f64, x0: f64, velocity: f64, knots: &[f64], period: f64| -> Result<_> {
             Ok(knot_on_way(x0, x, 1.0, knots, period)?
-                .map_or((x, velocity), |(_, at)| (at, x0 - x)))
+                .map_or((x, velocity, 0.0), |(_, at)| (at, x0 - x, x0 - x)))
         };
-        let (ue, ua) = read(u, from[0], a, &self.knots.0, self.periods.0)?;
-        let (ve, vb) = read(v, from[1], b, &self.knots.1, self.periods.1)?;
-        let Some(mut at) = self.inside(Point2::new(ue, ve)) else {
+        // (the place, the way it is read, and the way back to `from` where it is on a knot line)
+        let (ue, ua, u_back) = read(u, from[0], a, &self.knots.0, self.periods.0)?;
+        let (ve, vb, v_back) = read(v, from[1], b, &self.knots.1, self.periods.1)?;
+        let Some(at) = self.inside(Point2::new(ue, ve)) else {
             return Ok(None);
         };
-        if let Some(near) = near {
-            at = self.onto_knots(at, s, near);
-        }
+        let at = match near {
+            Some(near) => self.onto_knots(at, s, near),
+            None => self.onto_knots(at, [ue, ve, u_back, v_back], 0.0),
+        };
         let d = self.derivs(at, (ua, vb))?;
         let q = d.suu * (a * a) + d.suv * (2.0 * a * b) + d.svv * (b * b);
         // [E F; F G] (a', b') = -(S_u . Q, S_v . Q)

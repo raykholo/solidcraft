@@ -1058,10 +1058,16 @@ fn an_arc_about_a_point_on_a_sphere_is_the_small_circle() {
 /// The surface of the cone of radius `15 - z / 2` about z, z from 0 to `h` (its apex at z = 30),
 /// over `turn` degrees; as its B-spline form with `spline`.
 fn cone(k: &Kernel, turn: f64, h: f64, spline: bool) -> (Surface, Extent2d) {
+    cone_to(k, turn, (h, 15.0 - 0.5 * h), spline)
+}
+
+/// The cone of radius 15 at z = 0 and `top` at z = `h`, over `turn` degrees (its B-spline form with
+/// `spline`), and its box.
+fn cone_to(k: &Kernel, turn: f64, (h, top): (f64, f64), spline: bool) -> (Surface, Extent2d) {
     use crate::geom::axis2_placement::Axis2Placement;
     use crate::surface::cone::Cone;
     let pl = Axis2Placement::new(Vec3::ZERO, Vec3::X, Vec3::Y);
-    let mut c = Cone::create_canonical(k, &pl, 15.0, 15.0 - 0.5 * h, h, false, false).unwrap();
+    let mut c = Cone::create_canonical(k, &pl, 15.0, top, h, false, false).unwrap();
     c.adjust_step_uv_domain(k, &Extent2d::from_bounds(0.0, 0.0, turn, h))
         .unwrap();
     let mut s = Surface::from(c);
@@ -1204,6 +1210,51 @@ fn a_cone_carried_on_as_a_spline_is_still_unrolled() {
     }
 }
 
+/// A cone kept as a B-spline and carried on 14 along its rulings runs through its apex, as the sheet
+/// a trim near the top is grown on does: the part on this side of the apex is still unrolled. The
+/// cones are 15 wide at the bottom and 5 at the top, 20 and 5 high, so the radius falls by
+/// `t` = 1/2 and 2 a unit of height; the apex is `5 / sin a` past the top along a ruling,
+/// `tan a = t`: 11.2 and 5.6. From the radius 10, `L = 10 / sin a` from the apex, the geodesic
+/// leaving square to the ruling is `s` along at `L' = sqrt(L^2 + s^2)`, at radius `L' sin a` and
+/// turned `atan(s / L) / sin a`: after 12 by 1.10 and 0.92, of the 1.57 left. A point past the apex
+/// is not on that part, though the one of this side's ruling nearest it can be: on the wide cone
+/// 6.6 up, for a point 9 up and 3 from the axis (taken in the half turn the sheet has here, where
+/// only its height tells).
+#[test]
+fn a_cone_carried_on_through_its_apex_is_unrolled_on_its_own_side() {
+    for (h, past) in [(20.0, 31.0), (5.0, 9.0)] {
+        let t = 10.0 / h;
+        let sin_a = t / det::hypot(1.0, t);
+        let slant = 10.0 / sin_a;
+        let along = [BoxSide::VMin, BoxSide::VMax];
+        let k = Kernel::default();
+        let (s, _) = cone_to(&k, 180.0, (h, 5.0), true);
+        let grown = s
+            .extended_sides(&k, &along, Continuity::Natural, 14.0)
+            .unwrap()
+            .surface;
+        let dom = grown.natural_uv_domain_with_nurb(&k).unwrap();
+        k.work_counters.reset();
+        let from = Vec3::new(0.0, 10.0, 0.5 * h);
+        let g = geodesic_from(&k, &grown, &dom, from, -Vec3::X, 12.0, 1e-7).unwrap();
+        assert_eq!(k.work_counters.geodesics_integrated(), 0, "{h}");
+        assert!(k.work_counters.geodesics_unrolled() > 0, "{h}");
+        for i in 0..=48 {
+            let run = f64::from(i) / 4.0;
+            let r = det::hypot(slant, run) * sin_a;
+            let (sin, cos) = det::sin_cos(det::atan(run / slant) / sin_a);
+            let want = Vec3::new(-r * sin, r * cos, (15.0 - r) / t);
+            let p = g.curve.evaluate_point(&k, run).unwrap();
+            assert!(p.distance(want) <= 1e-6, "{h} {run}: {p:?} vs {want:?}");
+        }
+        let shoot = Shoot::new(&k, &grown, &dom, None, 1.0, Side::Left, 1e-7).unwrap();
+        let chart = shoot.unrolled.as_ref().unwrap();
+        assert!(chart.start(from).is_some(), "{h}");
+        let beyond = Vec3::new(0.0, t * past - 15.0, past);
+        assert!(chart.start(beyond).is_none(), "{h}");
+    }
+}
+
 /// The half cylinder of radius 10 as a B-spline whose rows round the axis are moved up by
 /// `a x + b y` lies on the cylinder still (the move is linear, so it takes the control points with
 /// it), but its ends are slanted ellipses: its box is no range of heights, and it is not unrolled. Moved by
@@ -1269,6 +1320,10 @@ fn a_box_whose_middle_is_a_rounding_off_a_knot_is_unrolled() {
 
 /// A march that starts a rounding short of a knot line, or comes to one after whole turns, reads
 /// the span it runs into from its first stage on; reading the span behind there, it ended 2e-4 off.
+/// And the last stage of the step that ends on the line reads the span it comes from, also past the
+/// seam, where the line's copy taken back a period can lie a rounding past the line: reading the
+/// span ahead there, the long one below ended 0.0134 short. By hand its end is good to 2e-10: a
+/// circle's quarter takes 538 of the 4096 steps, of a rule of the fourth order.
 /// Against the helix, which with `R` the radius turns by `s cos a / R` and climbs `s sin a` over a
 /// run `s` at the angle `a` to the circle, `a` = 5 degrees either way up and both ways round: on the
 /// half cylinder (`R` = 10) from its middle knot and some units in the last place to either side,

@@ -30,6 +30,11 @@
 //! ([`ConeForm`]), its straight lines can only be rulings, and it is taken where each of its rows
 //! round the axis lies at one height ([`carried_on`]).
 //!
+//! Such a net can run through the cone's apex and out on the other side of it, where a cone by its
+//! kind stops. The two sides are one cone each, with the apex between them, and no geodesic goes
+//! from one to the other but through it: the side the box's middle lies on is unrolled, up to the
+//! apex ([`Round::read`]), and a geodesic that starts on the other is integrated.
+//!
 //! **Where it answers.** It gives `None`, and the caller integrates as it always has (with that
 //! path's own refusals), for:
 //! - a geodesic that runs out of the parameter box (one that stops at a side is answered: the
@@ -535,11 +540,23 @@ impl Round {
             heights,
             angles: None,
         };
-        // the box may end at the apex, but not run over it
-        let [r0, r1, r_mid] = [heights[0], heights[1], h_mid].map(|h| made.radius_at(h));
-        let least = -1e-9 * (r0.abs() + r1.abs());
+        // the equation `rho^2 = (radius + tan h)^2` is the same with both numbers negated: the
+        // sign that makes the radius positive on the middle's side of the apex
+        if made.radius_at(h_mid) < 0.0 {
+            made.radius = -made.radius;
+            made.tan = -made.tan;
+            made.sin = -made.sin;
+        }
+        // that side only, up to the apex: a box that runs over it has the rest beyond (a radius
+        // that changes its sign has a slope)
+        let apex = -made.radius / made.tan;
+        for h in &mut made.heights {
+            if made.radius + made.tan * *h < 0.0 {
+                *h = apex;
+            }
+        }
         #[allow(clippy::neg_cmp_op_on_partial_ord)] // refuses NaN too
-        if !(r_mid > 0.0 && r0 >= least && r1 >= least && heights[0] < heights[1]) {
+        if !(made.radius_at(h_mid) > 0.0 && made.heights[0] < made.heights[1]) {
             return Ok(None);
         }
         if round_period > 0.0 {
@@ -622,8 +639,10 @@ impl Round {
         let foot = h + self.sin * (self.cos * (rho - self.radius) - self.sin * h);
         let on = foot.max(self.heights[0]).min(self.heights[1]);
         let r = self.radius_at(on);
+        // (a point past the apex is on the cone's other side, wherever its foot on this one is)
+        let this_side = self.radius_at(h) > 0.0;
         #[allow(clippy::neg_cmp_op_on_partial_ord)] // refuses NaN too
-        if !((foot - on).abs() / self.cos <= settle && r > 0.0 && rho > 1e-6 * r) {
+        if !(this_side && (foot - on).abs() / self.cos <= settle && r > 0.0 && rho > 1e-6 * r) {
             return None;
         }
         let mut angle = det::atan2(flat.dot(self.y), flat.dot(self.x));

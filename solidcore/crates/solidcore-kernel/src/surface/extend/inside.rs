@@ -50,6 +50,10 @@ const FOOT_STOP: f64 = 1e-9;
 /// drawn to lean. It lets nothing through that is not proved to the bound asked.
 const NEARLY_SQUARE: f64 = 1e-5;
 
+/// The net of a drawn wall seen from a side, and the drawn curves in it: its rows of points along
+/// the way it bends, in their order along its rulings.
+type Drawn = (Local, Vec<Vec<Vec3>>);
+
 /// `answer`, or none for a failure that is not a stop asked for: here a question that has no
 /// answer leaves the face to the way that asks fewer.
 fn answered<T>(answer: Result<T>) -> Result<Option<T>> {
@@ -168,10 +172,9 @@ impl Surface {
         Ok(false)
     }
 
-    /// The net of a drawn wall seen from `side`, and the drawn curves in it: its rows of points
-    /// along the way it bends, in their order along its rulings. `None` for a surface that is no
-    /// drawn wall ([`Surface::is_drawn_wall`]).
-    fn drawn_curves(&self, k: &Kernel, side: BoxSide) -> Result<Option<(Local, Vec<Vec<Vec3>>)>> {
+    /// The surface as a drawn wall seen from `side`; `None` where it is none
+    /// ([`Surface::is_drawn_wall`]).
+    fn drawn_curves(&self, k: &Kernel, side: BoxSide) -> Result<Option<Drawn>> {
         if !self.is_drawn_wall(k)? {
             return Ok(None);
         }

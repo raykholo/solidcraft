@@ -3187,7 +3187,8 @@ mod tests {
     /// the unrolled sheet ([`SlantedSheet::grown_area`]: 402.2442 and 444.3274), also for the
     /// sheet's mirror image (the planes' slope along x the other way), in a turned frame, and
     /// with the surface stored as its B-spline form. No geodesic was marched, on that form either,
-    /// which the sheet the trim grows on carries on past its sides (#43241).
+    /// which the sheet the trim grows on carries on past its sides (#43241): 12 up, on the cone
+    /// through its apex, 11.2 past the top along a ruling, where the cone by its kind stops.
     #[test]
     fn slanted_cuts_of_a_cylinder_and_a_cone_grow_by_the_unrolled_strip() {
         for (r0, t, c, slope) in [(10.0, 0.0, 15.0, -0.5), (15.0, 0.5, 14.0, -0.25)] {

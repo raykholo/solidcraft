@@ -2026,8 +2026,10 @@ mod tests {
     /// #43241: the box of a cut edge's trim reaches past the edge where the trim is a curve
     /// fitted to it, as on a wall turned out of the axes. The wall is a cubic 300 high, a
     /// millimetre a unit of v, tilted 3-4-5 about x, cut square at v = 150; the cut's trim is given
-    /// inner control points 1e-5 above and below it, ten times the tolerance. By hand the wall
-    /// fills v 0 to 150, and its top moved 30 up is v = 180, within the surface.
+    /// inner control points 4e-5 above and below it: 150 + 4e-5 * 3 s (1 - s) (1 - 2 s), at most
+    /// 1.155e-5 above the edge. Its box is that of the control points of its two halves, which reach
+    /// half the 4e-5: 2e-5 above the edge, twenty times the tolerance. By hand the wall fills v 0 to
+    /// 150, and its top moved 30 up is v = 180, within the surface.
     #[test]
     fn a_cut_wall_s_side_is_its_edge_and_not_its_fitted_trim_s_box() {
         use solidcore::curve::curve::Curve as KernelCurve;
@@ -2078,8 +2080,8 @@ mod tests {
             let third = (q.x - p.x) / 3.0;
             let points = [
                 CPoint::new(p.x, 150.0, 0.0, NOW),
-                CPoint::new(p.x + third, 150.0 + 1e-5, 0.0, NOW),
-                CPoint::new(q.x - third, 150.0 - 1e-5, 0.0, NOW),
+                CPoint::new(p.x + third, 150.0 + 4e-5, 0.0, NOW),
+                CPoint::new(q.x - third, 150.0 - 4e-5, 0.0, NOW),
                 CPoint::new(q.x, 150.0, 0.0, NOW),
             ];
             let bent = BSplineCurve::from_data(2, 3, 7, 3, &points, &ends).unwrap();
@@ -2088,7 +2090,7 @@ mod tests {
         }
         assert!(fitted > 0);
         let trims = face_p1::certified_uv_trim_domain(&k, &b, f).unwrap();
-        assert!(trims.unwrap().max().y > 150.000_005);
+        assert!(trims.unwrap().max().y > 150.000_01, "{trims:?}");
 
         let rect = trimmed_rectangle(&k, &b, f, &surface, &edges).unwrap();
         assert!(rect.unwrap().are_equal(&cut, 1e-9), "{rect:?}");
