@@ -1,0 +1,5 @@
+solidcraft-engine edge_pick
+solidcraft-engine extend
+solidcraft-kernel-solidcore extend
+cad-geom loop_corner
+cad-geom simple_region
