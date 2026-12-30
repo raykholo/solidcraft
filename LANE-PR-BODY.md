@@ -8,7 +8,7 @@ If a post stood 1 or 2 millionths of a millimetre out of a flat side, under an o
 
 **What it does now.** After either refusal, Shell tries once more with a copy of the part whose corner is at the touching point, where it is when the post is flush. No surface moves. If the post's own seam ends at that corner, the seam is turned to the far side of the post first, and it stays there in the result.
 
-The new result is kept only if it is a closed solid, no hollow is lost, and the wall is nowhere thinner than asked. The wall is not checked beside the post itself: under a sloping opening the hollow comes nearer to the post there, and it does so with a flush post too. A shell that built before is not touched.
+The new result is kept only if it is a closed solid, no hollow is lost, and the wall is nowhere thinner than asked. Where the post stands on the open face, its own wall is checked above that face only: under a sloping opening the hollow comes nearer to the foot of the post, and it does so with a flush post too. A shell that built before is not touched.
 
 **Expected volumes**, worked out by hand for the reported part (400 x 422.296, post 2 millionths out):
 
@@ -29,7 +29,7 @@ Changes a default: no
 
 ## Validation
 
-This version has not been built or run yet. The tests are written, with volumes worked out by hand: the reported part at the three walls, mirrored and turned; six walls from 0.3 to 0.8 of the post's radius; and the post's seam at the corner.
+This version has not been built or run yet. The tests are written, with volumes worked out by hand: the reported part at the three walls, mirrored and turned; six walls from 0.3 to 0.8 of the post's radius; the post's seam at the corner; a level top; the post's own end open instead of the top; and the check of the post's wall by itself.
 
 ## Screenshots of the behavior (when observable)
 
