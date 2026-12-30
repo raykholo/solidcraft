@@ -1,0 +1,5 @@
+cad-geom path_corner
+solidcraft-kernel-solidcore smlib_sweeps
+solidcraft-kernel-solidcore a_sweep_
+solidcraft-kernel-solidcore a_wide_sweep_meets
+solidcraft-kernel-solidcore closed_path_with
