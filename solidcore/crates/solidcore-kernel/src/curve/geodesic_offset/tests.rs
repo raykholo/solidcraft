@@ -1036,14 +1036,25 @@ fn a_geodesic_of_a_cone_is_the_unrolled_line() {
 /// The unrolled ends against the marched ones, on the same cone and cylinder: one shot each way
 /// round from the same point, the chart taken away for the second. They agree to the settling, the
 /// carried tangent too; also a length that stops at the box, across its top and at its side.
+///
+/// On the cylinder a long one goes round over many knots of the circle, at each of which the march
+/// is off again. Its end is held against the helix instead: with `R` the radius, a run `s` at the
+/// angle `a` to the circle turns by `s cos a / R` and climbs `s sin a`.
 #[test]
 fn an_unrolled_geodesic_is_the_marched_one() {
     let k = Kernel::default();
-    for (s, dom) in [cone(&k, 150.0, 20.0, false), cone(&k, 150.0, 20.0, true), {
+    let cylinder = {
         let mut k = Kernel::default();
         wall(&mut k)
-    }] {
-        let mid = dom.mid();
+    };
+    for (round, (s, dom)) in [
+        (false, cone(&k, 150.0, 20.0, false)),
+        (false, cone(&k, 150.0, 20.0, true)),
+        (true, cylinder),
+    ] {
+        // (off the middle, a knot of the circle: the march reads its first step's second
+        // derivatives from the span behind it there, and ends 2e-4 off)
+        let mid = Point2::new(dom.u_interval().evaluate(0.47), dom.mid().y);
         let start = s.evaluate_point(&k, mid).unwrap();
         let mut shoot = Shoot::new(&k, &s, &dom, None, 1.0, Side::Left, 1e-7).unwrap();
         let d = shoot.derivs(mid, (0.0, 0.0)).unwrap();
@@ -1067,11 +1078,25 @@ fn an_unrolled_geodesic_is_the_marched_one() {
                     .unrolled_to_side(&chart, &from, w, length)
                     .unwrap()
                     .unwrap();
+                if round {
+                    let run = ran.unwrap_or(length);
+                    let (sin, cos) = det::sin_cos(run * w.dot(eu) / 5.0);
+                    let out = Vec3::new(start.x, start.y, 0.0);
+                    let want = out * cos + eu * (5.0 * sin) + Vec3::Z * (start.z + run * w.z);
+                    assert!(end.p.distance(want) <= 1e-9, "{i} {length}: {end:?} vs {want:?}");
+                    assert!(ran.is_none() || ((want.z - 5.0).abs() - 5.0).abs() <= 1e-9);
+                    continue;
+                }
                 assert_eq!(ran.is_some(), marched.2.is_some(), "{i} {length}");
                 if let (Some(x), Some(y)) = (ran, marched.2) {
                     assert!((x - y).abs() <= 1e-6, "{i}: {x} vs {y}");
                 }
-                assert!(end.p.distance(there.p) <= 1e-6, "{i} {length}: {end:?}");
+                assert!(
+                    end.p.distance(there.p) <= 1e-6,
+                    "{i} {length}: {end:?} vs {:?}, {:?} from {mid:?}",
+                    there.p,
+                    marched.0
+                );
                 assert!(end.along.distance(along) <= 1e-6, "{i} {length}: {end:?}");
                 let n = there.su.cross(there.sv).unitize().unwrap();
                 assert!(end.normal.distance(n) <= 1e-6, "{i} {length}: {end:?}");
