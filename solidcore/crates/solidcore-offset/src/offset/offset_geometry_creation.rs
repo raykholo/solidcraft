@@ -6785,6 +6785,142 @@ impl OffsetGeometryCreation {
         Ok(Some(t))
     }
 
+    /// Not upstream (tangency-labs/solidcraft#44447): in a local operation, the parameter on
+    /// `curve` (the offset curve of `base_edge`) of the place its original vertex `vertex` goes to,
+    /// where that is known without a crossing. A vertex none of whose faces moves stays. At a
+    /// vertex on an edge between two tangent faces only one of which moves (a split face's piece
+    /// moved out of the face), the moved face steps off the other along that edge, and the edge's
+    /// two offsets, the rails of the step's wall, start at the vertex's two images: the curve ends
+    /// at the one it runs through. Found again as a crossing, the end is another place than the
+    /// rail's where the curves cross at a small angle or twice within a hair: at an angle `a` a
+    /// crossing solved to `e` is `e / sin a` off, and one vertex had to hold both.
+    ///
+    /// `None` where `curve` passes no such image within ten approximation tolerances (what every
+    /// neighbour's offset vertex is taken within), beside a face the operation closes, at a vertex
+    /// on a tangent edge whose two faces do not come apart by a step ([`Self::is_step_across_edge`]:
+    /// the edge's own offset is found again there, so its end is not known), and for a `base_edge`
+    /// that is such a step's own.
+    ///
+    /// # Errors
+    ///
+    /// Those of the topology reads, the evaluations and the point solves.
+    fn end_at_own_corner<O: ClassObject + SolutionObject>(
+        &self,
+        k: &Kernel,
+        brep: &mut impl OffsetBrep<O>,
+        executive: &impl OffsetExecutive<O>,
+        vertex: O,
+        base_edge: O,
+        curve: O,
+    ) -> Result<Option<f64>> {
+        let mut stays = true;
+        let mut images: Vec<Point3> = Vec::new();
+        for g in brep.vertex_edges(vertex)? {
+            let faces = brep.edge_faces(g)?;
+            if faces
+                .iter()
+                .any(|&f| executive.is_collapsed_face(f) || executive.is_eliminated_face(f))
+            {
+                return Ok(None);
+            }
+            let moving = faces
+                .iter()
+                .filter(|&&f| executive.moves_face_surface(f))
+                .count();
+            if moving == 0 {
+                continue;
+            }
+            stays = false;
+            if moving == faces.len() {
+                continue;
+            }
+            let uses = brep.edge_edgeuses(g)?;
+            let Some(&first) = uses.first() else {
+                continue;
+            };
+            if !brep.edgeuse_is_tangent_sector(k, first, self.tangency_tol_degrees())? {
+                continue;
+            }
+            if g == base_edge {
+                return Ok(None);
+            }
+            // (faces that cross along the edge after the move, or still meet there, have no wall
+            // between them: that edge's own offset is found again too, and its end with it)
+            if uses.iter().any(|&eu| executive.crosses_at(eu)) {
+                return Ok(None);
+            }
+            let mut offsets: Vec<(O, O)> = Vec::new();
+            for eu in uses {
+                if let Some(offset) = executive.offset_edgeuse(eu) {
+                    offsets.push((eu, offset));
+                }
+            }
+            if !self.parts_into_a_step(k, brep, &offsets)? {
+                return Ok(None);
+            }
+            for (eu, offset) in offsets {
+                let t = if brep.edgeuse_vertex(eu)? == Some(vertex) {
+                    0.0
+                } else {
+                    1.0
+                };
+                images.push(edgeuse_normalized_evaluate(
+                    k, brep, offset, t, false, false, true,
+                )?);
+            }
+        }
+        if stays {
+            images.push(brep.vertex_point(vertex)?);
+        }
+        let same_tol = 10.0 * self.this_approx_tol_3d;
+        let mut best: Option<(f64, f64)> = None;
+        for image in images {
+            let passages = Self::point_solve(
+                k,
+                brep,
+                curve,
+                SolverOperation::Minimize,
+                image,
+                same_tol,
+                None,
+                SolutionRequested::All,
+            )?;
+            for passage in passages.as_slice() {
+                let t = passage.start.param(0)?;
+                let gap = distance(curve_of(brep, curve)?.evaluate_point(k, t)?, image);
+                if gap <= same_tol && best.is_none_or(|(_, g)| gap < g) {
+                    best = Some((t, gap));
+                }
+            }
+        }
+        Ok(best.map(|(t, _)| t))
+    }
+
+    /// Not upstream (tangency-labs/solidcraft#44447): whether the offsets of one edge's uses,
+    /// each with the use it is of, lie on two faces that a step wall closes
+    /// ([`Self::is_step_across_edge`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::is_step_across_edge`].
+    fn parts_into_a_step<O: ClassObject + SolutionObject>(
+        &self,
+        k: &Kernel,
+        brep: &mut impl OffsetBrep<O>,
+        offsets: &[(O, O)],
+    ) -> Result<bool> {
+        let Some(&(_, one)) = offsets.first() else {
+            return Ok(false);
+        };
+        let face = brep.edgeuse_face(one)?;
+        for &(_, other) in offsets {
+            if brep.edgeuse_face(other)? != face {
+                return self.is_step_across_edge(k, brep, one, other);
+            }
+        }
+        Ok(false)
+    }
+
     /// Not upstream (#34027): whether `point` lies within `tol` of the surface of face `f`
     /// over the surface's whole natural domain. `false` for a face without a surface.
     ///
@@ -7211,6 +7347,26 @@ impl OffsetGeometryCreation {
             // off on a top turned 5 degrees over such a boss). The end is the curve's
             // crossing of that edge's curve, run on past its ends, which is transversal.
             if executive.is_local_operation() {
+                // (tangency-labs/solidcraft#44447) the corner itself, where it stays on the curve
+                if k.contact_readings().leaves_corners() && !brep.edge_is_closed(base_edge)? {
+                    if let Some(param) = self.end_at_own_corner(
+                        k,
+                        brep,
+                        &*executive,
+                        base_vertex,
+                        base_edge,
+                        curve_3d,
+                    )? {
+                        trim_ivl.add_value(param);
+                        if let Some(end) = ends.get_mut(i) {
+                            *end = param;
+                        }
+                        if let Some(cut) = cuts.get_mut(i) {
+                            *cut = true;
+                        }
+                        continue;
+                    }
+                }
                 let mut on_kept = self.end_on_kept_tangent_edge(
                     k,
                     brep,

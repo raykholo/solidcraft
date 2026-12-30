@@ -197,6 +197,21 @@ pub(crate) fn offset_faces_by_index(body: &Body, faces: &[usize], distance: f64)
     Ok((w, rounds_kept))
 }
 
+/// [`offset_faces_by_index`] with the edges the move finds again ended at the body's own corners
+/// ([`solidcore_ops::offset::offset_faces_leaving_corners`]).
+pub(crate) fn offset_faces_leaving_corners(body: &Body, faces: &[usize], distance: f64) -> Result<(Body, Vec<solidcore_ops::offset::RoundAxis>)> {
+    if faces.len() > crate::MAX_POINTS || !distance_ok(distance) {
+        return Err(Error::Argument);
+    }
+    const CALL: &str = "smlib_offset_faces_leaving_corners";
+    let (w, order) = ordered_copy(CALL, body)?;
+    // Closed, as offset_faces_by_index
+    let rounds_kept = ops_as(CALL, &[("brep", body)], offset_error, || {
+        solidcore_ops::offset::offset_faces_leaving_corners(&w, &order, faces, distance, solidcore_ops::Contract::Closed)
+    })?;
+    Ok((w, rounds_kept))
+}
+
 /// Retrim the face numbered `face` in the tagged operand, carrying that order through the copy.
 pub(crate) fn transform_face(body: &Body, face: usize, translate: [f64; 3], origin: [f64; 3], axis: [f64; 3], angle: f64) -> Result<(Body, bool)> {
     const CALL: &str = "smlib_transform_face";
@@ -206,6 +221,27 @@ pub(crate) fn transform_face(body: &Body, face: usize, translate: [f64; 3], orig
         // Closed, as offset_faces: the feature's body is checked by SolidCraft, not proved here too
         let motion = solidcore_ops::offset::Motion { translate, origin, axis, angle };
         let changed = solidcore_ops::offset::transform_face_with(&w, &order, face, motion, solidcore_ops::Contract::Closed)?;
+        Ok((w, changed))
+    })
+}
+
+/// [`transform_face`] with the edges the move finds again ended at the body's own corners
+/// ([`solidcore_ops::offset::transform_face_leaving_corners`]).
+pub(crate) fn transform_face_leaving_corners(
+    body: &Body,
+    face: usize,
+    translate: [f64; 3],
+    origin: [f64; 3],
+    axis: [f64; 3],
+    angle: f64,
+) -> Result<(Body, bool)> {
+    const CALL: &str = "smlib_transform_face_leaving_corners";
+    require_finished(CALL, body)?;
+    ops_as(CALL, &[("brep", body)], offset_error, || {
+        let (w, order) = body.copy_with_order(&body.own_order())?;
+        // Closed, as transform_face
+        let motion = solidcore_ops::offset::Motion { translate, origin, axis, angle };
+        let changed = solidcore_ops::offset::transform_face_leaving_corners(&w, &order, face, motion, solidcore_ops::Contract::Closed)?;
         Ok((w, changed))
     })
 }

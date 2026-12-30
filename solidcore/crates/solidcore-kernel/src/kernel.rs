@@ -420,6 +420,8 @@ pub struct ContactReadings {
     drops_lines_beside: bool,
     /// ([`Self::isolating_crossings`])
     isolates_crossings: bool,
+    /// ([`Self::leaving_corners`])
+    leaves_corners: bool,
 }
 
 /// Whether an edge's two crossings of a face it grazes share a vertex wherever one vertex can hold
@@ -1058,6 +1060,27 @@ impl ContactReadings {
     /// Whether such crossings are isolated ([`Self::isolating_crossings`]).
     pub(crate) const fn isolates_crossings(&self) -> bool {
         self.isolates_crossings
+    }
+}
+
+/// Whether a face move ends the edges it finds again at the body's own corners, where those stay on
+/// them (not upstream, tangency-labs/solidcraft#44447). It finds an edge's end again as a crossing
+/// of the edge's new curve, and where two curves cross at a small angle, or twice within a hair,
+/// that is another place than the corner the edges beside it keep.
+impl ContactReadings {
+    /// These readings with such ends left at the corners. They note into the same record.
+    #[must_use]
+    pub fn leaving_corners(&self) -> Self {
+        Self {
+            leaves_corners: true,
+            ..self.clone()
+        }
+    }
+
+    /// Whether such ends are left at the corners ([`Self::leaving_corners`]).
+    #[must_use]
+    pub const fn leaves_corners(&self) -> bool {
+        self.leaves_corners
     }
 }
 

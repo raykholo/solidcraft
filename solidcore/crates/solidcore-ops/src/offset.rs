@@ -72,11 +72,15 @@ use solidcore::topology::brep::p3::edit_brep;
 use solidcore::topology::brep::sheet::turn_over_sheet;
 use solidcore::{Brep, EdgeId, EntityRef, FaceId, Kernel, SolidError, Vec3};
 
-use crate::body::{finish_closed, finish_proved, finish_under, Body, Contract, Expect, Proof};
+use crate::body::{
+    expecting_unchanged, finish_closed, finish_proved, finish_under, Body, Contract, Expect, Proof,
+};
 use crate::error::status as kernel_status;
 use crate::measure::{locate_points, Located};
 use crate::order::{self, Order};
-use crate::session::{read_body, with_body, with_body_proof};
+use crate::session::{
+    failed_so_far, failure_back, leaving_corners, read_body, with_body, with_body_proof,
+};
 use crate::trim::{cut_edges, KernelCutAt};
 use crate::{EdgeCloses, Error, OffsetRefusal, RecordEntity, Result, Unsoundness};
 
@@ -1015,8 +1019,72 @@ fn curved_wall_at_four_face_corner(b: &Brep) -> solidcore::Result<bool> {
 /// [`Error::NotExact`] for one that needs a continuation that cannot be made exactly;
 /// [`Error::BlendsNotFollowed`] for either of the last two where the kernel says why;
 /// [`Error::NoEffect`] for a move that moved nothing; the kernel's other refusals.
+///
+/// A move refused because the body it makes is unsound is made again with the ends of its edges
+/// left at the corners ([`offset_faces_leaving_corners`]); refused so too, the first refusal
+/// stands.
 pub fn offset_faces(body: &Body, order: &Order, faces: &[usize], distance: f64) -> Result<()> {
-    offset_faces_with(body, order, faces, distance, Contract::Proved).map(|_| ())
+    let contract = Contract::Proved;
+    or_leaving_corners(
+        body,
+        || offset_faces_with(body, order, faces, distance, contract),
+        || offset_faces_leaving_corners(body, order, faces, distance, contract),
+    )
+    .map(|_| ())
+}
+
+/// `first`'s answer, and where it is refused because the body it makes is unsound, `again`'s: the
+/// same move with the ends of its edges left at the corners
+/// ([`offset_faces_leaving_corners`]). Refused so too, the first refusal stands, with its words and
+/// code; `again` keeps its result only on `body` as `first` found it.
+fn or_leaving_corners<T>(
+    body: &Body,
+    first: impl FnOnce() -> Result<T>,
+    again: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let edits = body.edits_now();
+    let refused = match first() {
+        Err(
+            e @ Error::OffsetRefused {
+                why: OffsetRefusal::Unsound { .. },
+                ..
+            },
+        ) => e,
+        answer => return answer,
+    };
+    let failure = failed_so_far();
+    match expecting_unchanged(body, edits, again) {
+        Err(e)
+            if !matches!(
+                e,
+                Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile
+            ) =>
+        {
+            failure_back(failure);
+            Err(refused)
+        }
+        answer => answer,
+    }
+}
+
+/// [`offset_faces_with`], each edge the move finds again ended at the body's own corner where the
+/// corner stays on it, and not where the edge crosses its neighbours
+/// (`ContactReadings::leaving_corners`, tangency-labs/solidcraft#44447). Where two curves at a
+/// corner cross at a small angle, or twice within a hair (a face split where a shallow dip in its
+/// side runs past the cut), that crossing is another place than the corner the edges beside it
+/// keep, and the body is refused as unsound. For a caller whose other ways to move the faces are
+/// refused so.
+///
+/// # Errors
+/// Those of [`offset_faces_with`].
+pub fn offset_faces_leaving_corners(
+    body: &Body,
+    order: &Order,
+    faces: &[usize],
+    distance: f64,
+    contract: Contract,
+) -> Result<Vec<RoundAxis>> {
+    leaving_corners(|| offset_faces_with(body, order, faces, distance, contract))
 }
 
 /// The axis of a round: a point on it and its direction.
@@ -1254,18 +1322,34 @@ pub fn transform_face(
     axis: [f64; 3],
     angle: f64,
 ) -> Result<bool> {
-    transform_face_with(
+    let motion = Motion {
+        translate,
+        origin,
+        axis,
+        angle,
+    };
+    let contract = Contract::Proved;
+    or_leaving_corners(
         body,
-        order,
-        face,
-        Motion {
-            translate,
-            origin,
-            axis,
-            angle,
-        },
-        Contract::Proved,
+        || transform_face_with(body, order, face, motion, contract),
+        || transform_face_leaving_corners(body, order, face, motion, contract),
     )
+}
+
+/// [`transform_face_with`], each edge the move finds again ended at the body's own corner where the
+/// corner stays on it, as [`offset_faces_leaving_corners`] ends them: for a caller whose other ways
+/// to move the face are refused as unsound.
+///
+/// # Errors
+/// Those of [`transform_face_with`].
+pub fn transform_face_leaving_corners(
+    body: &Body,
+    order: &Order,
+    face: usize,
+    motion: Motion,
+    contract: Contract,
+) -> Result<bool> {
+    leaving_corners(|| transform_face_with(body, order, face, motion, contract))
 }
 
 /// A face's motion for [`transform_face_with`]: rotated about `axis` through `origin` by `angle`
@@ -1391,9 +1475,9 @@ fn edge_closes(body: &Body, order: &Order, face: usize, motion: Motion) -> Optio
 /// it: the reads that name a refused move's edge are calls of their own, and one that fails
 /// must not leave its failure in place of the refusal's, which the application reports.
 fn keeping_failure<T>(read: impl FnOnce() -> Option<T>) -> Option<T> {
-    let failed = crate::session::failed_so_far();
+    let failed = failed_so_far();
     let found = read();
-    crate::session::failure_back(failed);
+    failure_back(failed);
     found
 }
 
