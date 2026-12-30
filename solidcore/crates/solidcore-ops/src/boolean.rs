@@ -560,6 +560,12 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
             // (a later try: the walls are not taken apart, nor the planes' gap, inside it)
             Some(hairpin) => {
                 let done = k.with_clear_edges_first(|k| run(k, ca, cb));
+                match &done {
+                    Ok(Done::Body(..)) => eprintln!("P38747 {op:?} second run: a body"),
+                    Ok(Done::Empty) => eprintln!("P38747 {op:?} second run: empty"),
+                    Ok(Done::Refused(e)) => eprintln!("P38747 {op:?} second run refused: {e}"),
+                    Err(e) => eprintln!("P38747 {op:?} second run failed: {e}"),
+                }
                 done.and_then(|done| hairpin.mended(k, done, op, expect, contract))
             }
             None => pair_past_leaning_walls(k, ca, cb, run),
@@ -697,15 +703,25 @@ impl Hairpin {
             Done::Empty => return Ok(Done::Refused(Error::NotSolid)),
             Done::Refused(e) => return Ok(Done::Refused(e)),
         };
-        let done = if bends_healed(k, &mut body)? {
+        let healed = bends_healed(k, &mut body)?;
+        eprintln!("P38747 bends healed: {healed}");
+        let done = if healed {
             // (what was found of it was of the body before)
             finished(k, *body, expect, contract)?
         } else {
             Done::Body(body, outward)
         };
+        if let Done::Refused(e) = &done {
+            eprintln!("P38747 refused after the bends: {e}");
+        }
         let Done::Body(body, _) = &done else {
             return Ok(done);
         };
+        eprintln!(
+            "P38747 every piece: {:?}, right between: {}",
+            has_every_piece(k, body, &self.a, &self.b, op).map_err(|e| e.to_string()),
+            self.right_between(k, body, op)
+        );
         let right =
             has_every_piece(k, body, &self.a, &self.b, op)? && self.right_between(k, body, op);
         k.check_cancelled("SmApiBoolean")?;

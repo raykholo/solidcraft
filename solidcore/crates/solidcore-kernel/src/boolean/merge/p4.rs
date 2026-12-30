@@ -2647,6 +2647,7 @@ fn clear_pairs_first(
     }
     // (a stable sort: edges that show as much keep their order)
     ranked.sort_by_key(|&(unclear, _)| unclear);
+    eprintln!("P38747 common edges by unclear faces: {ranked:?}");
     Ok(ranked.into_iter().map(|(_, pair)| pair).collect())
 }
 
