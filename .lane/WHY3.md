@@ -61,3 +61,41 @@ Read, in each try:
 
 One closed curve and one loop of edges in both rows sends the search to 4 and 5; else the repair is
 in the trace (`intersect/adv_surface_intersector.rs`, `find_interior_curves`) or in the mating.
+
+# Fourth round: the crossing is traced only in part
+
+**The bound.** `is_point_on_tsect_curve` (solidcore-kernel `intersect/surface_intersector/p1.rs`)
+closes a trace on its start. Its tolerance is 2e-5 / tan(a/2), at most 1000 times 2e-5, a the
+larger angle at the span's ends. For the issue's row that is 0.0187 at the tips and 0.0026 at the
+sides; the loop is 0.0039 wide. A foot within it on a span that runs the *other* way counts as
+reached, and so does any foot within half the span. Only the box of the span in each wall's own
+parameters stands in between, and whether that holds the start depends on where the start lies.
+
+**By hand arithmetic** (the loop's formula, steps grown by 1.5 to 20 degrees and 2e-5, the
+closing test as written; no project code, 36 starts, both ways):
+
+| row | starts closed across the loop, of 72 |
+|---|---|
+| the issue's | 6 (after 0.37 to 0.44 of the loop, 0.0027 to 0.0036 across) |
+| 1.35e-5 / 1.51e-5 | 10 / 8 |
+| 0.8e-5 / 1.2e-5 | 4 / 8 |
+| 1.9e-5 / 2.1e-5 / 3.9e-5 / 1e-4 | 6 / 4 / 8 / 4 |
+| larger | 8 |
+| wider angle, square, narrower angle | 0 |
+
+So it is the start that separates the issue's row, not a size: that fits its mirror image passing
+with the same numbers, and one part of 1,500 failing. With the repair none of 432 starts (six of
+the rows) closes early. Where the solver's start lies in the issue's row is not known without a run.
+
+**What a part of the loop gives.** The rest of the loop is traced again from another start and
+runs along the first curve, so a face names an edge twice, which is where the message comes from.
+Before #34720 the lens was dropped and that face never made (8 faces, no lens, as the issue says).
+Inferred, not seen.
+
+**The repair.** `is_point_across_tsect_loop`: a span past the plain tolerance from the start that
+runs the other way there does not close the trace. Only under `crossing_cylinders_at_edge`, so in
+the cut's last try. Nothing before it changes.
+
+**The probe** now also prints `CLOSED at`: the length traced, and the ways of the start and the
+last point (under 0: closed across). In try 1 of the issue's row that should be under 0, in try 2
+near 1 after about 0.057 mm. If try 1 closes with a value near 1, this is not the cause.

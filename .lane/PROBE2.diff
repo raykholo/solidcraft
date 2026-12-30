@@ -76,6 +76,34 @@ index 3af4448b8ac..4b097f2647f 100644
              // turn m_vCurvePoints into an intersection curve
              let num_curves = out.curves_3d.len();
              match flush_curve(k, &mut self.base, out) {
+diff --git a/solidcore/crates/solidcore-kernel/src/intersect/surface_intersector/p3.rs b/solidcore/crates/solidcore-kernel/src/intersect/surface_intersector/p3.rs
+index d25c9f163fa..5dc05d26da4 100644
+--- a/solidcore/crates/solidcore-kernel/src/intersect/surface_intersector/p3.rs
++++ b/solidcore/crates/solidcore-kernel/src/intersect/surface_intersector/p3.rs
+@@ -4887,6 +4887,23 @@ pub fn test_point_with<'s, V: super::p4::IntersectorVirtuals<'s> + ?Sized>(
+                 && snap_trace_point(v, k, p1, next, sp, None)?
+             {
+                 // Have found loop around
++                if crate::probe::on() {
++                    let i = v.intersector();
++                    let (from, back) = (i.point(sp)?, i.point(p1)?);
++                    let turned = i
++                        .curve_points
++                        .iter()
++                        .map(|&id| i.point(id).map(TsectPnt::crv_pos))
++                        .collect::<Result<Vec<_>>>()?;
++                    let run: f64 = turned.windows(2).map(|w| w[0].distance(w[1])).sum();
++                    eprintln!(
++                        "CLOSED at {:?} after {run:.4} mm, last point {:.4} from the start, ways {:.3} (under 0: across the loop), last try {}",
++                        from.crv_pos(),
++                        back.crv_pos().distance(from.crv_pos()),
++                        from.crv_deriv().dot(back.crv_deriv()),
++                        k.caches.crossing_cylinders_at_edge.get()
++                    );
++                }
+                 v.intersector_mut().curve_is_closed = true;
+                 return Ok(Some(true));
+             }
 diff --git a/solidcore/crates/solidcore-kernel/src/intersect/surface_intersector/p5.rs b/solidcore/crates/solidcore-kernel/src/intersect/surface_intersector/p5.rs
 index 286057ca130..2b8f49d8351 100644
 --- a/solidcore/crates/solidcore-kernel/src/intersect/surface_intersector/p5.rs

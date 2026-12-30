@@ -3281,10 +3281,9 @@ mod tests {
         let (sin, cos) = (7.0 / 25.0, 24.0 / 25.0);
         let height = r + q - h;
         // each seam on the side away from the other
-        let wall = |origin: Vec3, x: Vec3, y: Vec3, radius: f64| {
-            let turn = 360.0;
+        let wall = |at: Vec3, x: Vec3, y: Vec3, radius: f64| {
             let mut c =
-                Cone::new_cylinder_bounded(origin, x, y, radius, 0.0, turn, 4.0, false, false, true);
+                Cone::new_cylinder_bounded(at, x, y, radius, 0.0, 360.0, 4.0, false, false, true);
             c.make_nurb(k).unwrap();
             let surface = Surface::from(c);
             let domain = surface.natural_uv_domain_with_nurb(k).unwrap();
