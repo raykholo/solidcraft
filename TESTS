@@ -1,0 +1,5 @@
+solidcraft-engine fillet_connected_rounds
+solidcore-blend fill_to_mitre
+solidcore-blend trim_at_creases
+solidcore-ops blend_chamfer_corner
+solidcore-ops fill_to_mitre
