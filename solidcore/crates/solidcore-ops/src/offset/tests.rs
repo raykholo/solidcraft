@@ -18140,6 +18140,44 @@ fn a_large_post_barely_proud_under_an_open_sloping_top_shells() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// solidcraft#43318: the part as reported, its post near the high end of the slope and 2 millionths
+/// proud of the side, and the same with the post flush. The sloping top is open and the wall is
+/// 45.0863.
+///
+/// By hand, as above: the top is 335.8515 high at the post's axis, and the outside less the two
+/// hollows is 25177369.354.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
+fn the_reported_sloping_block_with_a_barely_proud_post_shells() {
+    all_fixes();
+    let (x, y, z) = (400.0, 422.296, [375.9834, 202.4526]);
+    let (r, h, wall, post_y) = (64.409, 453.189, 45.0863, 97.663);
+    let level = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mean = (z[0] + z[1]) / 2.0;
+    let at_post = z[0] + (z[1] - z[0]) / y * post_y;
+    let inset = r - wall;
+    let outside = x * y * mean + PI * r * r * (h - at_post);
+    let hollow = (x - 2.0 * wall) * (y - 2.0 * wall) * (mean - wall)
+        + PI * inset * inset * (h - wall - at_post);
+    for out in [0.0, 2e-6] {
+        let (b, o) = sloping_block_with_post([x, y], z, [r - out, post_y], [r, h], &level);
+        let top = through(&b, &o, [x / 2.0, y / 2.0, mean]);
+        shell(&b, &o, &[top], -wall).unwrap();
+        b.check_solid().unwrap();
+        assert!(b.is_manifold_solid().unwrap(), "{out:e} proud");
+        let (measured, want) = (volume(&b), outside - hollow);
+        assert!(
+            rel(measured, want) <= 1e-9,
+            "{out:e} proud: {measured} not {want}"
+        );
+    }
+}
+
 /// solidcraft#43318: the same post in a block 20 to 36 high, lower than its wall of 42, so that no
 /// part of the block is a wall away from its floor. The post alone has a hollow.
 ///
