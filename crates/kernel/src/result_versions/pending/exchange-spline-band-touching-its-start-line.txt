@@ -1,0 +1,1 @@
+exchange: keep a closed spline wall one face where a notch edge only touches its start line, instead of ending the seam at the touch (#43429)
