@@ -16575,7 +16575,9 @@ fn held_or_one_offset<T>(
         crate::session::code_back(code);
     };
     eprintln!("PROBE refused so far: {refused:?}, a corner to use: {}", chip.is_some());
-    let twin = match other_side::has_a_twin(body, asked) {
+    let twin_read = other_side::has_a_twin(body, asked);
+    eprintln!("PROBE meets along another edge: {twin_read:?}");
+    let twin = match twin_read {
         Err(e) if stops_the_work(&e) => return Err(e),
         Err(_) => {
             put_back();
@@ -16612,7 +16614,7 @@ fn held_or_one_offset<T>(
             }
         }
     }
-    if twin || chip.is_some() {
+    if twin || chip.is_some() || matches!(refused, Error::Unsupported(_)) {
         match crate::attempts::run_opt("ops.blend.chamfer_other_side", || {
             crate::body::expecting_unchanged(body, edits, || {
                 other_side::other_side(body, asked, chip)
