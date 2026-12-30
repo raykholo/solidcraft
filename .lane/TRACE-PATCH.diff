@@ -1,0 +1,336 @@
+diff --git a/solidcore/crates/solidcore-kernel/src/boolean/merge/p2.rs b/solidcore/crates/solidcore-kernel/src/boolean/merge/p2.rs
+index a9575e64cbe1..ce043e59c5b1 100644
+--- a/solidcore/crates/solidcore-kernel/src/boolean/merge/p2.rs
++++ b/solidcore/crates/solidcore-kernel/src/boolean/merge/p2.rs
+@@ -993,6 +993,11 @@ fn make_faceuse_attempt_with_precomputed(
+                 copy,
+             )?
+             .ok_or(dangling(OP_FACEUSE, "merged edge use without edge"))?;
++            if crate::probe::on() {
++                eprintln!(
++                    "MAKE FACE of {face_to_make:?} in {region:?}: its {other_edge:?} is {brep_edge:?}"
++                );
++            }
+ 
+             // Find the orientation of the Edgeuse to look for in the radial sector.
+             let orient = orientation_to_find(
+diff --git a/solidcore/crates/solidcore-kernel/src/boolean/merge/p4.rs b/solidcore/crates/solidcore-kernel/src/boolean/merge/p4.rs
+index f26dd6a932d2..c39024da6d31 100644
+--- a/solidcore/crates/solidcore-kernel/src/boolean/merge/p4.rs
++++ b/solidcore/crates/solidcore-kernel/src/boolean/merge/p4.rs
+@@ -1997,6 +1997,12 @@ fn classify_edge_faces(
+                 other,
+             )?
+         };
++        if crate::probe::on() {
++            eprintln!(
++                "FACE {source_face:?} of the {} at {edge_id:?}: read as a lens or strip {strip:?}, known already {source_marked}",
++                if reverse { "hole" } else { "rod" }
++            );
++        }
+         if let Some(r) = strip {
+             if source_marked {
+                 continue;
+@@ -5242,6 +5248,18 @@ fn editing_stages(
+             manifold,
+             attributes,
+         )?;
++        if crate::probe::on() {
++            eprintln!(
++                "COMMON: {} edges, {} vertices, loop closed {}",
++                state.edges.len(),
++                state.vertices.len(),
++                state.intersection_loop_closed
++            );
++            for (&e, &oe) in state.edges.iter().zip(&state.other_edges) {
++                crate::probe::edge(kernels.primary, primary, e, "rod's");
++                crate::probe::edge(kernels.primary, other, oe, "hole's");
++            }
++        }
+         if operation == BooleanOperation::Imprint || options.imprinting {
+             return Ok(true);
+         }
+diff --git a/solidcore/crates/solidcore-kernel/src/intersect/adv_surface_intersector.rs b/solidcore/crates/solidcore-kernel/src/intersect/adv_surface_intersector.rs
+index 3af4448b8ac1..4b097f2647fa 100644
+--- a/solidcore/crates/solidcore-kernel/src/intersect/adv_surface_intersector.rs
++++ b/solidcore/crates/solidcore-kernel/src/intersect/adv_surface_intersector.rs
+@@ -875,6 +875,21 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
+                 proved_crossing
+             };
+ 
++            if crate::probe::on() {
++                let at: Vec<_> = self
++                    .base
++                    .curve_points()
++                    .iter()
++                    .map(|&id| self.base.point(id).map(|p| p.crv_pos()))
++                    .collect();
++                eprintln!(
++                    "TRACE from {surf_pnt:?}, tolerance {:e}: small angle {low_angle_start}, closed {}, kept {keep_curve}, {} points {at:?}",
++                    self.base.this_approx_tol_3d,
++                    self.base.curve_is_closed,
++                    at.len()
++                );
++            }
++
+             // turn m_vCurvePoints into an intersection curve
+             let num_curves = out.curves_3d.len();
+             match flush_curve(k, &mut self.base, out) {
+diff --git a/solidcore/crates/solidcore-kernel/src/intersect/surface_intersector/p5.rs b/solidcore/crates/solidcore-kernel/src/intersect/surface_intersector/p5.rs
+index 286057ca130e..2b8f49d83517 100644
+--- a/solidcore/crates/solidcore-kernel/src/intersect/surface_intersector/p5.rs
++++ b/solidcore/crates/solidcore-kernel/src/intersect/surface_intersector/p5.rs
+@@ -1229,6 +1229,15 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
+             )?;
+         }
+ 
++        if crate::probe::on() && !curves_3d.is_empty() {
++            eprintln!("CURVES of a face pair: {}", curves_3d.len());
++            for (c, t) in curves_3d.iter().zip(&curve_types) {
++                let i = c.natural_interval();
++                let at = [0.0, 0.25, 0.5, 0.75, 1.0].map(|x| c.evaluate_point(k, i.evaluate(x)));
++                eprintln!("  {t:?} {at:?}");
++            }
++        }
++
+         // not upstream (#18117): a self intersection drops the curves that are the
+         // surface's own closure, its seam's two sides meeting, and keeps every other
+         if self.base.doing_self_intersection {
+diff --git a/solidcore/crates/solidcore-kernel/src/lib.rs b/solidcore/crates/solidcore-kernel/src/lib.rs
+index 1de9d5fcac43..964aaf277e98 100644
+--- a/solidcore/crates/solidcore-kernel/src/lib.rs
++++ b/solidcore/crates/solidcore-kernel/src/lib.rs
+@@ -58,6 +58,7 @@ pub mod mass;
+ pub mod nurbs;
+ pub mod offset;
+ pub mod primitive;
++pub mod probe;
+ pub mod prism;
+ pub mod profile;
+ pub mod query;
+diff --git a/solidcore/crates/solidcore-kernel/src/probe.rs b/solidcore/crates/solidcore-kernel/src/probe.rs
+new file mode 100644
+index 000000000000..2993ac666d82
+--- /dev/null
++++ b/solidcore/crates/solidcore-kernel/src/probe.rs
+@@ -0,0 +1,49 @@
++//! Probe for tangency-labs/solidcraft#38726, never to be merged: prints when `SC38726` is set.
++#![allow(missing_docs)]
++
++use crate::boolean::wall_strips::cylinder;
++use crate::kernel::Kernel;
++use crate::topology::{edge, Brep, EdgeId};
++
++/// Whether the probe prints.
++#[must_use]
++pub fn on() -> bool {
++    true
++}
++
++/// Prints an edge: its curve's ends and middle, tolerance, vertices, uses and faces, and how far
++/// its points lie off each cylinder of its faces.
++pub fn edge(k: &Kernel, b: &Brep, e: EdgeId, what: &str) {
++    if !on() {
++        return;
++    }
++    let Ok(record) = b.edge(e) else {
++        eprintln!("  {what} {e:?}: gone");
++        return;
++    };
++    let at = |t: f64| {
++        record
++            .curve
++            .as_ref()
++            .and_then(|c| c.evaluate_point(k, record.interval.evaluate(t)).ok())
++    };
++    let faces = edge::faces(b, e, None).unwrap_or_default();
++    eprintln!(
++        "  {what} {e:?}: tol {:e}, ends {:?}, uses {}, faces {faces:?}\n    at 0 {:?}\n    at 0.5 {:?}\n    at 1 {:?}",
++        record.tolerance,
++        edge::start_end_vertices(b, e),
++        record.edgeuses.len(),
++        at(0.0),
++        at(0.5),
++        at(1.0),
++    );
++    for f in faces {
++        if let Ok(Some(wall)) = cylinder(b, f) {
++            let off: Vec<String> = (0..=11)
++                .filter_map(|i| at(f64::from(i) / 11.0))
++                .map(|p| format!("{:.2e}", wall.off_axis(p) - wall.radius))
++                .collect();
++            eprintln!("    off {f:?} (radius {}): {off:?}", wall.radius);
++        }
++    }
++}
+diff --git a/solidcore/crates/solidcore-kernel/src/query/edge.rs b/solidcore/crates/solidcore-kernel/src/query/edge.rs
+index e4197044f142..329b618a869b 100644
+--- a/solidcore/crates/solidcore-kernel/src/query/edge.rs
++++ b/solidcore/crates/solidcore-kernel/src/query/edge.rs
+@@ -1084,6 +1084,9 @@ pub(crate) fn sector_of_crossing_cylinders(
+         ))?
+         .flatten();
+         let Some(face) = face else {
++            if crate::probe::on() {
++                eprintln!("NORMALS {edge:?} at {param:.3}: the classified face tells no direction");
++            }
+             continue;
+         };
+         let mut inside = Vec::new();
+@@ -1097,9 +1100,32 @@ pub(crate) fn sector_of_crossing_cylinders(
+                 ignored(wall_leaving(k, b, radial, at.this_param, point))?.flatten(),
+             );
+             let (Some(one), Some(two)) = bounds else {
++                if crate::probe::on() {
++                    eprintln!("NORMALS {edge:?} at {param:.3}, {eu:?}: a sector face tells no direction");
++                }
+                 proved = false;
+                 break;
+             };
++            if crate::probe::on() {
++                eprintln!("NORMALS {edge:?} at {param:.3}, {eu:?} against {classify_eu:?}, point {point:?}");
++                for (what, p, q) in [
++                    ("sector", &one, &two),
++                    ("first and face", &one, &face),
++                    ("second and face", &two, &face),
++                ] {
++                    let e = (p.1.off_axis(point) - p.1.radius).abs()
++                        + (q.1.off_axis(point) - q.1.radius).abs();
++                    let c = 1.0 / p.1.radius + 1.0 / q.1.radius;
++                    let a = p.0.binormal.angle_between(q.0.binormal);
++                    eprintln!(
++                        "    {what}: angle {a:?}, off {e:.3e}, 8 c e {:.3e}, proved {}, directions {:?} {:?}",
++                        8.0 * c * e,
++                        order_is_proved(p, q, point),
++                        p.0.binormal,
++                        q.0.binormal
++                    );
++                }
++            }
+             if ![(&one, &two), (&one, &face), (&two, &face)]
+                 .into_iter()
+                 .all(|(p, q)| order_is_proved(p, q, point))
+@@ -1114,6 +1140,9 @@ pub(crate) fn sector_of_crossing_cylinders(
+                 inside.push(eu);
+             }
+         }
++        if crate::probe::on() {
++            eprintln!("NORMALS {edge:?} at {param:.3}: proved {proved}, inside {inside:?} of {cands:?}");
++        }
+         if let (true, &[eu]) = (proved, inside.as_slice()) {
+             return Ok(Some(eu));
+         }
+diff --git a/solidcore/crates/solidcore-kernel/src/topology/brep/p6.rs b/solidcore/crates/solidcore-kernel/src/topology/brep/p6.rs
+index 25963f1051bf..5ee2712817ac 100644
+--- a/solidcore/crates/solidcore-kernel/src/topology/brep/p6.rs
++++ b/solidcore/crates/solidcore-kernel/src/topology/brep/p6.rs
+@@ -1225,6 +1225,18 @@ fn connect_edge_loops(
+                         face,
+                         surface_key,
+                     };
++                    if crate::probe::on() {
++                        let all: Vec<_> = options
++                            .edgeuses
++                            .iter()
++                            .map(|&u| brep.edgeuse(u).map(|u| u.edge))
++                            .collect();
++                        eprintln!(
++                            "SECOND USE of {edge:?} by {face:?}, use {j} of loop {kk}, loops {:?}, edges {all:?}",
++                            options.edge_loops
++                        );
++                        crate::probe::edge(k, brep, edge, "used twice");
++                    }
+                     match find_sector(k, brep, env, sector)? {
+                         SectorFound::Found(found) => input_eu = found,
+                         // Note the problem and carry on.
+diff --git a/solidcore/crates/solidcore-kernel/src/topology/edge.rs b/solidcore/crates/solidcore-kernel/src/topology/edge.rs
+index 62f548f22901..1804d9efa0f9 100644
+--- a/solidcore/crates/solidcore-kernel/src/topology/edge.rs
++++ b/solidcore/crates/solidcore-kernel/src/topology/edge.rs
+@@ -941,6 +941,9 @@ pub fn find_radial_sector_between(
+                 }
+             };
+ 
++            if crate::probe::on() {
++                eprintln!("STEPPED {e:?} at {param:.3}, {eu:?} against {classify_eu:?}: {class:?}, {side:?}");
++            }
+             let Some(sector) = sector_of_class(b, e, eu, class)? else {
+                 continue;
+             };
+diff --git a/solidcore/crates/solidcore-ops/src/boolean.rs b/solidcore/crates/solidcore-ops/src/boolean.rs
+index ad0a3ab8b8b0..6a88758cd025 100644
+--- a/solidcore/crates/solidcore-ops/src/boolean.rs
++++ b/solidcore/crates/solidcore-ops/src/boolean.rs
+@@ -566,6 +566,13 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
+             }
+             done
+         });
++        if solidcore::probe::on() {
++            match &done {
++                Ok(Done::Refused(e)) => eprintln!("USUAL WAY: refused {e:?}"),
++                Ok(_) => eprintln!("USUAL WAY: an answer"),
++                Err(e) => eprintln!("USUAL WAY: error {e:?}"),
++            }
++        }
+         if let Err(e) = &done {
+             if matches!(
+                 e.boolean_failure(),
+@@ -635,9 +642,23 @@ fn cut_by_normals(k: &mut Kernel, mut a: Brep, mut b: Brep, expect: Expect) -> K
+     let mut done = k.with_crossing_cylinders_read_at_edge(|k| {
+         matched_pair(k, a, b, op, expect, Contract::Proved)
+     });
+-    if !refused_or_unsound(k, &mut done)? {
++    let unsound = refused_or_unsound(k, &mut done)?;
++    if solidcore::probe::on() {
++        match &done {
++            Ok(Done::Body(b, _)) => eprintln!("BY NORMALS: a body of {} faces", b.face_list().len()),
++            Ok(Done::Empty) => eprintln!("BY NORMALS: empty"),
++            Ok(Done::Refused(e)) => eprintln!("BY NORMALS: refused {e:?}"),
++            Err(e) => eprintln!("BY NORMALS: error {e:?}"),
++        }
++        eprintln!("BY NORMALS: refused or unsound {unsound}");
++    }
++    if !unsound {
+         if let Done::Body(body, outward) = done? {
+-            if has_every_piece(k, &body, &first, &second, op)? {
++            let every = has_every_piece(k, &body, &first, &second, op)?;
++            if solidcore::probe::on() {
++                eprintln!("BY NORMALS: has every piece {every}");
++            }
++            if every {
+                 return Ok(Done::Body(body, outward));
+             }
+         }
+diff --git a/solidcore/crates/solidcore-ops/tests/boolean.rs b/solidcore/crates/solidcore-ops/tests/boolean.rs
+index af6f6a85ba02..3cf30b6612aa 100644
+--- a/solidcore/crates/solidcore-ops/tests/boolean.rs
++++ b/solidcore/crates/solidcore-ops/tests/boolean.rs
+@@ -23631,6 +23631,9 @@ fn a_slanted_hole_clipping_a_small_rods_crown_keeps_the_lens() {
+     ];
+     let mut failed = Vec::new();
+     for (name, r, q, d, (c, s), axes) in rows {
++        if !["the issue's", "the issue's, mirrored"].contains(&name) {
++            continue;
++        }
+         let (c, s) = {
+             let length = f64::sqrt(c * c + s * s);
+             (c / length, s / length)
+@@ -23688,8 +23691,17 @@ fn a_slanted_hole_clipping_a_small_rods_crown_keeps_the_lens() {
+             q,
+             12.0 * k,
+         );
++        let mut tries = 0;
+         let made = session::settling_hair_crossings(
+-            || boolean(part.copy()?, hole.copy()?, BooleanOp::Subtract),
++            || {
++                tries += 1;
++                eprintln!("==== {name}, try {tries}");
++                let answer = boolean(part.copy()?, hole.copy()?, BooleanOp::Subtract);
++                if let Err(e) = &answer {
++                    eprintln!("==== {name}, try {tries}: {e:?}");
++                }
++                answer
++            },
+             Result::is_ok,
+         );
+         let cut = match made {
