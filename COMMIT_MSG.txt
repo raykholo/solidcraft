@@ -1,0 +1,7 @@
+Blend: a round wall beside a chamfer or fillet stays a cylinder or cone
+
+A chamfer or fillet that ends on a cylinder or cone continued that wall past every
+side, and the wall came out as a spline face. Where the wall's edge with a blended
+face is one of its straight lines, tangent or at an angle, and the band ends within
+the wall, the wall is now continued along its straight lines only and keeps its kind.
+Fixes #44916
