@@ -309,6 +309,29 @@ pub fn split_faces(
     faces: &[usize],
     tools: &[Tool],
 ) -> Result<Option<(Body, Vec<usize>)>> {
+    // PROBE: the corners with the crossings isolated, and as the search finds them
+    for isolated in [true, false] {
+        let made = if isolated {
+            isolating_crossings(|| split_faces_as_found(body, order, faces, tools))
+        } else {
+            split_faces_as_found(body, order, faces, tools)
+        };
+        match made {
+            Ok(Some((cut, _))) => {
+                let b = cut.lock();
+                for &v in b.vertex_list() {
+                    if let Ok(vertex) = b.vertex(v) {
+                        eprintln!(
+                            "PROBE split: isolated {isolated} {v:?} at {:?} tolerance {:e}",
+                            vertex.point, vertex.tolerance
+                        );
+                    }
+                }
+            }
+            Ok(None) => eprintln!("PROBE split: isolated {isolated} not cut"),
+            Err(e) => eprintln!("PROBE split: isolated {isolated} {e:?}"),
+        }
+    }
     match isolating_crossings(|| split_faces_as_found(body, order, faces, tools)) {
         Err(e)
             if !matches!(

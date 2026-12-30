@@ -2117,6 +2117,7 @@ fn wrong_moves(
         let whole = Dipped::HIGH * (width * Dipped::DEEP - plate.over(1.0));
         for (name, place) in places {
             for turn in [0, 2] {
+                eprintln!("PROBE row: {roots:?} {name} order {turn}");
                 // (the split and the piece's area are asked of every row; `None`: refused)
                 let made = plate.split(place, turn).and_then(|(cut, order)| {
                     let piece = plate.low_piece(&cut, &order, place, 0.02)?;
@@ -2134,6 +2135,7 @@ fn wrong_moves(
                     let volume = cut.volume(1e-10).map_err(|e| format!("volume: {e:?}"))?;
                     Ok((area, Some(volume)))
                 });
+                eprintln!("PROBE row: made {made:?}");
                 let right = made.as_ref().is_ok_and(|(area, volume)| {
                     (area - low).abs() < 1e-6
                         && volume.is_none_or(|v| rel(v, whole + 3.0 * low) < 1e-8)

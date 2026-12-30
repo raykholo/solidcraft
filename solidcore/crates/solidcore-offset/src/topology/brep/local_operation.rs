@@ -2639,6 +2639,20 @@ fn refuse_unsound(k: &mut Kernel, b: &mut Brep, input: &mut InputStanding) -> Re
     if !added.is_empty() && validation::cover_rounding_gaps(k, b)? {
         (copy, found, added) = measure_result(k, b, input)?;
     }
+    // PROBE: what fails, and the vertices past the body's tolerance
+    eprintln!(
+        "PROBE gate: retry {} added {added:?}",
+        k.contact_readings().leaves_corners()
+    );
+    for &v in b.vertex_list() {
+        let vertex = b.vertex(v)?;
+        if vertex.tolerance > b.tolerance() {
+            eprintln!(
+                "PROBE gate: {v:?} at {:?} tolerance {:e}",
+                vertex.point, vertex.tolerance
+            );
+        }
+    }
     let what = if let Some(&(class, _)) = added.first() {
         Unsoundness::Check {
             failures: added.iter().fold(0, |n, &(_, more)| n.saturating_add(more)),

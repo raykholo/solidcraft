@@ -8434,6 +8434,35 @@ impl OffsetGeometryCreation {
 
         // cull zero length curves
         let scaled_zero = EFF_ZERO * (1.0 + trim_ivl.max_dimension());
+        // PROBE: each end a move gives an edge, and the corner's own place on it
+        if executive.is_local_operation() && !brep.edge_is_closed(base_edge)? {
+            for (i, &end) in ends.iter().enumerate() {
+                let vertex = if i == 0 {
+                    brep.edgeuse_vertex(base_edgeuse)?
+                } else {
+                    let start = brep.edgeuse_vertex(base_edgeuse)?;
+                    match start {
+                        Some(start) => brep.edge_other_vertex(base_edge, start)?,
+                        None => None,
+                    }
+                };
+                let Some(vertex) = vertex else { continue };
+                let own =
+                    self.end_at_own_corner(k, brep, &*executive, vertex, base_edge, curve_3d)?;
+                let at = curve_of(brep, curve_3d)?.evaluate_point(k, end)?;
+                let own = match own {
+                    Some(t) => Some(curve_of(brep, curve_3d)?.evaluate_point(k, t)?),
+                    None => None,
+                };
+                eprintln!(
+                    "PROBE end: retry {} corner {:?} end {at:?} own {own:?} apart {:?} cut {:?}",
+                    k.contact_readings().leaves_corners(),
+                    brep.vertex_point(vertex)?,
+                    own.map(|own| distance(own, at)),
+                    cuts.get(i),
+                );
+            }
+        }
         if trim_ivl.length() > scaled_zero {
             Ok(Some(TrimmedEdge {
                 interval: trim_ivl,
