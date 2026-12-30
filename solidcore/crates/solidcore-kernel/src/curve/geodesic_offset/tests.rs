@@ -9,6 +9,8 @@ use crate::math::det;
 use crate::math::Vec3;
 use crate::nurbs::b_spline_curve::{BSplineCurve, BSplineCurveForm, CanonicalData, KnotType};
 use crate::primitive::api_primitives::{create_cylinder, create_plane, create_sphere};
+use crate::surface::extend::Continuity;
+use crate::surface::side::BoxSide;
 use crate::topology::Brep;
 
 /// The surface and parameter box of `b`'s face whose surface `on` accepts a point of.
@@ -1030,6 +1032,89 @@ fn a_geodesic_of_a_cone_is_the_unrolled_line() {
                 "{spline} {run}: {p:?} vs {want:?}"
             );
         }
+    }
+}
+
+/// The half cylinder of radius 10 about z, z from 0 to 20, on the side y > 0, as its B-spline
+/// form.
+fn half_cylinder(k: &Kernel) -> Surface {
+    use crate::geom::axis2_placement::Axis2Placement;
+    use crate::surface::cone::Cone;
+    let pl = Axis2Placement::new(Vec3::ZERO, Vec3::X, Vec3::Y);
+    let mut c = Cone::create_canonical(k, &pl, 10.0, 10.0, 20.0, false, false).unwrap();
+    c.adjust_step_uv_domain(k, &Extent2d::from_bounds(0.0, 0.0, 180.0, 20.0))
+        .unwrap();
+    let form = crate::blend::fillet_section::station::as_b_spline(k, &Surface::from(c))
+        .unwrap()
+        .unwrap()
+        .into_owned();
+    Surface::from(form)
+}
+
+/// A cylinder kept as a B-spline and carried on 4 past its sides along its rulings, round its axis,
+/// and both, as the sheet a trim is grown on is: it has a joint where each side was, and is still
+/// unrolled (#43241). From (0, 10, 10), on a knot of the circle, the geodesic leaving at
+/// 30 degrees to it is the helix `(-10 sin(s c / 10), 10 cos(s c / 10), 10 + s / 2)`,
+/// `c = cos 30`: 10 long it turns by 0.87, of the 1.57 the half circle has left there, and climbs 5
+/// of the 10 left. No geodesic is marched for it.
+#[test]
+fn a_cylinder_carried_on_as_a_spline_is_still_unrolled() {
+    let c = det::cos(std::f64::consts::FRAC_PI_6);
+    let (along, round) = (
+        [BoxSide::VMin, BoxSide::VMax],
+        [BoxSide::UMin, BoxSide::UMax],
+    );
+    for sides in [&along[..], &round[..], &BoxSide::ALL[..]] {
+        let k = Kernel::default();
+        let grown = half_cylinder(&k)
+            .extended_sides(&k, sides, Continuity::Natural, 4.0)
+            .unwrap()
+            .surface;
+        let dom = grown.natural_uv_domain_with_nurb(&k).unwrap();
+        k.work_counters.reset();
+        let from = Vec3::new(0.0, 10.0, 10.0);
+        let way = Vec3::new(-c, 0.0, 0.5);
+        let g = geodesic_from(&k, &grown, &dom, from, way, 10.0, 1e-7).unwrap();
+        assert_eq!(k.work_counters.geodesics_integrated(), 0, "{sides:?}");
+        assert!(k.work_counters.geodesics_unrolled() > 0, "{sides:?}");
+        for i in 0..=40 {
+            let run = f64::from(i) / 4.0;
+            let (sin, cos) = det::sin_cos(run * c / 10.0);
+            let want = Vec3::new(-10.0 * sin, 10.0 * cos, 10.0 + 0.5 * run);
+            let p = g.curve.evaluate_point(&k, run).unwrap();
+            assert!(
+                p.distance(want) <= 1e-6,
+                "{sides:?} {run}: {p:?} vs {want:?}"
+            );
+        }
+    }
+}
+
+/// A box whose middle is a rounding off a knot of the circle: the first angle read from it is a
+/// rounding too, of either sign, and says nothing of the way round. The half cylinder's box, its
+/// high end round the axis taken in by some units in the last place, is still unrolled.
+#[test]
+fn a_box_whose_middle_is_a_rounding_off_a_knot_is_unrolled() {
+    let k = Kernel::default();
+    let s = half_cylinder(&k);
+    let whole = s.natural_uv_domain_with_nurb(&k).unwrap();
+    let round_u = {
+        let (_, su, _) = s
+            .evaluate_1st_derivatives(&k, whole.mid(), false, false)
+            .unwrap();
+        su.z.abs() < 1e-9 * su.length()
+    };
+    for ulps in 0..8 {
+        let less = 1.0 - f64::from(ulps) * f64::EPSILON;
+        let (lo, mut hi) = (whole.min(), whole.max());
+        if round_u {
+            hi.x *= less;
+        } else {
+            hi.y *= less;
+        }
+        let dom = Extent2d::from_bounds(lo.x, lo.y, hi.x, hi.y);
+        let shoot = Shoot::new(&k, &s, &dom, None, 1.0, Side::Left, 1e-7).unwrap();
+        assert!(shoot.unrolled.is_some(), "{ulps}");
     }
 }
 

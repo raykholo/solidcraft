@@ -24,6 +24,12 @@
 //! range of height by a range of angle. Nothing within a mere tolerance of one is taken: a net
 //! whose points are off by more than their rounding is integrated.
 //!
+//! A cylinder or cone held as a B-spline and carried on past its sides keeps a joint where each
+//! side was: three rows or more along its rulings, and spans of unequal end weights round it. That
+//! is no standard structure, but the net is still proved to be the cylinder or cone
+//! ([`ConeForm`]), its straight lines can only be rulings, and it is taken where each of its rows
+//! round the axis lies at one height ([`carried_on`]).
+//!
 //! **Where it answers.** It gives `None`, and the caller integrates as it always has (with that
 //! path's own refusals), for:
 //! - a geodesic that runs out of the parameter box (one that stops at a side is answered: the
@@ -41,12 +47,14 @@
 //! `solidcore-develop` unrolls whole faces, but stands on this crate, so it can't be asked here.
 
 use super::MAX_TURNS;
+use crate::blend::fillet_section::station::as_b_spline;
 use crate::error::{Result, SolidError};
 use crate::geom::extent2d::Extent2d;
 use crate::kernel::Kernel;
 use crate::math::{det, Point2, Point3, Vec3, PI};
 use crate::nurbs::b_spline_surface::SurfParamType;
 use crate::nurbs::b_spline_surface_n_lib::p2::EvaluateFlags;
+use crate::surface::extend::ConeForm;
 use crate::surface::implicit::{AnalyticSupport, Implicit};
 use crate::surface::recognise::analytic_of;
 use crate::surface::surface::{Surface, SurfaceKind};
@@ -62,6 +70,9 @@ const LEAN: f64 = 1e-6;
 /// The longest step of the angle read from one point of a circle to the next, under half a turn
 /// (past which the way round is not told).
 const LONGEST_STEP: f64 = 2.5;
+/// The most an angle read between two points as good as one can be: the rounding of their
+/// coordinates against the radius. Its sign says nothing of the way round.
+const STILL: f64 = 1e-9;
 
 /// A surface that unrolls flat, over its parameter box.
 #[derive(Debug)]
@@ -131,6 +142,56 @@ pub(super) struct End {
     pub(super) normal: Vec3,
 }
 
+/// The cylinder or cone that `s`, a B-spline without that structure, is proved to be
+/// ([`ConeForm::read`]), where its rows round the axis are circles: every control point of a row at
+/// one height, to the rounding of its coordinates. Then its parameter lines are rulings and turns
+/// about the axis, and its ends are circles. `None` for any other surface, one that ends on
+/// slanted sections of a cylinder among them.
+fn carried_on(k: &Kernel, s: &Surface) -> Result<Option<Implicit>> {
+    let Some(implicit) = ConeForm::read(k, s)?.map(|form| form.implicit()) else {
+        return Ok(None);
+    };
+    let Implicit::Cone { origin, axis, .. } = implicit else {
+        return Ok(None);
+    };
+    let (Ok(axis), Some(form)) = (axis.unitize(), as_b_spline(k, s)?) else {
+        return Ok(None);
+    };
+    let Some(net) = form.gw_nurb() else {
+        return Ok(None);
+    };
+    let round_u = match net.degrees() {
+        (2, 1) => true,
+        (1, 2) => false,
+        _ => return Ok(None),
+    };
+    // (its weights are proved positive)
+    let mut size = size_of(origin);
+    let mut heights: Vec<Vec<f64>> = Vec::new();
+    for row in net.rows() {
+        let mut along = Vec::new();
+        for c in row {
+            let p = Vec3::new(c.x / c.w, c.y / c.w, c.z / c.w);
+            size = size.max(size_of(p));
+            along.push((p - origin).dot(axis));
+        }
+        heights.push(along);
+    }
+    let near = SIDE_REL * size;
+    let level = |a: &f64, b: &f64| (a - b).abs() <= near;
+    let circles = if round_u {
+        heights
+            .iter()
+            .zip(heights.iter().skip(1))
+            .all(|(row, next)| row.iter().zip(next).all(|(a, b)| level(a, b)))
+    } else {
+        heights
+            .iter()
+            .all(|row| row.iter().zip(row.iter().skip(1)).all(|(a, b)| level(a, b)))
+    };
+    Ok(circles.then_some(implicit))
+}
+
 fn finite(v: Vec3) -> bool {
     v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
 }
@@ -190,7 +251,10 @@ impl Unrolled {
                 // parameter lines rulings and circles)
                 match analytic_of(k, surface, 0.0)? {
                     Some(r) if r.exact && r.support.is_some() => r.implicit,
-                    _ => return Ok(None),
+                    _ => match carried_on(k, surface)? {
+                        Some(implicit) => implicit,
+                        None => return Ok(None),
+                    },
                 }
             }
             _ => return Ok(None),
@@ -511,8 +575,10 @@ impl Round {
                         return Ok(None);
                     };
                     let step = det::atan2(out.cross(next).dot(axis), out.dot(next));
-                    // (all one way round, and never so far that the way is not told)
-                    if step.abs() > LONGEST_STEP || step * sum < 0.0 {
+                    // (all one way round, and never so far that the way is not told; a box
+                    // whose middle is a rounding off a knot starts with a step of no way)
+                    let back = step * sum < 0.0 && step.abs().min(sum.abs()) > STILL;
+                    if step.abs() > LONGEST_STEP || back {
                         return Ok(None);
                     }
                     sum += step;
