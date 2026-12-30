@@ -836,10 +836,12 @@ pub fn settling_cylinder_boundaries<T>(
     } else {
         (watched.looped() || watched.misread() || watched.on_rim()) && !stands(&first)
     };
+    eprintln!("PROBE first refused {} looped {} met {} misread {} on_rim {} failed {failed}", refused(&first), watched.looped(), watched.met(), watched.misread(), watched.on_rim());
     if !failed {
         return first;
     }
     let (words, code) = (take_failure_detail(), take_failure_code());
+    eprintln!("PROBE first words {words:?}");
     let apart = CylinderBoundaries::apart();
     let ways: [(&dyn Fn() -> bool, &CylinderBoundaries, &'static str); 3] = [
         (
@@ -868,6 +870,7 @@ pub fn settling_cylinder_boundaries<T>(
             own.clone().with_cylinder_boundaries(boundaries),
             &mut attempt,
         );
+        eprintln!("PROBE way {name}: refused {} holds {} on_rim {} words {:?}", refused(&answer), holds(&answer), boundaries.on_rim(), take_failure_detail());
         if holds(&answer) {
             entry.built();
             return answer;

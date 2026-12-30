@@ -525,6 +525,9 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // band of both edges' tolerances of the other. No proto vertex is made there where the
         // operation reads such edges so; the tries before that one note that there was one.
         let boundaries = k.contact_readings().cylinder_boundaries();
+        if boundaries.are_apart_from_rims() && pc1.edge_object().is_some() && pc2.edge_object().is_some() {
+            eprintln!("PROBE edges pair proved {:?}", edges_proved_apart(k, geometry, pc1, pc2));
+        }
         if (boundaries.are_apart_from_rims() || boundaries.seek_a_rim())
             && edges_proved_apart(k, geometry, pc1, pc2)?
         {
@@ -5351,6 +5354,9 @@ fn edges_proved_apart<O: ClassObject>(
             let Some(support) = support else {
                 continue;
             };
+            if again {
+                eprintln!("PROBE walls zone {zone:e} rim {rim_zone:e} face {face_zone:e} off {:?}", proved_off_cylinder(k, curve, zone, &support, max2(rim_zone, face_zone)));
+            }
             if proved_off_cylinder(k, curve, zone, &support, max2(rim_zone, face_zone))? {
                 return Ok(true);
             }
