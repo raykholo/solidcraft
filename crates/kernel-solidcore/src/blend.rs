@@ -746,7 +746,9 @@ struct UsedUp {
 /// end only, at a corner of three edges, and whose rounds end at the other end exactly: each of
 /// those is straight between two flat faces, and its round's line of contact on the face it shares
 /// with the edge runs through that end, within `within`
-/// ([`round_reach`]). Where two are at the corner they have one radius. None at all where two such
+/// ([`round_reach`]). Where two are at the corner they have one radius. Where one is, the edge between
+/// is an outside one: at an inside one the round would stop short of what one go gives a hair under
+/// that radius, so its refusal stands. None at all where two such
 /// edges share a corner: which is to be rounded first is then not told.
 fn edges_used_up(rec: &Faces, picks: &[(usize, f64)], within: f64) -> Vec<UsedUp> {
     let ends = |e: usize| rec.rec.edges.get(e).map(|x| x.vertices);
@@ -765,7 +767,8 @@ fn edges_used_up(rec: &Faces, picks: &[(usize, f64)], within: f64) -> Vec<UsedUp
             continue;
         }
         let top = match beside.as_slice() {
-            [_] => None,
+            // in a recess a round after the upright one stops at its arc, and in one go it runs on past
+            [_] if convex_at(rec, c, corner) == Some(true) => None,
             [(e, r), (f, q)] if r.to_bits() == q.to_bits() => {
                 let shared: Vec<u32> = rec.faces_of(*e).intersection(&rec.faces_of(*f)).copied().filter(|x| !faces.contains(x)).collect();
                 let [top] = shared.as_slice() else { continue };
@@ -804,7 +807,7 @@ fn round_takes_up(rec: &Faces, beside: &BTreeSet<u32>, ends: [Vec3; 2], (e, radi
 /// to end on, and SMLib refuses it; a hair smaller it builds. In two steps that edge is rounded
 /// first, and then what is left of the other picks. Where both edges beside it are picked, so is the
 /// arc the first round left between them: its round is the patch the blend in one go has there.
-/// Where one is, the arc is left sharp and that round runs on past the edge's end until it leaves
+/// Where one is, at an outside corner, the arc is left sharp and that round runs on past the edge's end until it leaves
 /// the body, as in one go, whether the caller followed tangent chains or not (the chain was
 /// followed on the body before the first step, where no edge runs on into another at that corner).
 ///
@@ -9682,23 +9685,23 @@ mod tests {
         assert_eq!(wrongly_rounded(&body, &picks, made, want), None);
     }
 
-    /// One rim of a recess's corner with the upright edge, at exactly the depth, does what it does a
-    /// thousandth under it, where the upright edge keeps a round of its own and one go builds both: the
-    /// two results differ by no more than the skin between the two radii, under 200 mm² times 1e-3 mm.
-    /// A round that ended elsewhere would differ by some mm³. Where the smaller one is refused, so may
-    /// this one be.
+    /// One rim of a recess's corner with the upright edge, at exactly the depth: the refusal of the
+    /// blend in one go stands, word for word. Rounded after the upright edge, the rim's round would stop
+    /// where that one's arc begins, and a thousandth under the depth one go runs it on past there, some
+    /// mm³ further. That one builds.
     #[test]
-    fn one_rim_with_the_upright_edge_goes_on_as_it_does_just_under_the_depth() {
+    fn one_rim_with_the_upright_edge_stays_refused_at_exactly_the_depth() {
         let mut wrong = Vec::new();
         for degrees in [60.0_f64, 90.0, 120.0] {
             let depth = 3.0;
             let (body, [first, second, upright]) = recess_corner(degrees.to_radians(), depth, [30.0, 28.0], 0.0, false);
             for (what, rim) in [("first", first), ("second", second)] {
-                let volume = |r: f64| fillet_removing(&body, &[rim, upright], r, FilletTurn::Mitre).map(|(b, _)| crate::measure(&b).unwrap().volume);
-                match (volume(depth), volume(depth - 1e-3)) {
-                    (Ok(at), Ok(under)) if (at - under).abs() < 0.2 => {}
-                    (_, Err(_)) => {}
-                    (at, under) => wrong.push(format!("{degrees} degrees, {what} rim: {at:?}, just under {under:?}")),
+                let picks = [rim, upright];
+                let at = fillet_removing(&body, &picks, depth, FilletTurn::Mitre).map(|_| ()).map_err(|e| e.to_string());
+                let plain = crate::blend_smlib::fillet_removing(&body, &picks, depth, FilletTurn::Mitre).map(|_| ()).map_err(|e| e.to_string());
+                let under = fillet_removing(&body, &picks, depth - 1e-3, FilletTurn::Mitre).map(|_| ());
+                if at.is_ok() || at != plain || under.is_err() {
+                    wrong.push(format!("{degrees} degrees, {what} rim: {at:?}, in one go {plain:?}, just under {under:?}"));
                 }
             }
         }
@@ -9707,10 +9710,10 @@ mod tests {
 
     /// The three edges at a plate's corner all at its thickness: the arc the first round leaves has the
     /// top rounds' own radius, so what lies between them is an eighth of a ball. Its cube loses
-    /// `r^3 (1 - pi/6)`, and each top edge `(1 - pi/4) r^2` along the rest of it. It may be refused, but
-    /// what builds is that shape.
+    /// `r^3 (1 - pi/6)`, and each top edge `(1 - pi/4) r^2` along the rest of it. One go builds it, and
+    /// nothing of the upright edge's own round is left to come from it.
     #[test]
-    fn a_plates_corner_at_one_radius_is_a_ball_or_is_refused() {
+    fn a_plates_corner_at_one_radius_is_a_ball() {
         let (length, width, r) = (24.0, 16.0, 2.0);
         let body = crate::box_solid(Vec3::ZERO, Vec3::new(length, width, r)).unwrap();
         let picks = [Vec3::new(length, width, r / 2.0), Vec3::new(length / 2.0, width, r), Vec3::new(length, width / 2.0, r)];
@@ -9718,9 +9721,10 @@ mod tests {
         let one_radius = fillet_removing(&body, &picks, r, FilletTurn::Mitre);
         let each = fillet_each_removing(&body, &picks, &[r; 3], FilletTurn::Mitre);
         for made in [one_radius, each] {
-            if made.is_ok() {
-                assert_eq!(wrongly_rounded(&body, &picks, made, -taken), None);
-            }
+            let (made, gone) = made.unwrap();
+            assert!(gone.is_empty() && !made.is_surface() && made.validity().is_empty(), "{gone:?}, {:?}", made.validity());
+            let changed = crate::measure(&made).unwrap().volume - length * width * r;
+            assert!((changed + taken).abs() < 1e-6 * length * width * r, "changed by {changed}, not {}", -taken);
         }
     }
 
