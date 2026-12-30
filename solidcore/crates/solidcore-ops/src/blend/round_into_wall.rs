@@ -919,8 +919,10 @@ fn carried_into_ball(snapshot: &Body, wall: &SphereWall) -> Result<Option<(Body,
     }
     let carried = stump.copy()?;
     let (_, order) = carried.to_record()?;
-    match crate::offset::offset_faces(&carried, &order, &faces, wall.depth) {
-        Ok(()) => Ok(Some((stump, carried))),
+    // (a wall not carried on so is blended another way, which stays the answer)
+    let proved = crate::Contract::Proved;
+    match crate::offset::offset_faces_with(&carried, &order, &faces, wall.depth, proved) {
+        Ok(_) => Ok(Some((stump, carried))),
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => Err(e),
         Err(_) => Ok(None),
     }

@@ -1043,6 +1043,21 @@ impl Brep {
         r
     }
 
+    /// [`Brep::offset_faces_by_index`], each edge the move finds again ended at the body's own
+    /// corner where that stays on it: for a move refused as unsound every other way
+    /// ([`solidcore_ops::offset::offset_faces_leaving_corners`], #44447).
+    pub fn offset_faces_leaving_corners(&self, faces: &[usize], distance: f64) -> Result<(Brep, Vec<solidcore_ops::offset::RoundAxis>)> {
+        let r = core::offset::offset_faces_leaving_corners(self.core(), faces, distance).map(|(b, kept)| (Brep::made_core(b), kept));
+        trace::call(
+            "offset_faces_leaving_corners",
+            &[self],
+            &r,
+            |(b, _)| vec![b.id],
+            || json!({"faces": traced_face_indices(faces), "distance": distance}),
+        );
+        r
+    }
+
     /// The faces, by index in this body's face order, that look like a round resting on a sharp
     /// edge and that a move of `faces` leaves behind; `motion` is [`Brep::transform_face`]'s
     /// translation, origin, axis and angle, none for [`Brep::offset_faces`]. With each the moved
@@ -1058,6 +1073,31 @@ impl Brep {
             core::offset::transform_face(self.core(), face.index, translate, origin, axis, angle).map(|(b, changed)| (Brep::made_core(b), changed));
         trace::call(
             "transform_face",
+            &[self],
+            &r,
+            |(b, _)| vec![b.id],
+            || {
+                json!({"face": {"kind": "face", "points": [face.at], "tolerance": face.tolerance, "picked": [{"index": face.index, "at": []}]},
+                "translate": translate, "origin": origin, "axis": axis, "angle": angle})
+            },
+        );
+        r
+    }
+
+    /// [`Brep::transform_face`], each edge the move finds again ended at the body's own corner
+    /// where that stays on it, as [`Brep::offset_faces_leaving_corners`] ends them (#44447).
+    pub fn transform_face_leaving_corners(
+        &self,
+        face: PickedFace,
+        translate: [f64; 3],
+        origin: [f64; 3],
+        axis: [f64; 3],
+        angle: f64,
+    ) -> Result<(Brep, bool)> {
+        let r = core::offset::transform_face_leaving_corners(self.core(), face.index, translate, origin, axis, angle)
+            .map(|(b, changed)| (Brep::made_core(b), changed));
+        trace::call(
+            "transform_face_leaving_corners",
             &[self],
             &r,
             |(b, _)| vec![b.id],

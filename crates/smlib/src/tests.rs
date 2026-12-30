@@ -237,8 +237,10 @@ const ANSWERING: &[&str] = &[
     "curved_wall_at_four_face_corner",
     "rounds_left_on_edges",
     "offset_faces_by_index",
+    "offset_faces_leaving_corners",
     "offset_faces",
     "transform_face",
+    "transform_face_leaving_corners",
     "thicken",
     "thicken_lifting_exactly",
     "thicken_closed",
@@ -457,10 +459,12 @@ fn every_entry_point_answers() {
     says("offset_faces", a.offset_faces(&top, 0.1, 1.0));
     says("offset_faces_by_index", a.offset_faces_by_index(&[0], 1.0).map(|(moved, _)| moved));
     assert!(a.offset_faces_by_index(&[usize::MAX], 1.0).is_err());
+    says("offset_faces_leaving_corners", a.offset_faces_leaving_corners(&[0], 1.0).map(|(moved, _)| moved));
     says("rounds_left_on_edges", a.rounds_left_on_edges(&[0, usize::MAX], None));
     says("rounds_left_on_edges", a.rounds_left_on_edges(&[0], Some(([1.0; 3], [0.0; 3], [f64::NAN; 3], 0.5))));
     let lost_face = crate::PickedFace { index: usize::MAX, at: top[0], tolerance: 0.1 };
     assert!(a.transform_face(lost_face, p(0.0, 0.0, 1.0), top[0], p(0.0, 0.0, 1.0), 0.0).is_err());
+    assert!(a.transform_face_leaving_corners(lost_face, p(0.0, 0.0, 1.0), top[0], p(0.0, 0.0, 1.0), 0.0).is_err());
     says("thicken", a.thicken(1.0, false));
     says("thicken_by_joints", a.thicken_by_joints(1.0, false));
     says("has_rim_joints", a.has_rim_joints());

@@ -369,6 +369,13 @@ pub(crate) fn isolating_crossings<R>(f: impl FnOnce() -> R) -> R {
     with_readings(readings.isolating_crossings(), f)
 }
 
+/// Runs `f` with the edges a face move finds again ended at the body's own corners
+/// ([`ContactReadings::leaving_corners`], tangency-labs/solidcraft#44447).
+pub(crate) fn leaving_corners<R>(f: impl FnOnce() -> R) -> R {
+    let readings = CONTACTS.with(|c| c.borrow().clone());
+    with_readings(readings.leaving_corners(), f)
+}
+
 /// Runs `f` with this thread's calls reading points near a surface's poles by `poles`, and
 /// contacts as before, putting back the thread's own after it, also when `f` panics.
 fn reading_poles<R>(poles: PoleReadings, f: impl FnOnce() -> R) -> R {
