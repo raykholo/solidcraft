@@ -1103,11 +1103,11 @@ fn surface_grown(
     distance: f64,
     keep_side_splits: bool,
 ) -> solidcore::Result<Result<Brep>> {
-    let (surface, mapped) =
-        match extension(surf.extended_by_distance(k, dom, grow, how, distance))? {
-            Ok(made) => made,
-            Err(e) => return Ok(Err(e)),
-        };
+    let (surface, mapped) = match extension(surf.extended_by_distance(k, dom, grow, how, distance))?
+    {
+        Ok(made) => made,
+        Err(e) => return Ok(Err(e)),
+    };
     let rect = if surf.is_whole_box(k, dom)? {
         None
     } else {
@@ -1915,10 +1915,7 @@ mod tests {
                             assert!(note.is_none(), "{row}: {note:?}");
                             let added = grown.area(1e-8).unwrap() - before;
                             let want = 26.0 * distance;
-                            assert!(
-                                (added - want).abs() < 1e-7 * want,
-                                "{row}: {added}, {want}"
-                            );
+                            assert!((added - want).abs() < 1e-7 * want, "{row}: {added}, {want}");
                         }
                     }
                 }

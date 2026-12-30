@@ -85,9 +85,7 @@ impl Extended {
         let ways = match target {
             Behind::Plane { origin, normal } => beside_plane(origin, normal),
             Behind::Surface(s) => match s.kind() {
-                SurfaceKind::Plane(p) => {
-                    beside_plane(p.position().origin(), p.position().z_axis())
-                }
+                SurfaceKind::Plane(p) => beside_plane(p.position().origin(), p.position().z_axis()),
                 _ => beside_net(k, s)?,
             },
         };

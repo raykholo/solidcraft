@@ -124,6 +124,12 @@ const FIRST_ROOM: f64 = 1.25;
 /// a target the edges already reach, or nearly, is not searched for from nothing.
 const FIRST_REACH: f64 = 0.1;
 
+#[cfg(test)]
+thread_local! {
+    /// For tests: how many lengths [`up_to`] built an extension at on this thread.
+    static LENGTHS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub use solidcraft_kernel_api::op_values::{ExtendMode, ExtendNote};
 
 /// The largest law-extension angle (radians, either way) short of a right angle: at 90° the
@@ -2509,7 +2515,8 @@ pub(crate) fn was_stopped(_e: &KernelError) -> bool {
 /// by the split means the extension fell short. A side run on free is checked after the cut.
 /// An extension the target misses altogether is not lengthened once it has passed all of the target
 /// and is proved never to come back ([`passed_for_good`]): the target is never met, and is said to be
-/// at once.
+/// at once. That holds for every length, the shorter ones being part of the one that missed, so no
+/// other is built, also where the search was between a length too short and one too long.
 /// The sheet itself stays whole: a target that crosses it is taken where it meets the extension again
 /// past the picked edge, and refused, saying so, where no length has that (#38413). Only where the
 /// target crosses the picked edge itself does the sheet end on it there, longer on one side and
@@ -2530,11 +2537,18 @@ fn up_to(body: &Body, at: &[Vec3], picked: &[(usize, usize)], tool: &SplitTool, 
     let mut crosses = None;
     // the length at which the extension closes on the sheet itself, once the kernel names it
     let mut closes: Option<f64> = None;
+    // the refusal, once no length is known to meet the target
+    let mut never: Option<KernelError> = None;
     let mut reached = Vec::new();
     let attempt = |length: f64| -> Attempted<_> {
+        if let Some(why) = &never {
+            return Err(why.clone().into());
+        }
         if closes.is_some_and(|turn| length >= turn * (1.0 - CLOSING)) {
             return Err(Refusal::TooFar { at: None, distance: length, why: ExtendRefusal::OverATurn, largest: None });
         }
+        #[cfg(test)]
+        LENGTHS.set(LENGTHS.get() + 1);
         // built long to be cut back to the target: no distance to say anything about
         let (long, grown, free, _, _) = continued_open(body, at, picked, length, mode).inspect_err(|r| {
             if let (Refusal::TooFar { why: ExtendRefusal::OverATurn, largest: Some(turn), .. }, [_]) = (r, picked) {
@@ -2552,6 +2566,7 @@ fn up_to(body: &Body, at: &[Vec3], picked: &[(usize, usize)], tool: &SplitTool, 
                 let why = missed.get_or_insert_with(never_met).clone();
                 // no longer one meets it either: the search is over, with what it would say at the end
                 if passed_for_good(body, &long, &grown, [length, longest], mode, tool, &apart)? {
+                    never = Some(why.clone());
                     return Err(why.into());
                 }
                 return Ok(None);
@@ -6824,6 +6839,13 @@ mod tests {
     /// With the other wall at y = 5…30 the curve passes below it, turns up at x = −10 and climbs on
     /// beyond it: it is never met, which is said in those words, and by the kernel's proof at the
     /// first length that has passed it.
+    ///
+    /// How many lengths are built, at most: the first is 1¼ times the distance from the side's middle
+    /// to the other wall's box. As drawn and mirrored that is 17.5 and 18.6, which end at x = −15.9
+    /// and −16.7, past x = −14: one length each. Turned, the box is a larger one and may be nearer,
+    /// but the first length is never under a tenth of the sheet's size, √(20² + 13²) = 23.9: from
+    /// 2.39, doubled, the fourth is 19.1, past the 15.1 to the near wall, and the sixth 76, past the
+    /// 60 where the other is proved behind. Without the proof the search would go on to 50 sizes.
     #[test]
     fn a_wall_cut_at_the_floor_meets_another_or_is_told_it_never_does() {
         let (sin, cos) = 30.0_f64.to_radians().det_sin_cos();
@@ -6850,15 +6872,20 @@ mod tests {
                 spline_wall(plane, &row, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], 12.0)
             };
             let side = at(0.0, 0.0, -1.5);
+            let [most_met, most_never] = if name == "turned" { [4, 6] } else { [1, 1] };
             let near = straight(-10.0, 15.0);
             let near = SplitTool::Face { body: &near, face: 0 };
+            LENGTHS.set(0);
             let out = extend_surface(&down, &side, &with(ExtendMode::Natural, ExtendLimit::UpTo(&near), true)).unwrap();
+            assert!((1..=most_met).contains(&LENGTHS.get()), "{name}: {} lengths", LENGTHS.get());
             let want = 13.0 * (arc(-1.4, 1.0) + arc(0.0, 1.0));
             assert!(rel(area(&out), want) < 1e-6, "{name}: {} against {want}", area(&out));
 
             let above = straight(5.0, 30.0);
             let above = SplitTool::Face { body: &above, face: 0 };
+            LENGTHS.set(0);
             let why = extend_surface(&down, &side, &with(ExtendMode::Natural, ExtendLimit::UpTo(&above), true)).unwrap_err();
+            assert!((1..=most_never).contains(&LENGTHS.get()), "{name}: {} lengths", LENGTHS.get());
             assert!(matches!(&why, KernelError::Invalid(why) if why.contains("the target never meets the extension")), "{name}: {why:?}");
             // 60 out the wall is about 38 up and climbing; 8 out it is still falling
             let (picked, longest) = (picked_edges(down.record(), down.size(), &side).unwrap(), down.size() * REACH);
