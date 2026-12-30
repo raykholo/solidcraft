@@ -2796,3 +2796,36 @@ fn offset_face_on_an_island_in_a_pocket_leaves_the_floor_round_it_beside_the_kep
     let by_hand = std::f64::consts::PI * (100.0 - 20.0 * root + 4.0 - 1.0 / 3.0);
     assert!((taken - by_hand).abs() < 1e-3, "{taken}, by hand {by_hand}");
 }
+
+/// #44447. A plate 50 x 12 and 18 high whose lower side is y = 3 (t - .28)(t - .281)(t - .66),
+/// x = 50 t: between its first two crossings of y = 0 it is past it by 3 (.0005)² .38 = 2.8e-7 mm.
+/// Split Face at y = 0, then Offset Face of the piece at the end, x = 0 to 14, by 2 adds twice the
+/// piece's area, -50 times the integral of y over 0..0.28. It was refused with "the face can't be
+/// moved by this amount".
+#[test]
+fn a_split_piece_beside_two_close_crossings_is_offset() {
+    let (a, b, d) = (0.28, 0.281, 0.66);
+    let (s1, s2, s3) = (a + b + d, a * b + a * d + b * d, a * b * d);
+    let y = |h: f64| 3.0 * h;
+    let start = [0.0, y(-s3)];
+    let end = [50.0, y(1.0 - s1 + s2 - s3)];
+    let points = [start, [50.0 / 3.0, y(s2 / 3.0 - s3)], [100.0 / 3.0, y(2.0 * s2 / 3.0 - s1 / 3.0 - s3)], end];
+    let over = |t: f64| 150.0 * (((t / 4.0 - s1 / 3.0) * t + s2 / 2.0) * t - s3) * t;
+    let whole = 18.0 * (50.0 * 12.0 - over(1.0));
+    let low = -over(a);
+
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+    run(&mut s, "sketch.spline.control_point", json!({"points": points}));
+    run(&mut s, "sketch.line", json!({"points": [end, [50, 12], [0, 12], start], "infer": false}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 18, "operation": "new", "body_name": "Plate"}));
+    let volume = |s: &mut Session| run(s, "inspect.measure", json!({}))["bodies"][0]["volume_mm3"].as_f64().unwrap();
+    let before = volume(&mut s);
+    run(&mut s, "solid.split_face", json!({"faces": [[20, 7, 18]], "body": "Plate", "plane": {"origin": [0, 0, 0], "normal": [0, 1, 0]}}));
+    let t = 0.02;
+    let middle = 0.5 * 3.0 * (t - a) * (t - b) * (t - d);
+    run(&mut s, "solid.offset_face", json!({"faces": [[50.0 * t, middle, 18]], "body": "Plate", "distance": 2}));
+    let after = volume(&mut s);
+    assert!((before - whole).abs() < 1e-3 && (after - whole - 2.0 * low).abs() < 1e-3, "{before} and {after}, not {whole} and {}", whole + 2.0 * low);
+}

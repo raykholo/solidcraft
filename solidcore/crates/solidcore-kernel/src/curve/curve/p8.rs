@@ -1372,6 +1372,7 @@ impl Curve {
                 let solved = gs_test.local_solve(&branch);
                 std::mem::swap(&mut gs_test.base.solutions, &mut sols);
                 solved?;
+                gs_test.add_missed_crossings(&mut sols)?;
                 let mut finished = true;
 
                 // when just one leafNode/leafNode possible solution was found
@@ -1569,6 +1570,7 @@ impl Curve {
             },
             &mut sols,
         )?;
+        gs.add_missed_crossings(&mut sols)?;
 
         // Refine Range solutions.
         refine(k, &mut sols, &named)?;

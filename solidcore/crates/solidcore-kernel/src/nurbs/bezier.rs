@@ -105,6 +105,27 @@ fn bernstein_halves(c: &[f64]) -> (Vec<f64>, Vec<f64>) {
     (left, right)
 }
 
+/// The Bernstein coefficients on `[a, b]` of the polynomial with coefficients `c` on `[0, 1]`:
+/// the `j`th is the polynomial's polar form at `b` taken `j` times and `a` for the rest (de
+/// Casteljau with those parameters in turn). The first and the last are its values at `a` and
+/// at `b`. Not split off `c` in two steps, so a stretch of any width is as exact as the ends.
+pub(crate) fn bernstein_between(c: &[f64], a: f64, b: f64) -> Vec<f64> {
+    (0..c.len())
+        .map(|j| {
+            let mut row = c.to_vec();
+            for level in 1..c.len() {
+                let s = if level <= j { b } else { a };
+                row = row
+                    .iter()
+                    .zip(row.iter().skip(1))
+                    .map(|(x, y)| x * (1.0 - s) + y * s)
+                    .collect();
+            }
+            row.first().copied().unwrap_or(0.0)
+        })
+        .collect()
+}
+
 /// The roots in `[lo, hi]` of the polynomial with Bernstein coefficients `c` there, as places
 /// in `[0, 1]`, each once and in rising order: none where the coefficients keep one sign,
 /// exactly one where they change sign once (found by bisection to rounding), otherwise those of
@@ -1038,6 +1059,16 @@ mod tests {
             [1, 4, 6, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         );
         assert!(binomial(18, 0).is_err());
+    }
+
+    /// t² is (0, 0, 1) over [0, 1]; over [a, b] its coefficients are a², a b and b².
+    #[test]
+    fn a_stretch_of_a_polynomial_has_its_own_coefficients() {
+        let square = [0.0, 0.0, 1.0];
+        for (a, b) in [(0.25, 0.75), (0.0, 1.0), (0.5, 0.5), (0.75, 0.25)] {
+            assert_eq!(bernstein_between(&square, a, b), [a * a, a * b, b * b]);
+        }
+        assert!(bernstein_between(&[], 0.0, 1.0).is_empty());
     }
 
     #[test]

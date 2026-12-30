@@ -5063,6 +5063,10 @@ pub struct CciGlobalSolver<'t, O> {
     /// The kernel the local solves run in (upstream reaches it through the curves'
     /// context); `None` until set with [`CciGlobalSolver::with_curves`].
     pub kernel: Option<&'t Kernel>,
+    /// (not upstream) the isolated crossings of a line and a spline in the leaves solved so
+    /// far, for [`CciGlobalSolver::add_missed_crossings`]; empty unless the operation asks for
+    /// them (`ContactReadings::isolating_crossings`).
+    pub(crate) isolated: Vec<Solution<O>>,
     /// The long solution list of a solve in progress ([`SortedRun`]).
     run: Option<SortedRun<O>>,
 }
@@ -5089,6 +5093,7 @@ impl<'t, O: SolutionObject + 't> CciGlobalSolver<'t, O> {
             self_intersection: core::ptr::eq(tree1, tree2),
             curves: None,
             kernel: None,
+            isolated: Vec::new(),
             run: None,
         }
     }

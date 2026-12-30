@@ -1040,9 +1040,11 @@ impl ContactReadings {
     }
 }
 
-/// Whether the crossings of a line and a spline are isolated before the search for them starts
-/// (not upstream, tangency-labs/solidcraft#43334). That search starts from a few places on the
-/// spline, and of two crossings beside a shallow dip it can miss one.
+/// Whether the crossings of a line and a spline are isolated beside the search for them (not
+/// upstream, tangency-labs/solidcraft#43334). That search starts from a few places on the
+/// spline, and of two crossings beside a shallow dip it can miss one. The isolated crossings it
+/// missed are added to what it found, but for one that a contact it found stands for within
+/// the tolerance (tangency-labs/solidcraft#44447).
 impl ContactReadings {
     /// These readings with such crossings isolated. They note into the same record.
     #[must_use]

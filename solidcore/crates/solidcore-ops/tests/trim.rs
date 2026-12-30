@@ -1952,3 +1952,234 @@ fn a_split_keeps_both_pieces_beside_two_close_crossings() {
         }
     }
 }
+
+/// A plate `width` by 12 and 18 high whose lower side is y = c (t - r0)(t - r1)(t - r2),
+/// x = width t, with `roots` in rising order: below y = 0 from t = 0 to r0. Between two roots `g`
+/// apart, with the third `e` from the farther and `f` from the nearer of them, the side leaves
+/// y = 0 by between c g²/4 times f and e.
+struct Dipped {
+    width: f64,
+    c: f64,
+    roots: [f64; 3],
+}
+
+impl Dipped {
+    const HIGH: f64 = 18.0;
+    const DEEP: f64 = 12.0;
+
+    fn sums(&self) -> [f64; 3] {
+        let [p, q, r] = self.roots;
+        [p + q + r, p * q + p * r + q * r, p * q * r]
+    }
+
+    /// The side's y at `t`.
+    fn side(&self, t: f64) -> f64 {
+        let [p, q, r] = self.roots;
+        self.c * (t - p) * (t - q) * (t - r)
+    }
+
+    /// The area between y = 0 and the side from t = 0 to `t`, below y = 0 counted as less.
+    fn over(&self, t: f64) -> f64 {
+        let [s1, s2, s3] = self.sums();
+        self.width * self.c * (((t / 4.0 - s1 / 3.0) * t + s2 / 2.0) * t - s3) * t
+    }
+
+    /// The plate's outline at z = 0, its points put where `place` puts them. `turn` curves are
+    /// moved from the front of the list to its end.
+    fn outline(&self, place: &dyn Fn([f64; 3]) -> [f64; 3], turn: usize) -> Vec<Curve> {
+        let [s1, s2, s3] = self.sums();
+        let heights = [
+            -s3,
+            s2 / 3.0 - s3,
+            2.0 * s2 / 3.0 - s1 / 3.0 - s3,
+            1.0 - s1 + s2 - s3,
+        ]
+        .map(|h| self.c * h);
+        let points: Vec<[f64; 4]> = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]
+            .iter()
+            .zip(&heights)
+            .map(|(t, &y)| {
+                let [x, y, z] = place([self.width * t, y, 0.0]);
+                [x, y, z, 1.0]
+            })
+            .collect();
+        let end = |i: usize| [points[i][0], points[i][1], points[i][2]];
+        let (far, near) = (
+            place([self.width, Self::DEEP, 0.0]),
+            place([0.0, Self::DEEP, 0.0]),
+        );
+        let mut outline = vec![
+            line(end(3), far),
+            line(far, near),
+            line(near, end(0)),
+            Curve::Nurbs {
+                degree: 3,
+                points,
+                knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            },
+        ];
+        outline.rotate_left(turn);
+        outline
+    }
+
+    /// The plate with its top face split where y = 0, everything put where `place` puts it.
+    fn split(
+        &self,
+        place: &dyn Fn([f64; 3]) -> [f64; 3],
+        turn: usize,
+    ) -> Result<(Body, Order), String> {
+        let up = [0.0, 0.0, 1.0];
+        let outline = self.outline(place, turn);
+        let plate = extrude(&outline, up, Self::HIGH, 0.0, DraftCorner::Tangent, true)
+            .map_err(|e| format!("extrude: {e:?}"))?;
+        let order = plate.own_order();
+        let top = plate
+            .face_at(&order, place([0.4 * self.width, 7.0, Self::HIGH]), 1e-4)
+            .map_err(|e| format!("top: {e:?}"))?
+            .ok_or("no top")?;
+        let (from, to) = (place([0.0; 3]), place([1.0, 0.0, 0.0]));
+        let level = Tool {
+            surface: Surface::Plane {
+                origin: from,
+                u_axis: [to[0] - from[0], to[1] - from[1], 0.0],
+                v_axis: up,
+            },
+            domain: [[-200.0, 200.0], [-50.0, 50.0]],
+        };
+        let (cut, _) = split_faces(&plate, &order, &[top], &[level])
+            .map_err(|e| format!("split: {e:?}"))?
+            .ok_or("not cut")?;
+        let order = cut.own_order();
+        Ok((cut, order))
+    }
+
+    /// The top's piece at the middle of the material at `t`, between the side and y = 0.
+    fn low_piece(
+        &self,
+        cut: &Body,
+        order: &Order,
+        place: &dyn Fn([f64; 3]) -> [f64; 3],
+        t: f64,
+    ) -> Result<usize, String> {
+        let at = place([self.width * t, 0.5 * self.side(t), Self::HIGH]);
+        cut.face_at(order, at, 1e-5)
+            .map_err(|e| format!("piece at {t}: {e:?}"))?
+            .ok_or_else(|| format!("no piece at {t}"))
+    }
+}
+
+/// As drawn, mirrored, and turned by the angle whose cosine is 0.6 and moved.
+const PLACES: [(&str, fn([f64; 3]) -> [f64; 3]); 3] = [
+    ("as drawn", |p| p),
+    ("mirrored", |[x, y, z]| [-x, y, z]),
+    ("turned", |[x, y, z]| {
+        [0.6 * x - 0.8 * y + 7.0, 0.8 * x + 0.6 * y - 3.0, z]
+    }),
+];
+
+/// #44447. A plate's top split where its side runs a hair past the cut between two of the places
+/// it crosses it: the piece at the plate's end keeps its area and moves by 3, and what it adds is
+/// its area times 3.
+///
+/// By hand, the side is past the cut there by
+/// - roots .28 .281 .66: 3 (.0005)² (.379 to .38) = 2.8e-7,
+/// - roots .28 .283 .66: 3 (.0015)² (.377 to .38) = 2.6e-6,
+/// - roots .26 .64 .644: 40 (.002)² (.38 to .384) = 6.1e-5,
+///
+/// each within or past the 1e-5 the plate and the cut are known to. In the first two the search
+/// finds one of the two crossings. In the third it finds both. A second corner in the first two,
+/// or the same corners moved by 1e-7 in the third, was what the move was refused for.
+#[test]
+fn a_piece_beside_two_close_crossings_can_still_be_moved() {
+    let mut wrong = Vec::new();
+    for (width, c, roots) in [
+        (50.0, 3.0, [0.28, 0.281, 0.66]),
+        (50.0, 3.0, [0.28, 0.283, 0.66]),
+        (120.0, 40.0, [0.26, 0.64, 0.644]),
+    ] {
+        let plate = Dipped { width, c, roots };
+        let low = -plate.over(roots[0]);
+        let whole = Dipped::HIGH * (width * Dipped::DEEP - plate.over(1.0));
+        for (name, place) in &PLACES {
+            for turn in [0, 2] {
+                let made = plate.split(place, turn).and_then(|(cut, order)| {
+                    let piece = plate.low_piece(&cut, &order, place, 0.02)?;
+                    let area = cut
+                        .face_area(&order, piece, 1e-10)
+                        .map_err(|e| format!("area: {e:?}"))?;
+                    solidcore_ops::offset_faces(&cut, &order, &[piece], 3.0)
+                        .map_err(|e| format!("move: {e:?}"))?;
+                    let volume = cut.volume(1e-10).map_err(|e| format!("volume: {e:?}"))?;
+                    Ok((area, volume))
+                });
+                let right = made.as_ref().is_ok_and(|(area, volume)| {
+                    (area - low).abs() < 1e-6 && rel(*volume, whole + 3.0 * low) < 1e-8
+                });
+                if !right {
+                    let want = (low, whole + 3.0 * low);
+                    wrong.push(format!(
+                        "{roots:?} {name}, order {turn}: {made:?}, not {want:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #43334 and #44447. The same plates on both sides of the 1e-5 the plate and the cut are known to:
+/// the side is past the cut by 2.8e-7, 2.6e-6, 3 (.01)² (.36 to .38) = 1.1e-4 and
+/// 3 (.06)² (.26 to .38) = 2.8e-3 to 4.1e-3. Two pieces are below the cut in each, the one before
+/// the first crossing and the one from the second to the third, and the third piece is the rest.
+/// Where the side goes past by more than the 1e-5, both crossings are corners: the search finds
+/// only the first of them, and #43334's isolated crossings give the second.
+#[test]
+fn a_split_beside_two_close_crossings_is_right_on_both_sides_of_the_tolerance() {
+    let mut wrong = Vec::new();
+    for second in [0.281, 0.283, 0.30, 0.40] {
+        let roots = [0.28, second, 0.66];
+        let plate = Dipped {
+            width: 50.0,
+            c: 3.0,
+            roots,
+        };
+        let first = -plate.over(roots[0]);
+        let next = plate.over(roots[1]) - plate.over(roots[2]);
+        let rest = 50.0 * Dipped::DEEP - plate.over(1.0) - first - next;
+        for (name, place) in &PLACES {
+            for turn in [0, 2] {
+                let made = plate.split(place, turn).and_then(|(cut, order)| {
+                    let area = |face: usize| {
+                        cut.face_area(&order, face, 1e-10)
+                            .map_err(|e| format!("area: {e:?}"))
+                    };
+                    let middle = 0.5 * (roots[1] + roots[2]);
+                    let upper = cut
+                        .face_at(&order, place([20.0, 7.0, Dipped::HIGH]), 1e-4)
+                        .map_err(|e| format!("rest: {e:?}"))?
+                        .ok_or("no rest")?;
+                    let count = cut.counts().map_err(|e| format!("counts: {e:?}"))?[0];
+                    Ok((
+                        count,
+                        [
+                            area(plate.low_piece(&cut, &order, place, 0.02)?)?,
+                            area(plate.low_piece(&cut, &order, place, middle)?)?,
+                            area(upper)?,
+                        ],
+                    ))
+                });
+                // four walls, the bottom and the top's three pieces
+                let want = [first, next, rest];
+                let right = made.as_ref().is_ok_and(|(count, areas)| {
+                    *count == 8 && areas.iter().zip(&want).all(|(a, w)| (a - w).abs() < 1e-6)
+                });
+                if !right {
+                    wrong.push(format!(
+                        "{roots:?} {name}, order {turn}: {made:?}, not {want:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

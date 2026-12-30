@@ -53,10 +53,11 @@
 //!   populated throughout the solve.
 //! - **Line/spline crossings.** Where multiple crossings are possible and the
 //!   operation asks for it (`ContactReadings::isolating_crossings`), Bernstein
-//!   sign variation isolates crossings before the contact search. Isolation is
+//!   sign variation isolates crossings beside the contact search. Isolation is
 //!   bounded by 48 halvings and 4096 pieces per Bezier span; cancellation is checked
-//!   per span and crossing. Unresolved tangencies retain the contact search.
-
+//!   per span and crossing. Unresolved tangencies retain the contact search. The search
+//!   runs as without them, and an isolated crossing joins its contacts only where none of
+//!   them stands for it (`CciGlobalSolver::add_missed_crossings`, solidcraft#44447).
 //!
 //! The crate-private `global_property_analysis_into` retains solutions when a later
 //! solve fails, for callers that ignore the upstream status and inspect its outputs.
@@ -69,6 +70,7 @@ use crate::curve::curve::p4::filter_solution;
 use crate::curve::curve::p5::{find_additional_cc_tangent_guess, make_curve_cache};
 use crate::curve::curve::CurveKind;
 use crate::curve::curve_cache::BezierSpan;
+use crate::curve::line::Line;
 use crate::curve::projected_curve::{OwnsCurve, ProjectedCurve};
 use crate::error::curve::CurveFailure;
 use crate::error::{ignored, Failure, Result, SolidError, SM_ERR_NULL_POINTER};
@@ -92,7 +94,8 @@ use crate::geom::vector3d::{Point3, Vec3};
 use crate::kernel::Kernel;
 use crate::math::{max2, min2, rad_to_deg, BIG_DOUBLE, EFF_ZERO, EFF_ZERO_SQ, EFF_ZERO_SQRT, PI};
 use crate::nurbs::b_spline_curve::ProjectionType;
-use crate::nurbs::bezier::bernstein_roots;
+use crate::nurbs::bezier::{bernstein_between, bernstein_roots};
+use crate::nurbs::crv_basic::Curve as NurbsCurve;
 use crate::nurbs::math::{NOW, NOZ};
 use crate::nurbs::nurbs_crv::{create_bez_segments, crv_trim};
 
@@ -134,6 +137,102 @@ fn leaf_span<O: Copy + PartialEq>(tree: &Tree<O>, node: &TreeNode<O>) -> Result<
         ));
     }
     Ok(*tree.curve_span(node)?)
+}
+
+/// A Bezier piece of a spline as a line sees it, in Bernstein coefficients: with the
+/// homogeneous points `(X, w)` and the line `P + s D`, the components of `(X - w P) x D`, and
+/// `w`. Their quotient is the piece's distance from the line times the length of `D`.
+struct PieceAboutLine {
+    across: [Vec<f64>; 3],
+    weights: Vec<f64>,
+}
+
+impl PieceAboutLine {
+    /// `piece` about `line`; `None` where a weight is not above zero.
+    fn new(piece: &NurbsCurve, line: &Line) -> Option<Self> {
+        let mut across = [Vec::new(), Vec::new(), Vec::new()];
+        let mut weights = Vec::new();
+        for cp in piece.cpts() {
+            let weight = if cp.w == NOW { 1.0 } else { cp.w };
+            if !weight.is_finite() || weight <= 0.0 {
+                return None;
+            }
+            let point = Vec3::new(cp.x, cp.y, if cp.z == NOZ { 0.0 } else { cp.z });
+            let cross = (point - line.line_point() * weight).cross(line.line_vector());
+            for (coefficients, value) in across.iter_mut().zip([cross.x, cross.y, cross.z]) {
+                coefficients.push(value);
+            }
+            weights.push(weight);
+        }
+        Some(Self { across, weights })
+    }
+
+    /// Whether the piece is proved to stay within `reach` (a distance times the length of
+    /// `D`) of the line from `from` to `to`, places in its `[0, 1]`. The distance is convex
+    /// and the weights are positive, so a stretch whose every coefficient is within the reach
+    /// is within it whole; one that is not is halved, and a point outside the reach, or a
+    /// stretch still open after [`REACH_HALVINGS`] halvings, is no proof.
+    fn stays_within(&self, from: f64, to: f64, reach: f64) -> bool {
+        let mut open = vec![(from, to, REACH_HALVINGS)];
+        while let Some((a, b, halvings)) = open.pop() {
+            let [x, y, z] = self.across.each_ref().map(|c| bernstein_between(c, a, b));
+            let weights = bernstein_between(&self.weights, a, b);
+            let near: Vec<bool> = x
+                .iter()
+                .zip(&y)
+                .zip(&z)
+                .zip(&weights)
+                .map(|(((x, y), z), w)| Vec3::new(*x, *y, *z).length() <= reach * w)
+                .collect();
+            if near.iter().all(|n| *n) {
+                continue;
+            }
+            // the first and the last coefficient are points of the piece
+            let ends = [near.first(), near.last()];
+            if halvings == 0 || ends.contains(&Some(&false)) {
+                return false;
+            }
+            let mid = 0.5 * (a + b);
+            open.push((a, mid, halvings - 1));
+            open.push((mid, b, halvings - 1));
+        }
+        true
+    }
+}
+
+/// How often [`PieceAboutLine::stays_within`] halves a stretch. Each halving brings the
+/// coefficients four times nearer the curve, so only a stretch that comes within a millionth
+/// of its reach is left open.
+const REACH_HALVINGS: u32 = 10;
+
+/// Whether a spline is proved to stay within `reach` of the endless line `line` between its
+/// parameters `from` and `to`, given in either order. `pieces` are its Bezier pieces in rising
+/// order, each with its ends; a part of the stretch that none of them covers is no proof.
+fn stays_by_line(
+    pieces: &[(PieceAboutLine, [f64; 2])],
+    line: &Line,
+    from: f64,
+    to: f64,
+    reach: f64,
+) -> bool {
+    if from == to {
+        return true;
+    }
+    let (from, to) = (min2(from, to), max2(from, to));
+    let reach = reach * line.line_vector().length();
+    let mut covered = from;
+    for (piece, [lo, hi]) in pieces {
+        let (a, b) = (max2(from, *lo), min2(to, *hi));
+        if a >= b {
+            continue;
+        }
+        let place = |t: f64| (t - lo) / (hi - lo);
+        if a > covered || !piece.stays_within(place(a), place(b), reach) {
+            return false;
+        }
+        covered = b;
+    }
+    covered >= to
 }
 
 /// Isolated line/NURBS crossings in operand order, independent of Newton basins.
@@ -179,20 +278,12 @@ fn line_span_crossings(
     };
     for piece in pieces {
         k.check_cancelled(OP_CCI)?;
-        let mut components = [Vec::new(), Vec::new(), Vec::new()];
-        for cp in piece.cpts() {
-            let weight = if cp.w == NOW { 1.0 } else { cp.w };
-            if !weight.is_finite() || weight <= 0.0 {
-                return Ok(out);
-            }
-            let point = Vec3::new(cp.x, cp.y, if cp.z == NOZ { 0.0 } else { cp.z });
-            let cross = (point - line.line_point() * weight).cross(line.line_vector());
-            for (coefficients, value) in components.iter_mut().zip([cross.x, cross.y, cross.z]) {
-                coefficients.push(value);
-            }
-        }
+        let Some(about) = PieceAboutLine::new(&piece, line) else {
+            return Ok(out);
+        };
         let magnitude = |c: &[f64]| c.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-        let Some(coefficients) = components
+        let Some(coefficients) = about
+            .across
             .iter()
             .max_by(|a, b| magnitude(a).total_cmp(&magnitude(b)))
         else {
@@ -1012,10 +1103,11 @@ impl<'t, O: SolutionObject + 't> CciGlobalSolver<'t, O> {
         }
 
         // A finite set of Newton starts cannot enumerate multiple crossings in a
-        // leaf. An operation that asks for it gets the isolated polynomial crossings
-        // before the search for tolerance contacts, with the same boundary filter and
-        // deduplication (`ContactReadings::isolating_crossings`).
-        let mut added_solution = false;
+        // leaf. An operation that asks for it has the isolated polynomial crossings
+        // that pass the same boundary filter set aside
+        // (`ContactReadings::isolating_crossings`); the search below runs as without
+        // them, and once every leaf is searched those it missed are added
+        // (`add_missed_crossings`).
         if !only_one_intersection_possible && k.contact_readings().isolates_crossings() {
             for (parameters, deviation) in
                 line_span_crossings(k, [curve1, curve2], [ivl1, ivl2], tol)?
@@ -1027,13 +1119,13 @@ impl<'t, O: SolutionObject + 't> CciGlobalSolver<'t, O> {
                 if filter_solution(
                     k, curve1, &ivl1, curve2, &ivl2, conts1, conts2, adjacency, &solution,
                 )? {
-                    self.add_sorted_solution(&solution, SortKey::ByAllParameters, true)?;
-                    added_solution = true;
+                    self.isolated.push(solution);
                 }
             }
         }
 
         // for every guess point
+        let mut added_solution = false;
         let mut i = 0;
         while let (Some(&g1), Some(&g2)) = (guess1.get(i), guess2.get(i)) {
             // execute span/span NewtonRaphson Intersection
@@ -1100,6 +1192,105 @@ impl<'t, O: SolutionObject + 't> CciGlobalSolver<'t, O> {
 
         // all done
         Ok(needs_more_subdivision)
+    }
+
+    /// Not upstream (tangency-labs/solidcraft#44447): adds to `sols`, the contacts the finished
+    /// search found, the isolated crossings of a line and a spline that it missed
+    /// (`ContactReadings::isolating_crossings`). Nothing the search found is moved.
+    ///
+    /// A contact stands for a crossing when the spline is proved to stay, all the way from the
+    /// one to the other, within half the solve's tolerance of the line: the tolerance is the two
+    /// curves' zones together, so between them the curves are one to within a zone, as at a
+    /// touch, which the search gives one contact too. A corner added there would part two
+    /// that no tolerance tells apart, a hair from each other, and move or double the one there
+    /// is. A crossing past which the spline really leaves the line, however close, is no such
+    /// crossing and is added.
+    ///
+    /// A range the search found stands for the crossings in it when the spline is proved to stay
+    /// within the whole tolerance of the line from one end of the range to the other, which is
+    /// what a range says. A crossing added inside would cut the range in two there.
+    ///
+    /// The crossings are taken along the spline, and one that is added stands for those after
+    /// it as any other. Only the contacts next to a crossing are asked: the way to one farther
+    /// off runs through them.
+    ///
+    /// # Errors
+    ///
+    /// A cancel; those of adding a solution.
+    pub(crate) fn add_missed_crossings(&mut self, sols: &mut SolutionArray<O>) -> Result<()> {
+        let mut missed = std::mem::take(&mut self.isolated);
+        if missed.is_empty() {
+            return Ok(());
+        }
+        let (Some([curve1, curve2]), Some(k)) = (self.curves, self.kernel) else {
+            return Ok(());
+        };
+        let (line, spline, domain, at) = match (curve1.kind(), curve2.kind()) {
+            (CurveKind::Line(line), CurveKind::BSpline(spline)) => {
+                (line, spline, curve2.natural_interval(), 1)
+            }
+            (CurveKind::BSpline(spline), CurveKind::Line(line)) => {
+                (line, spline, curve1.natural_interval(), 0)
+            }
+            _ => return Ok(()),
+        };
+        // (without the pieces nothing is proved, and every crossing is added)
+        let mut pieces = Vec::new();
+        if let Some(whole) = ignored(crv_trim(spline.nurb_ref()?, domain.min(), domain.max()))? {
+            for piece in ignored(create_bez_segments(&whole))?.unwrap_or_default() {
+                let ends = (piece.knots().first(), piece.knots().last());
+                if let ((Some(&lo), Some(&hi)), Some(about)) =
+                    (ends, PieceAboutLine::new(&piece, line))
+                {
+                    pieces.push((about, [lo, hi]));
+                }
+            }
+        }
+        let tolerance = self.base.tolerance_3d;
+        let reach = 0.5 * tolerance;
+        let along = |s: &Solution<O>| s.start.param(at).unwrap_or(f64::NAN);
+        missed.sort_by(|a, b| along(a).total_cmp(&along(b)));
+        for crossing in &missed {
+            k.check_cancelled(OP_CCI)?;
+            let t = crossing.start.param(at)?;
+            let mut before: Option<f64> = None;
+            let mut after: Option<f64> = None;
+            let mut in_range = false;
+            for s in sols.as_slice() {
+                let start = s.start.param(at)?;
+                let mut contacts = vec![start];
+                if s.solution_type == SolutionType::RangeOfValues {
+                    let end = s.end.param(at)?;
+                    contacts.push(end);
+                    in_range = in_range
+                        || (min2(start, end) <= t
+                            && t <= max2(start, end)
+                            && stays_by_line(&pieces, line, start, end, tolerance));
+                }
+                for c in contacts {
+                    if c <= t && before.is_none_or(|b| c > b) {
+                        before = Some(c);
+                    }
+                    if c >= t && after.is_none_or(|a| c < a) {
+                        after = Some(c);
+                    }
+                }
+            }
+            let stood_for = || {
+                [before, after]
+                    .into_iter()
+                    .flatten()
+                    .any(|c| stays_by_line(&pieces, line, c, t, reach))
+            };
+            if in_range || stood_for() {
+                continue;
+            }
+            std::mem::swap(&mut self.base.solutions, sols);
+            let added = self.add_sorted_solution(crossing, SortKey::ByAllParameters, true);
+            std::mem::swap(&mut self.base.solutions, sols);
+            added?;
+        }
+        Ok(())
     }
 }
 
@@ -1727,6 +1918,228 @@ mod tests {
                         assert!((ts[1] - 6.0 / 35.0).abs() < 1e-7, "{ts:?}");
                     }
                 }
+            }
+        }
+    }
+
+    /// #44447. The side x = 50 t, y = 3 (t - .28)(t - b)(t - .66) and the line y = 0, asked at
+    /// 2e-5. Between .28 and b the side leaves the line by 3 ((b - .28)/2)² times .66 - t:
+    /// 2.8e-7 at b = .281 and 2.6e-6 at .283, less than the 1e-5 of a zone; 1.1e-4 at .30 and
+    /// 2.8e-3 or more at .40. What the search alone finds stays to the last bit in all of them.
+    /// Below a zone nothing joins it, and what it found there is within .005 of the two: farther
+    /// out the side is more than the 2e-5 off the line. Above, both crossings are there.
+    #[test]
+    fn an_isolated_crossing_joins_only_where_the_side_leaves_the_line() {
+        use crate::curve::curve::p8::CurveIntersectOptions;
+        use crate::nurbs::b_spline_curve::{
+            BSplineCurve, BSplineCurveForm, CanonicalData, KnotType,
+        };
+
+        let plain = Kernel::default();
+        let mut isolating = Kernel::default();
+        isolating
+            .set_contact_readings(crate::kernel::ContactReadings::default().isolating_crossings());
+        let interval = Extent1d::from_min_max(0.0, 1.0);
+        let mut wrong = Vec::new();
+        for (b, past) in [(0.281, false), (0.283, false), (0.30, true), (0.40, true)] {
+            let (a, d) = (0.28, 0.66);
+            let (s1, s2, s3) = (a + b + d, a * b + a * d + b * d, a * b * d);
+            let heights = [
+                -s3,
+                s2 / 3.0 - s3,
+                2.0 * s2 / 3.0 - s1 / 3.0 - s3,
+                1.0 - s1 + s2 - s3,
+            ];
+            for (mirror, backwards, reversed) in [
+                (1.0, false, false),
+                (1.0, false, true),
+                (-1.0, false, false),
+                (1.0, true, false),
+                (-1.0, true, true),
+            ] {
+                let mut points: Vec<Vec3> = [0.0, 50.0 / 3.0, 100.0 / 3.0, 50.0]
+                    .iter()
+                    .zip(&heights)
+                    .map(|(x, y)| Vec3::new(mirror * x, 3.0 * y, 0.0))
+                    .collect();
+                if backwards {
+                    points.reverse();
+                }
+                let side = Curve::from(
+                    BSplineCurve::create_canonical(&CanonicalData {
+                        dim: 3,
+                        degree: 3,
+                        control_points: &points,
+                        form: BSplineCurveForm::Unspecified,
+                        knot_multiplicities: &[4, 4],
+                        knots: &[0.0, 1.0],
+                        knot_type: KnotType::PiecewiseBezierKnots,
+                        weights: None,
+                        trim: None,
+                    })
+                    .unwrap(),
+                );
+                let line = Curve::from(Line::from_points(
+                    Vec3::new(mirror * -7.0, 0.0, 0.0),
+                    Vec3::new(mirror * 61.0, 0.0, 0.0),
+                    3,
+                ));
+                let found = |k: &Kernel| -> Vec<(f64, f64, f64)> {
+                    let (one, two) = if reversed {
+                        (&line, &side)
+                    } else {
+                        (&side, &line)
+                    };
+                    one.global_curve_intersect::<Crv>(
+                        k,
+                        &interval,
+                        two,
+                        &interval,
+                        2e-5,
+                        &CurveIntersectOptions::default(),
+                    )
+                    .unwrap()
+                    .as_slice()
+                    .iter()
+                    .map(|s| {
+                        let [p, q] = [s.start.parameters[0], s.start.parameters[1]];
+                        let (t, along) = if reversed { (q, p) } else { (p, q) };
+                        (t, along, s.start.solution_value)
+                    })
+                    .collect()
+                };
+                let (alone, joined) = (found(&plain), found(&isolating));
+                let at = |root: f64| {
+                    let root = if backwards { 1.0 - root } else { root };
+                    joined.iter().any(|(t, ..)| (t - root).abs() < 1e-4)
+                };
+                let beside = joined.iter().any(|(t, ..)| {
+                    let t = if backwards { 1.0 - t } else { *t };
+                    t > a - 0.005 && t < b + 0.005
+                });
+                let kept = alone.iter().all(|s| joined.contains(s));
+                let right = if past {
+                    at(a) && at(b) && joined.len() == 3
+                } else {
+                    joined.len() == alone.len() && beside
+                };
+                if !(kept && right && at(d)) {
+                    wrong.push(format!(
+                        "b {b}, {mirror}, {backwards}, {reversed}: {joined:?}, alone {alone:?}"
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// A range the search found from t = .27 to .31 along the side x = 50 t,
+    /// y = 3 (t - .28)(t - .30)(t - .66), which is 3 (.01)(.03)(.39) = 3.5e-4 off the line y = 0 at
+    /// the start, 3 (.03)(.01)(.35) = 3.2e-4 at the end and 1.1e-4 between its two crossings. At a
+    /// tolerance of 5e-4 the range says it all and stays whole. At 3e-4 the side leaves the line
+    /// within the range, so a crossing in it is a contact of its own.
+    #[test]
+    fn a_range_stands_for_the_crossings_in_it_only_where_the_side_stays_by_the_line() {
+        use crate::nurbs::b_spline_curve::{
+            BSplineCurve, BSplineCurveForm, CanonicalData, KnotType,
+        };
+
+        let k = Kernel::default();
+        let (a, b, d) = (0.28, 0.30, 0.66);
+        let (s1, s2, s3) = (a + b + d, a * b + a * d + b * d, a * b * d);
+        let points = [
+            Vec3::new(0.0, -3.0 * s3, 0.0),
+            Vec3::new(50.0 / 3.0, s2 - 3.0 * s3, 0.0),
+            Vec3::new(100.0 / 3.0, 2.0 * s2 - s1 - 3.0 * s3, 0.0),
+            Vec3::new(50.0, 3.0 * (1.0 - s1 + s2 - s3), 0.0),
+        ];
+        let side = Curve::from(
+            BSplineCurve::create_canonical(&CanonicalData {
+                dim: 3,
+                degree: 3,
+                control_points: &points,
+                form: BSplineCurveForm::Unspecified,
+                knot_multiplicities: &[4, 4],
+                knots: &[0.0, 1.0],
+                knot_type: KnotType::PiecewiseBezierKnots,
+                weights: None,
+                trim: None,
+            })
+            .unwrap(),
+        );
+        let line = Curve::from(Line::from_points(
+            Vec3::new(-7.0, 0.0, 0.0),
+            Vec3::new(61.0, 0.0, 0.0),
+            3,
+        ));
+        let side_cache = make_curve_cache::<Obj>(&k, &side, Some(Obj(0))).unwrap();
+        let line_cache = make_curve_cache::<Obj>(&k, &line, Some(Obj(1))).unwrap();
+        let contact = |t: f64| {
+            let branch: Branch = [None; 3];
+            let mut s = CciGlobalSolver::new_solution(&branch, [Some(Obj(0)), Some(Obj(1))]);
+            s.start.parameters[0] = t;
+            s.start.parameters[1] = (50.0 * t + 7.0) / 68.0;
+            s
+        };
+        for (tolerance, whole) in [(5e-4, true), (3e-4, false)] {
+            let mut gs = CciGlobalSolver::new(
+                side_cache.tree().unwrap(),
+                line_cache.tree().unwrap(),
+                side.natural_interval(),
+                line.natural_interval(),
+                false,
+                ProjectionType::Parallel,
+            )
+            .with_curves(&side, &line, &k);
+            gs.base.tolerance_3d = tolerance;
+            gs.isolated = vec![contact(b), contact(a)];
+            let mut range = contact(0.27);
+            range.solution_type = SolutionType::RangeOfValues;
+            range.end = contact(0.31).start;
+            range.start.solution_value = 1e-4;
+            range.end.solution_value = 1e-4;
+            let mut sols = SolutionArray::new();
+            sols.add(&range);
+            gs.add_missed_crossings(&mut sols).unwrap();
+            let kept = sols.as_slice() == [range];
+            assert_eq!(kept, whole, "{tolerance}: {sols:?}");
+        }
+    }
+
+    /// y = t² over [0, 2] in the pieces [0, 1] and [1, 2], coefficients (0, 0, 1) and (1, 2, 4),
+    /// about the x axis: from 0 to s it stays within s², and y = t (1 - t) within 1/4, its
+    /// height halfway, though it is 0 at both ends. A weight of 2 on every point changes neither.
+    #[test]
+    fn a_stretch_is_by_the_line_only_as_far_as_its_highest_point() {
+        let axis = Line::from_points(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), 3);
+        let stretch = axis.line_vector().length();
+        let piece = |y: [f64; 3], w: f64| PieceAboutLine {
+            across: [
+                vec![0.0; 3],
+                vec![0.0; 3],
+                y.iter().map(|y| -y * w * stretch).collect(),
+            ],
+            weights: vec![w; 3],
+        };
+        for w in [1.0, 2.0] {
+            let square = [
+                (piece([0.0, 0.0, 1.0], w), [0.0, 1.0]),
+                (piece([1.0, 2.0, 4.0], w), [1.0, 2.0]),
+            ];
+            let hump = [(piece([0.0, 0.5, 0.0], w), [0.0, 1.0])];
+            for (pieces, from, to, reach, want) in [
+                (&square[..], 0.0, 0.499, 0.25, true),
+                (&square[..], 0.0, 0.501, 0.25, false),
+                (&square[..], 0.2, 1.5, 2.26, true),
+                (&square[..], 0.2, 1.5, 2.24, false),
+                (&square[..], 1.5, 0.2, 2.26, true),
+                (&square[..], 1.5, 2.5, 100.0, false),
+                (&square[..], 1.5, 1.5, 0.0, true),
+                (&hump[..], 0.0, 1.0, 0.26, true),
+                (&hump[..], 0.0, 1.0, 0.24, false),
+            ] {
+                let got = stays_by_line(pieces, &axis, from, to, reach);
+                assert_eq!(got, want, "weight {w}, {from} to {to} within {reach}");
             }
         }
     }

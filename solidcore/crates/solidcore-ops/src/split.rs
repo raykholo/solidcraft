@@ -290,9 +290,12 @@ fn cut_face(
 /// unchanged. A plane tool reaching over a face sections it exactly; one the kernel cannot decide
 /// reaches over it is intersected over its own domain, as any other tool is.
 ///
-/// Where a straight cut crosses a spline side more than once, each crossing is isolated first
+/// Where a straight cut crosses a spline side more than once, each crossing is isolated too
 /// (`ContactReadings::isolating_crossings`): beside a shallow dip the usual search can miss one, and the strip
-/// between that crossing and the side's end stayed on (tangency-labs/solidcraft#43334). A split
+/// between that crossing and the side's end stayed on (tangency-labs/solidcraft#43334). One that
+/// the usual search missed gets a corner of its own only where the side leaves the cut by more
+/// than the tolerance before the nearest corner found: a second corner beside one the side never
+/// left made pieces that could not be moved (tangency-labs/solidcraft#44447). A split
 /// that is refused so is made by the usual search alone.
 ///
 /// # Errors
