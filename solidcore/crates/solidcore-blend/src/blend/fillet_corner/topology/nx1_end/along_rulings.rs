@@ -521,3 +521,64 @@ pub(super) fn band_ends_along_rulings(
         sides: rulings.sides,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The line through `low` and `high` against the band of an edge at radius 50 and height 12
+    /// about z, cut back 1 along the top and 1 down the wall: the ring from 50 to 51 and from 11
+    /// to 12.
+    fn meets(low: [f64; 3], high: [f64; 3]) -> bool {
+        let band = TurnedBand {
+            origin: Vec3::ZERO,
+            axis: Vec3::Z,
+            out: Vec3::new(0.0, -1.0, 0.0),
+            edge: (50.0, 12.0),
+            contacts: [(51.0, 12.0), (50.0, 11.0)],
+        };
+        band.may_meet([low, high].map(Vec3::from_array), 1e-9)
+    }
+
+    /// Level lines pass under, over, inside of and across the ring; a line along the axis stands
+    /// inside, in, or outside of it; a sloped one goes through its heights at one place only.
+    #[test]
+    fn a_line_meets_a_turned_band_only_through_its_ring() {
+        // a pocket's far ruling, at the floor, and one at the band's own height
+        assert!(!meets([10.0, -50.0, 8.0], [10.0, -30.0, 8.0]));
+        assert!(!meets([10.0, -50.0, 12.5], [10.0, -30.0, 12.5]));
+        assert!(meets([10.0, -50.0, 11.5], [10.0, -30.0, 11.5]));
+        // past the ring's outside
+        assert!(!meets([51.5, 0.0, 11.5], [51.5, 1.0, 11.5]));
+        // along the axis
+        assert!(!meets([0.0, 49.0, 0.0], [0.0, 49.0, 1.0]));
+        assert!(meets([0.0, 50.5, 0.0], [0.0, 50.5, 1.0]));
+        assert!(!meets([0.0, 52.0, 0.0], [0.0, 52.0, 1.0]));
+        // out by 1 for each 1 up: at the radii 50 to 51 between the heights 11 and 12, or 40 to 41
+        assert!(meets([39.0, 0.0, 0.0], [40.0, 0.0, 1.0]));
+        assert!(!meets([29.0, 0.0, 0.0], [30.0, 0.0, 1.0]));
+        // not a number: it may
+        assert!(meets([f64::NAN, 0.0, 11.5], [1.0, 0.0, 11.5]));
+    }
+
+    /// The straight section from (0, 0) to (3, 4), and the quarter round about (0, 0) from (5, 0)
+    /// to (0, 5): a line meets the section, not its chord carried on or the rest of the circle.
+    #[test]
+    fn a_line_meets_a_straight_band_only_between_its_rails() {
+        let flat = Section {
+            contacts: [(0.0, 0.0), (3.0, 4.0)],
+            centre: None,
+        };
+        assert!(flat.may_meet((1.0, 0.0), (0.0, 1.0)));
+        assert!(!flat.may_meet((3.5, 0.0), (0.0, 1.0)));
+        let round = Section {
+            contacts: [(5.0, 0.0), (0.0, 5.0)],
+            centre: Some((0.0, 0.0)),
+        };
+        assert!(round.may_meet((4.0, 0.0), (0.0, 1.0)));
+        assert!(!round.may_meet((-4.0, 0.0), (0.0, 1.0)));
+        assert!(!round.may_meet((6.0, 0.0), (0.0, 1.0)));
+        // along the blended edge: not told
+        assert!(round.may_meet((9.0, 9.0), (0.0, 0.0)));
+    }
+}

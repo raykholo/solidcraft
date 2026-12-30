@@ -232,3 +232,30 @@ pub(crate) fn a_rail_passes_over_the_closed_face(
     let ends = ends_on_the_closed_face(k, target, pseudo, corner, &tolerance, extended_surfaces)?;
     Ok(ends.iter().any(Option::is_none))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two corners on one face, either way round: one continues it 8 along its rulings, the other
+    /// 3 past every side. Together that is 8 past every side, neither the rulings alone nor 3.
+    /// Two that ask for the same sides keep them.
+    #[test]
+    fn a_face_two_corners_continue_goes_past_the_sides_of_both() {
+        let made = |sides: &'static [BoxSide], distance: f64| EndExtension {
+            face: FaceId::from_index(0),
+            sides,
+            how: Continuity::Natural,
+            distance,
+        };
+        let rulings: &'static [BoxSide] = &[BoxSide::VMin, BoxSide::VMax];
+        let across: &'static [BoxSide] = &[BoxSide::UMin, BoxSide::UMax];
+        let (long, short) = (made(rulings, 8.0), made(&BoxSide::ALL, 3.0));
+        for both in [long.with(short), short.with(long)] {
+            assert_eq!(both.sides, BoxSide::ALL);
+            assert!((both.distance - 8.0).abs() < f64::EPSILON);
+        }
+        assert_eq!(long.with(made(rulings, 3.0)).sides, rulings);
+        assert_eq!(long.with(made(across, 3.0)).sides, BoxSide::ALL);
+    }
+}
