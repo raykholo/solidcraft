@@ -180,7 +180,8 @@ impl OneCrossing {
         // distances; the rest is for the rounding here. Under the next line's limit it moves
         // `(y, v)`, scaled, by less than a thousandth: far less than `LEAST_TOWARDS`
         let slack = 8.0 * error;
-        if !(slack <= MOST_ROUNDING * self.overlap) {
+        let precise = slack <= MOST_ROUNDING * self.overlap;
+        if !precise {
             return None;
         }
         let middle = self.offsets(sum / count);
@@ -438,6 +439,81 @@ mod tests {
         assert!(failed.is_empty(), "{failed:#?}");
     }
 
+    /// The curve along the chords between `points`, a cubic span for each, as a trace makes one.
+    fn through(points: &[Point3]) -> Vec<Curve> {
+        let mut controls = vec![points[0]];
+        for w in points.windows(2) {
+            let third = (w[1] - w[0]) / 3.0;
+            controls.extend([w[0] + third, w[1] - third, w[1]]);
+        }
+        let knots: Vec<f64> = (0..points.len()).map(|i| i as f64).collect();
+        let mut curves = Vec::new();
+        flush_crv(3, &controls, &knots, &mut curves).unwrap();
+        assert_eq!(curves.len(), 1);
+        curves
+    }
+
+    /// A rod along x and a hole along y that overlap by 1.5e-5, and the point `degrees` round their
+    /// crossing at `reach` of its reach each way.
+    fn square_pair(k: &Kernel) -> (OneCrossing, impl Fn(f64, f64) -> Point3) {
+        let (r, q, overlap) = (0.25, 0.5, 1.5e-5);
+        let a = rod(k, Vec3::ZERO, Vec3::X, -Vec3::Z, r);
+        let b = rod(k, (r + q - overlap) * Vec3::Z, Vec3::Y, Vec3::Z, q);
+        let one = OneCrossing::of([&a.0, &b.0]).unwrap();
+        let [across, along] = one.walls.each_ref().map(|wall| wall.half_width);
+        let at = move |degrees: f64, reach: f64| {
+            let (sin, cos) = det::sin_cos(degrees.to_radians());
+            Vec3::new(along * reach * cos, across * reach * sin, r)
+        };
+        (one, at)
+    }
+
+    /// What a piece's hull tells. A chord of 2 h degrees comes within cos h of the middle, and has
+    /// 1 - cos^2 h of the overlap left there: 0.59 for 100 degrees, 0.82 for 130, though both
+    /// chords' ends lie on the crossing.
+    #[test]
+    fn a_piece_is_told_only_where_its_whole_hull_is_beside_the_crossing() {
+        let k = &Kernel::default();
+        let (one, at) = square_pair(k);
+        let hull = |points: &[Point3], error: f64| {
+            let hull: Vec<(Point3, f64)> = points.iter().map(|&p| (p, error)).collect();
+            one.turn_along(&hull)
+        };
+        let chord = [at(-50.0, 1.0), at(50.0, 1.0)];
+        let turn = hull(&chord, 0.0).unwrap();
+        assert!((turn.abs() - 100.0_f64.to_radians()).abs() < 1e-3, "{turn}");
+        let back = hull(&[chord[1], chord[0]], 0.0).unwrap();
+        assert!((turn + back).abs() < 1e-12, "{turn}, {back}");
+
+        let deep = [at(-65.0, 1.0), at(65.0, 1.0)];
+        assert!(deep.iter().all(|&p| one.is_beside(p, 0.0)));
+        assert_eq!(hull(&deep, 0.0), None);
+        // a control point on the far side, though the ends are near each other
+        let past = [at(-20.0, 1.0), at(180.0, 1.0), at(20.0, 1.0)];
+        assert_eq!(hull(&past, 0.0), None);
+        // points known no better than a part of the overlap, and no points
+        assert_eq!(hull(&chord, 1e-8), None);
+        assert_eq!(hull(&[], 0.0), None);
+    }
+
+    /// A loop of long chords is told by halving them, whichever way it runs. One with a chord that
+    /// goes too near the middle is not, nor is one that goes round twice.
+    #[test]
+    fn a_loop_counts_only_once_round_and_never_near_the_middle() {
+        let k = &Kernel::default();
+        let (one, at) = square_pair(k);
+        let is_whole = |degrees: &[f64]| {
+            let points: Vec<Point3> = degrees.iter().map(|&d| at(d, 1.0)).collect();
+            one.is_among(k, &through(&points), TOLERANCE)
+        };
+        assert_eq!(is_whole(&[0.0, 100.0, 200.0, 300.0, 360.0]), Ok(true));
+        assert_eq!(is_whole(&[360.0, 300.0, 200.0, 100.0, 0.0]), Ok(true));
+        assert_eq!(is_whole(&[0.0, 130.0, 240.0, 360.0]), Ok(false));
+        let twice: Vec<f64> = (0..=72).map(|i| 10.0 * f64::from(i)).collect();
+        assert_eq!(is_whole(&twice[..37]), Ok(true));
+        assert_eq!(is_whole(&twice), Ok(false));
+    }
+
     /// Half of the loop closed across it is not the crossing traced whole, on either side of the
     /// line of the shortest distance, nor is the loop without its last piece.
     #[test]
@@ -455,19 +531,6 @@ mod tests {
             let under = r + q - overlap - z;
             let v = sqrt(((q - under) * (q + under)).max(0.0)) * cos.signum();
             Vec3::new(-v, y, z)
-        };
-        let through = |points: &[Point3]| {
-            // a cubic span along each chord
-            let mut controls = vec![points[0]];
-            for w in points.windows(2) {
-                let third = (w[1] - w[0]) / 3.0;
-                controls.extend([w[0] + third, w[1] - third, w[1]]);
-            }
-            let knots: Vec<f64> = (0..points.len()).map(|i| i as f64).collect();
-            let mut curves = Vec::new();
-            flush_crv(3, &controls, &knots, &mut curves).unwrap();
-            assert_eq!(curves.len(), 1);
-            curves
         };
         let whole: Vec<Point3> = (0..=72).map(|i| at(i % 72)).collect();
         assert_eq!(one.is_among(k, &through(&whole), TOLERANCE), Ok(true));
@@ -528,7 +591,7 @@ mod tests {
             }
         }
         let knots: Vec<f64> = (0..=42).map(f64::from).collect();
-        let mut multiplicities = vec![4; 43];
+        let mut multiplicities = [4_usize; 43];
         multiplicities[0] = 5;
         multiplicities[42] = 5;
         let curve = Curve::from(
