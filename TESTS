@@ -1,0 +1,17 @@
+solidcore-blend chamfer_reach
+solidcore-blend cone_flat_band
+solidcore-blend two_offsets
+solidcore-ops beside_a_flat
+solidcore-ops beside_a_flat_that_leans
+solidcore-ops chamfers_of_five_sizes
+solidcore-ops circle_to_polygon_lofts_chamfer
+solidcore-ops leaning_flat
+solidcore-ops mirror_image_gives_way
+solidcore-ops other_side
+solidcore-ops seam_on_its_edge_keeps
+solidcore-ops takes_off_its_prism
+solidcore-ops tapered_shaft
+solidcore-ops tilted_bore
+solidcraft-engine chamfer_beside
+solidcraft-engine chamfer_width
+solidcraft-engine tapered_shaft
