@@ -979,6 +979,130 @@ fn an_arc_about_a_point_on_a_sphere_is_the_small_circle() {
     );
 }
 
+/// The surface of the cone of radius `15 - z / 2` about z, z from 0 to `h` (its apex at z = 30),
+/// over `turn` degrees; as its B-spline form with `spline`.
+fn cone(k: &Kernel, turn: f64, h: f64, spline: bool) -> (Surface, Extent2d) {
+    use crate::geom::axis2_placement::Axis2Placement;
+    use crate::surface::cone::Cone;
+    let pl = Axis2Placement::new(Vec3::ZERO, Vec3::X, Vec3::Y);
+    let mut c = Cone::create_canonical(k, &pl, 15.0, 15.0 - 0.5 * h, h, false, false).unwrap();
+    c.adjust_step_uv_domain(k, &Extent2d::from_bounds(0.0, 0.0, turn, h))
+        .unwrap();
+    let mut s = Surface::from(c);
+    if spline {
+        s = Surface::from(
+            crate::blend::fillet_section::station::as_b_spline(k, &s)
+                .unwrap()
+                .unwrap()
+                .into_owned(),
+        );
+    }
+    let dom = s.natural_uv_domain_with_nurb(k).unwrap();
+    (s, dom)
+}
+
+/// On the cone of radius `15 - z / 2` (half angle a, sin a = 1 / sqrt 5, a ruling sqrt(5) / 2 long
+/// per unit of height) the geodesic from (15, 0, 0) leaving square to the ruling there is, unrolled
+/// about the apex, the tangent of the circle of radius `L = 15 sqrt 5`: `s` along, it is
+/// `L' = sqrt(L^2 + s^2)` from the apex, at radius `L' / sqrt 5` and the angle
+/// `atan(s / L) sqrt 5`. It runs down the cone, out of a surface that starts at z = 0, so it is
+/// taken from (10, 0, 10) (`L = 10 sqrt 5`) here, 12 long: 2.7 down. None is marched for it,
+/// also on the B-spline form.
+#[test]
+fn a_geodesic_of_a_cone_is_the_unrolled_line() {
+    let root5 = 5.0_f64.sqrt();
+    for spline in [false, true] {
+        let k = Kernel::default();
+        let (s, dom) = cone(&k, 180.0, 20.0, spline);
+        let from = Vec3::new(10.0, 0.0, 10.0);
+        let g = geodesic_from(&k, &s, &dom, from, Vec3::Y, 12.0, 1e-7).unwrap();
+        assert_eq!(k.work_counters.geodesics_integrated(), 0, "{spline}");
+        assert!(k.work_counters.geodesics_unrolled() > 0, "{spline}");
+        let slant = 10.0 * root5;
+        for i in 0..=48 {
+            let run = 12.0 * f64::from(i) / 48.0;
+            let r = det::hypot(slant, run) / root5;
+            let th = det::atan(run / slant) * root5;
+            let want = Vec3::new(r * det::cos(th), r * det::sin(th), 30.0 - 2.0 * r);
+            let p = g.curve.evaluate_point(&k, run).unwrap();
+            assert!(
+                p.distance(want) <= 1e-6,
+                "{spline} {run}: {p:?} vs {want:?}"
+            );
+        }
+    }
+}
+
+/// The unrolled ends against the marched ones, on the same cone and cylinder: one shot each way
+/// round from the same point, the chart taken away for the second. They agree to the settling, the
+/// carried tangent too; also a length that stops at the box, across its top and at its side.
+#[test]
+fn an_unrolled_geodesic_is_the_marched_one() {
+    let k = Kernel::default();
+    for (s, dom) in [cone(&k, 150.0, 20.0, false), cone(&k, 150.0, 20.0, true), {
+        let mut k = Kernel::default();
+        wall(&mut k)
+    }] {
+        let mid = dom.mid();
+        let start = s.evaluate_point(&k, mid).unwrap();
+        let mut shoot = Shoot::new(&k, &s, &dom, None, 1.0, Side::Left, 1e-7).unwrap();
+        let d = shoot.derivs(mid, (0.0, 0.0)).unwrap();
+        let (eu, ev) = (d.su.unitize().unwrap(), d.sv.unitize().unwrap());
+        let chart = shoot.unrolled.take().unwrap();
+        let from = chart.start(start).unwrap();
+        for i in 0..12 {
+            // (kept off the circle by 5 degrees: round the whole cylinder it never leaves)
+            let turn = (5.0 + 30.0 * f64::from(i)).to_radians();
+            let w = eu * det::cos(turn) + ev * det::sin(turn);
+            let (a, b) = Shoot::parameter_direction(&d, w).unwrap();
+            for length in [2.0, 100.0] {
+                let marched = shoot
+                    .integrate_over([mid.x, mid.y, a, b], 512, length)
+                    .unwrap();
+                let there = shoot
+                    .derivs(marched.0, (-(marched.1).0, -(marched.1).1))
+                    .unwrap();
+                let along = there.su * (marched.1).0 + there.sv * (marched.1).1;
+                let (end, ran) = shoot
+                    .unrolled_to_side(&chart, &from, w, length)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(ran.is_some(), marched.2.is_some(), "{i} {length}");
+                if let (Some(x), Some(y)) = (ran, marched.2) {
+                    assert!((x - y).abs() <= 1e-6, "{i}: {x} vs {y}");
+                }
+                assert!(end.p.distance(there.p) <= 1e-6, "{i} {length}: {end:?}");
+                assert!(end.along.distance(along) <= 1e-6, "{i} {length}: {end:?}");
+                let n = there.su.cross(there.sv).unitize().unwrap();
+                assert!(end.normal.distance(n) <= 1e-6, "{i} {length}: {end:?}");
+            }
+        }
+    }
+}
+
+/// Straight up a cone whose box runs to a hundredth of its apex, a geodesic asked past it stops at
+/// the box's top. One that would pass the apex, or a surface that is no plane, cylinder or cone, is
+/// not answered in closed form.
+#[test]
+fn an_apex_or_another_surface_is_left_to_the_march() {
+    let k = Kernel::default();
+    let (s, dom) = cone(&k, 180.0, 29.99, false);
+    let shoot = Shoot::new(&k, &s, &dom, None, 1.0, Side::Left, 1e-3).unwrap();
+    let chart = shoot.unrolled.as_ref().unwrap();
+    let from = chart.start(Vec3::new(0.0, 10.0, 10.0)).unwrap();
+    let up = Vec3::new(0.0, -0.5, 1.0);
+    let hyp = 0.5 * 5.0_f64.sqrt();
+    let (run, _) = chart.exit(&from, up).unwrap();
+    assert!((run - 19.99 * hyp).abs() <= 1e-9, "{run}");
+    assert!(chart.end(&from, up, 20.0 * hyp).is_none());
+    assert!(chart.end(&from, up, 19.0 * hyp).is_some());
+    let mut k = Kernel::default();
+    let b = create_sphere(&mut k, Point3::ZERO, 10.0).unwrap();
+    let (s, dom) = face_of(&b, |_, _| true);
+    let shoot = Shoot::new(&k, &s, &dom, None, 1.0, Side::Left, 1e-7).unwrap();
+    assert!(shoot.unrolled.is_none());
+}
+
 /// Directions the same or opposite have no short way round; a radius or tolerance that is not
 /// positive is refused.
 #[test]
