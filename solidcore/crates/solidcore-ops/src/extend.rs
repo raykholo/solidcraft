@@ -566,6 +566,7 @@ fn one_face(
     let holed = face_p2::loops(b, f, false, None)?.len() != 1;
     let dom = face_p2::uv_domain(b, f)?;
     if !surf.reaches_past_trims() {
+        eprintln!("PROBE one face: face box {dom:?} holed {holed} distance {distance}");
         // a face that is its surface's whole box, the edge all of one side of it, grows its
         // surface past that side where one parameter means one distance all along it (or the
         // middle is asked); one trimmed within its surface (or with holes) grows its trim
@@ -610,6 +611,7 @@ fn one_face(
                         Ok(Err(_)) | Err(_) => {}
                     }
                 }
+                eprintln!("PROBE one face: the long way (after 'grown to Some', the sheet was not built)");
                 return Ok(curved_trim_grown(k, b, f, picked, how, distance, true)?.map(plain));
             }
             Err(e) => return Ok(Err(e)),
@@ -957,6 +959,7 @@ fn trimmed_rectangle(
     let Some(rect) = surf.trims_on_own_box(k, &trims)? else {
         return Ok(None);
     };
+    eprintln!("PROBE box: trims {trims:?} on the surface {rect:?} tolerance {}", b.tolerance());
     let natural = surf.natural_uv_domain_with_nurb(k)?;
     let held = |rect: &Extent2d, side: BoxSide| {
         on_edges(k, b, surf, rect, side, edges, b.tolerance())
@@ -976,6 +979,7 @@ fn trimmed_rectangle(
     }
     let mut put = rect;
     for side in BoxSide::ALL {
+        eprintln!("PROBE box: {side:?} of {put:?} on an edge {:?}", held(&put, side));
         if held(&put, side)? {
             continue;
         }
@@ -987,6 +991,7 @@ fn trimmed_rectangle(
             return Ok(Some(rect));
         };
         put = moved;
+        eprintln!("PROBE box: {side:?} put on the edge at {on:?}: {put:?}");
     }
     // (a side beside the one moved is told on the surface's end only now: it ended where no edge
     // does)
@@ -1037,10 +1042,15 @@ fn grown_from_a_cut(
     let Some(rect) = trimmed_rectangle(k, b, f, surf, &edges)? else {
         return Ok(None);
     };
+    eprintln!(
+        "PROBE short way: rectangle {rect:?} grown side {:?}",
+        grown_side(k, b, surf, &rect, &edges, picked, b.tolerance())
+    );
     let Ok(side) = grown_side(k, b, surf, &rect, &edges, picked, b.tolerance())? else {
         return Ok(None);
     };
     let grown = surf.grown_from_inside(k, &rect, side, distance, as_a_geodesic(b))?;
+    eprintln!("PROBE short way: grown to {:?}", grown.as_ref().map(|g| g.rect));
     Ok(grown.map(|grown| (side, rect, grown)))
 }
 

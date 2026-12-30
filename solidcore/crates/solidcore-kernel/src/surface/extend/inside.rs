@@ -171,6 +171,7 @@ impl Surface {
             return Ok(None);
         }
         let exact = self.distance_is_uniform(k, side, Continuity::Natural)?;
+        eprintln!("PROBE inside: exact {exact} within {within} off square {:?}", self.off_square_from(k, rect, side));
         let off = if exact {
             0.0
         } else {
@@ -183,6 +184,7 @@ impl Surface {
         let Some(left) = answered(self.length_across_side(k, rect, side, REL))? else {
             return Ok(None);
         };
+        eprintln!("PROBE inside: left {left:?} near {near}");
         if !left.converged {
             return Ok(None);
         }
@@ -200,6 +202,7 @@ impl Surface {
         };
         if distance < left.lower {
             let to = self.parameter_from(k, rect, side, distance, 0.5 * near)?;
+            eprintln!("PROBE inside: new parameter {to:?}");
             return Ok(to.and_then(|to| {
                 let end = Extent2d::from_bounds(to, to, to, to);
                 on_this(side.extended_box(rect, &end))

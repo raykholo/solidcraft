@@ -239,6 +239,14 @@ impl Unrolled {
         periods: (f64, f64),
         settle: f64,
     ) -> Result<Option<Self>> {
+        if matches!(surface.kind(), SurfaceKind::BSpline(_)) {
+            eprintln!(
+                "PROBE unrolled read: box {domain:?} periods {periods:?} (exact, support) {:?} cone form {:?} carried {:?}",
+                analytic_of(k, surface, 0.0).map(|r| r.map(|r| (r.exact, r.support.is_some()))),
+                ConeForm::read(k, surface).map(|r| r.is_some()),
+                carried_on(k, surface).map(|r| r.is_some()),
+            );
+        }
         let implicit = match surface.kind() {
             SurfaceKind::Plane(_) | SurfaceKind::Cone(_) => match AnalyticSupport::of(surface) {
                 Some(support) => support.implicit(),
@@ -284,6 +292,9 @@ impl Unrolled {
             _ => return Ok(None),
         };
         let facing = normal.dot(shape_normal);
+        if matches!(surface.kind(), SurfaceKind::BSpline(_)) {
+            eprintln!("PROBE unrolled facing: {facing} (needs 1 either way) settle {settle}");
+        }
         // (the surface's normal is the shape's, either way: anything else was misread)
         #[allow(clippy::neg_cmp_op_on_partial_ord)] // refuses NaN too
         if !(facing.abs() >= 1.0 - LEAN) {
@@ -491,6 +502,9 @@ impl Round {
         let y = axis.cross(x);
         // which parameter runs round, the other along the ruling
         let share = |t: Vec3| t.dot(y).abs() / t.length();
+        if matches!(s.kind(), SurfaceKind::BSpline(_)) {
+            eprintln!("PROBE unrolled round: share u {} share v {} (needs 1 and 0) {implicit:?}", share(su), share(sv));
+        }
         let round_u = if share(su) >= 1.0 - LEAN && share(sv) <= LEAN {
             true
         } else if share(sv) >= 1.0 - LEAN && share(su) <= LEAN {
@@ -540,6 +554,9 @@ impl Round {
         // the box may end at the apex, but not run over it
         let [r0, r1, r_mid] = [heights[0], heights[1], h_mid].map(|h| made.radius_at(h));
         let least = -1e-9 * (r0.abs() + r1.abs());
+        if matches!(s.kind(), SurfaceKind::BSpline(_)) {
+            eprintln!("PROBE unrolled round: radii {r0} {r1} middle {r_mid} heights {heights:?} ruling period {ruling_period}");
+        }
         #[allow(clippy::neg_cmp_op_on_partial_ord)] // refuses NaN too
         if !(r_mid > 0.0 && r0 >= least && r1 >= least && heights[0] < heights[1]) {
             return Ok(None);
@@ -578,6 +595,9 @@ impl Round {
                     // (all one way round, and never so far that the way is not told; a box
                     // whose middle is a rounding off a knot starts with a step of no way)
                     let back = step * sum < 0.0 && step.abs().min(sum.abs()) > STILL;
+                    if step.abs() > LONGEST_STEP || step * sum < 0.0 {
+                        eprintln!("PROBE unrolled round: step {step} against {sum} at {at} back {back}");
+                    }
                     if step.abs() > LONGEST_STEP || back {
                         return Ok(None);
                     }
@@ -591,6 +611,9 @@ impl Round {
         let angles = [ends[0].min(ends[1]), ends[0].max(ends[1])];
         // both ways from the middle, and short of the full turn, so that a point has one angle
         let told = angles[0] < 0.0 && angles[1] > 0.0 && angles[1] - angles[0] <= 2.0 * PI - 1e-6;
+        if matches!(s.kind(), SurfaceKind::BSpline(_)) {
+            eprintln!("PROBE unrolled round: angles {angles:?} told {told}");
+        }
         made.angles = Some(angles);
         Ok(told.then_some(made))
     }
