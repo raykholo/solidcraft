@@ -1,0 +1,69 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 4}
+{"method": "ui.click", "params": {"x": 1245, "y": 576}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Square hole", "new_tab": true}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [-30, -30, 0], "length": 60, "width": 60, "height": 20, "operation": "new", "body_name": "B"}}}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [-12, -12, 0], "length": 24, "width": 24, "height": 20, "operation": "cut", "targets": ["B"]}}}
+{"method": "engine.execute", "params": {"command": "solid.chamfer", "params": {"edges": [[12, 0, 20], [-12, 0, 20], [0, 12, 20], [0, -12, 20]], "distance": 5}}}
+{"method": "engine.execute", "params": {"command": "solid.fillet", "params": {"edges": [[14.5, 14.5, 17.5]], "radius": 2}}}
+{"method": "engine.execute", "params": {"command": "solid.fillet", "params": {"edges": [[12, 12, 8]], "radius": 2}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43759-hole-1-home.png"}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.camera", "params": {"target": [12, 12, 13], "yaw": 0.785, "pitch": 0.75, "distance": 60}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43759-hole-2-near-a.png"}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.camera", "params": {"target": [12, 12, 13], "yaw": -0.785, "pitch": 0.75, "distance": 60}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43759-hole-2-near-b.png"}}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Square funnel", "new_tab": true}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [-30, -30, 0], "length": 60, "width": 60, "height": 48, "operation": "new", "body_name": "B"}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": {"origin": [0, 0, 48], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[20, 20], [-20, 20], [-20, -20], [20, -20]], "closed": true}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": {"origin": [0, 0, 16], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[12, 12], [-12, 12], [-12, -12], [12, -12]], "closed": true}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "solid.loft", "params": {"sections": [{"sketch": "Sketch1"}, {"sketch": "Sketch2"}], "operation": "cut", "targets": ["B"]}}}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [-12, -12, 0], "length": 24, "width": 24, "height": 16, "operation": "cut", "targets": ["B"]}}}
+{"method": "engine.execute", "params": {"command": "browser.visibility", "params": {"visible": false, "items": ["Sketch1", "Sketch2"]}}}
+{"method": "engine.execute", "params": {"command": "solid.fillet", "params": {"edges": [[16, 16, 32]], "radius": 3}}}
+{"method": "engine.execute", "params": {"command": "solid.fillet", "params": {"edges": [[12, 12, 8]], "radius": 3}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43759-funnel-1-home.png"}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.camera", "params": {"target": [12, 12, 18], "yaw": 0.785, "pitch": 0.75, "distance": 60}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43759-funnel-2-near-a.png"}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.camera", "params": {"target": [12, 12, 18], "yaw": -0.785, "pitch": 0.75, "distance": 60}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43759-funnel-2-near-b.png"}}
