@@ -392,6 +392,7 @@ pub fn find_edge_proved_along(
                             .unwrap_or(query.tolerance)
                             .max(query.tolerance),
                     )? {
+                        eprintln!("EXCLUDE39486 face={face:?} edge={e:?} clear={} crossing=true", k.contact_readings().cylinder_boundaries().are_apart());
                         continue;
                     }
                 }
@@ -510,6 +511,8 @@ pub fn find_edge_proved_along(
             }
         }
         balls = Some(ends);
+        eprintln!("PROXIMITY39486 face={face:?} edge={e:?} clear={} crossing={} seam={seam} tolerance={tol} together={together}",
+            k.contact_readings().cylinder_boundaries().are_apart(), crossing.is_some());
         if together {
             return Ok(Some(ii));
         }

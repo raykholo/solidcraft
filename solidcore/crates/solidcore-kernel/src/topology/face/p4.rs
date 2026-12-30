@@ -1737,6 +1737,7 @@ pub fn find_vertex_sector(
         }
     }
 
+    eprintln!("SECTOR39486 face={f:?} vertex={v:?} uses={test_vu:?} params=({param_at_vertex},{param_ivl_end}) orientation={orientation:?}");
     // low work - no sectors on upward face
     let [first, ..] = test_vu[..] else {
         return Ok(out);
@@ -2046,6 +2047,7 @@ pub fn find_vertex_sector(
             uv_space_okay,
         )?;
 
+        eprintln!("SECTOR39486 face={f:?} vertex={v:?} vu={vu:?} edges=({e1:?},{e_cw:?}) inside={inside_face} problem={my_problem} class={classify_problem:?}");
         // Pass on SectorClassifyCurveOn problem classification status
         if my_problem {
             out.possible_problem = true;
