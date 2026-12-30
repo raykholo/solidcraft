@@ -1371,6 +1371,21 @@ impl PathCorner {
     }
 }
 
+/// `spans`, which follow each other, as the one line they are drawn along; `None` where one of them
+/// is no line, leaves that line or runs back on it.
+#[must_use]
+pub fn one_line(spans: &[PathSpan]) -> Option<PathSpan> {
+    let (a, b) = (spans.first()?.start(), spans.last()?.end());
+    let along = (b - a).normalized()?;
+    let on_it = |span: &PathSpan| match *span {
+        PathSpan::Line { a: from, b: to } => {
+            along.cross(to - a).len() <= NO_LENGTH && along.dot(to - from) > 0.0
+        }
+        _ => false,
+    };
+    spans.iter().all(on_it).then_some(PathSpan::Line { a, b })
+}
+
 /// `span` on the plane of `frame`, whose unit normal is `axis`; `None` where it is no line or arc
 /// in that plane.
 fn on_plane(span: &PathSpan, frame: &Plane, axis: Vec3) -> Option<Seg2> {
@@ -1851,15 +1866,86 @@ mod tests {
         let c = end_of(&short, 0, CornerSide::Before).unwrap();
         assert_eq!(c.adjustments(&reach(20.0, 0.0)).len(), 1);
         assert!(c.adjustments(&reach(21.0, 0.0)).is_empty());
-        // The last run bends on after 30.
+        // The last run bends on after sqrt(2). At the level d its start is (0.5858 d - 10) / sqrt(2)
+        // along it, 1.628 where the cuts end (d = 21.001): on the arc by then. So neither of the two
+        // runs that meet there is cut in another way.
         let first = [line([0.0, 0.0], [40.0, 0.0])];
         let middle = [line([40.0, 0.0], [40.0, 5.0])];
         let bent = [
+            line([40.0, 5.0], [41.0, 6.0]),
+            arc([41.0, 6.0], [31.0, 16.0], 0.5),
+        ];
+        for (kept, side) in [(0, CornerSide::Before), (2, CornerSide::After)] {
+            let c = LostRuns::new(&[&first, &middle, &bent], false, kept, side).unwrap();
+            assert!(c.adjustments(&reach(20.0, 0.0)).is_empty(), "{side:?}");
+        }
+        // One that sets out on an arc has no line to meet the first run on.
+        let round = [arc([40.0, 5.0], [30.0, 15.0], 0.5)];
+        let c = LostRuns::new(&[&first, &middle, &round], false, 0, CornerSide::Before).unwrap();
+        assert!(c.adjustments(&reach(20.0, 0.0)).is_empty());
+    }
+
+    /// The path (0, 0), (40, 0), (40, 5), (70, 35) with its last run going on into an arc after
+    /// 21 sqrt(2), or the first one coming out of an arc at x = 10: the lost run's place is far from
+    /// both, so each end is cut as beside the straight run.
+    #[test]
+    fn a_run_that_bends_further_on_is_met_on_its_line() {
+        let first = [line([0.0, 0.0], [40.0, 0.0])];
+        let middle = [line([40.0, 0.0], [40.0, 5.0])];
+        let last = [line([40.0, 5.0], [70.0, 35.0])];
+        let out_of_arc = [
+            arc([0.0, 10.0], [10.0, 10.0], FRAC_PI_2),
+            line([10.0, 0.0], [40.0, 0.0]),
+        ];
+        let into_arc = [
             line([40.0, 5.0], [61.0, 26.0]),
             arc([61.0, 26.0], [51.0, 36.0], 0.5),
         ];
-        let c = LostRuns::new(&[&first, &middle, &bent], false, 0, CornerSide::Before).unwrap();
-        assert!(c.adjustments(&reach(20.0, 0.0)).is_empty());
+        let one = |runs: [&[PathSpan]; 3], kept: usize, side: CornerSide| {
+            let c = LostRuns::new(&runs, false, kept, side).unwrap();
+            assert!(c.adjustments(&reach(8.0, 0.0)).is_empty(), "{side:?}");
+            let mut got = c.adjustments(&reach(20.0, 0.0));
+            assert_eq!(got.len(), 1, "{side:?}: {got:?}");
+            let (extends, prism) = match got.remove(0) {
+                MitreAdjustment::Remove(prism) => (true, prism),
+                MitreAdjustment::Add(prism) => (false, prism),
+            };
+            let corners: Vec<Vec3> = prism
+                .outline
+                .segs
+                .iter()
+                .map(|s| prism.plane.to_world(s.start()))
+                .collect();
+            (extends, corners)
+        };
+        for (kept, side) in [(0, CornerSide::Before), (2, CornerSide::After)] {
+            let (extends, corners) = one([&first, &middle, &last], kept, side);
+            for runs in [
+                [&first[..], &middle[..], &into_arc[..]],
+                [&out_of_arc[..], &middle[..], &last[..]],
+                [&out_of_arc[..], &middle[..], &into_arc[..]],
+            ] {
+                let (also, found) = one(runs, kept, side);
+                assert_eq!(also, extends, "{side:?}");
+                assert_eq!(found.len(), corners.len(), "{side:?}");
+                for p in &corners {
+                    let near = found.iter().any(|q| q.dist(*p) < 1e-9);
+                    assert!(near, "{side:?}: no {p:?} in {found:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lines_drawn_one_after_another_are_one_line() {
+        let (a, b, c) = ([1.0, 2.0], [4.0, 6.0], [7.0, 10.0]);
+        assert_eq!(one_line(&[line(a, b), line(b, c)]), Some(line(a, c)));
+        assert_eq!(one_line(&[line(a, b)]), Some(line(a, b)));
+        assert_eq!(one_line(&[line(a, b), line(b, [7.0, 10.001])]), None);
+        // Back on itself, or not a line at all.
+        assert_eq!(one_line(&[line(a, c), line(c, b)]), None);
+        assert_eq!(one_line(&[arc(a, b, 1.0)]), None);
+        assert_eq!(one_line(&[]), None);
     }
 
     /// The second run, x = 40 from y = 0 to 5, starts at y = d on the left at the level d, so its

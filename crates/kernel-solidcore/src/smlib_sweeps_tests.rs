@@ -1789,6 +1789,80 @@ fn a_closed_sweep_past_three_lost_runs_is_the_same_wherever_the_path_starts() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The path (0, 0), (40, 0), (40, 5), (70, 35) with its last run going on into an arc of radius 30
+/// that turns 45 degrees to the left or to the right, from both ends. The 5 mm piece is lost at
+/// 8.54 on the left, far from the arc.
+///
+/// The straight part's area is that of
+/// [`a_wide_sweep_meets_the_surviving_runs_after_a_short_offset_run_disappears`]; the arc adds its
+/// sector of the ring between the radii 30 and 30 - w, or 30 + w to the right.
+#[test]
+fn a_wide_sweep_past_a_short_run_meets_a_run_that_bends_further_on() {
+    let (root, height, radius) = (2.0_f64.sqrt(), 10.0, 30.0);
+    let turn = 0.5 * FRAC_PI_2;
+    for width in [8.0, 20.0] {
+        let straight = if width < 5.0 / (2.0 - root) {
+            (45.0 + root * 30.0) * width - (2.0 - root) * width * width
+        } else {
+            12.5 + (35.0 + root * 35.0) * width - (root - 1.0) * width * width
+        };
+        for left in [1.0, -1.0] {
+            // Across the last line to its left, and across the arc's end.
+            let across = Vec2::new(-1.0, 1.0) * (left * radius / root);
+            let center = Vec2::new(70.0, 35.0) + across;
+            let (end, side) = if left > 0.0 {
+                (center + Vec2::new(radius, 0.0), Vec2::new(-1.0, 0.0))
+            } else {
+                (center + Vec2::new(0.0, radius), Vec2::new(0.0, 1.0))
+            };
+            let ring = 0.5 * turn * (radius * radius - (radius - left * width) * (radius - left * width)) * left;
+            let want = (straight + ring) * height;
+            for mirror in [1.0, -1.0] {
+                let at = |q: Vec2| Vec3::new(q.x, mirror * q.y, 0.0);
+                let corners = [[0.0, 0.0], [40.0, 0.0], [40.0, 5.0], [70.0, 35.0]].map(|q| at(q.into()));
+                let angle = mirror * left * turn;
+                let arc = |a: Vec3, angle: f64| crate::PathSeg::Arc { a, center: at(center), axis: Vec3::Z, angle };
+                let mut on: Vec<_> = corners.windows(2).map(|p| crate::PathSeg::Line { a: p[0], b: p[1] }).collect();
+                on.push(arc(corners[3], angle));
+                let mut back = vec![arc(at(end), -angle)];
+                back.extend(corners.windows(2).rev().map(|p| crate::PathSeg::Line { a: p[1], b: p[0] }));
+                let profile = region(Loop2::polygon(&[Vec2::ZERO, Vec2::new(width, 0.0), Vec2::new(width, height), Vec2::new(0.0, height)]));
+                for (way, path, origin, x) in [("on", on, corners[0], Vec3::Y * mirror), ("back", back, at(end), at(side))] {
+                    let row = format!("width {width}, left {left}, mirror {mirror}, {way}");
+                    let b = crate::sweep(&Plane { origin, x, y: Vec3::Z }, &profile, &path).unwrap_or_else(|e| panic!("{row}: {e}"));
+                    let measured = crate::measure_mass(&b).unwrap_or_else(|e| panic!("{row}: {e}"));
+                    close(measured.volume, want, 1e-6, &row);
+                    assert_eq!((b.shell_count(), b.validity()), (1, Vec::<String>::new()), "{row}");
+                }
+            }
+        }
+    }
+}
+
+/// The runs beside a lost one drawn in several lines each, one after another: the body is that of
+/// the path without the points between. The first run ends at x = 26.7 on the left, past its point at
+/// 30, and round the closed path past its start at 36.
+#[test]
+fn a_wide_sweep_past_a_short_run_does_not_depend_on_points_along_the_runs() {
+    let (width, height, level) = (20.0, 5.0, 8.535_534);
+    let outline = [Vec2::ZERO, Vec2::new(width, 0.0), Vec2::new(width, height), Vec2::new(0.0, height)];
+    let open = [[0.0, 0.0], [40.0, 0.0], [40.0, 5.0], [70.0, 35.0]];
+    let of_open = volume_past_lost_runs(&open, false, &[1], &[level], width, |_| height);
+    let round = [[0.0, 0.0], [40.0, 0.0], [40.0, 5.0], [70.0, 35.0], [70.0, 90.0], [0.0, 90.0]];
+    let of_round = volume_past_lost_runs(&round, true, &[1], &[level], width, |_| height);
+    let drawn_open = [[0.0, 0.0], [30.0, 0.0], [40.0, 0.0], [40.0, 5.0], [50.0, 15.0], [70.0, 35.0]].map(Vec2::from);
+    let drawn_round =
+        [[36.0, 0.0], [40.0, 0.0], [40.0, 5.0], [70.0, 35.0], [70.0, 90.0], [0.0, 90.0], [0.0, 0.0], [20.0, 0.0], [36.0, 0.0]].map(Vec2::from);
+    let mut wrong = Vec::new();
+    for mirror in [1.0, -1.0] {
+        for (what, path, want) in [("open", &drawn_open[..], of_open), ("closed", &drawn_round[..], of_round)] {
+            let row = wrong_along(path, mirror, &outline, want);
+            wrong.extend(row.map(|w| format!("{what}, mirror {mirror}: {w}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn a_wide_sweep_meets_the_surviving_runs_after_a_short_offset_run_disappears() {
     // For (0,0)->(L,0)->(L,s)->(L+t,s+t), at width w the offset

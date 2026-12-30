@@ -133,7 +133,7 @@ pub(crate) fn refuse(what: &str) -> KernelError {
 
 mod imp {
     use cad_geom::det::DetMath;
-    use cad_geom::path_corner::{CornerSide, LostRuns, MitreAdjustment, PathCorner, SectionReach};
+    use cad_geom::path_corner::{CornerSide, LostRuns, MitreAdjustment, PathCorner, SectionReach, one_line};
     use std::collections::BTreeSet;
 
     use solidcore_ops::sweep::Curve as SkinCurve;
@@ -1775,6 +1775,31 @@ mod imp {
         })
     }
 
+    /// Whether the profile carried along `route[range]` enters what `lost` changes of the cut at the
+    /// corner where the profile stands on `section` ([`adjusted_mitre_cutter`]), as
+    /// [`segments_overlap_mitre_box`] says of the cut on the plane.
+    fn segments_overlap_adjustments(
+        plane: &Plane,
+        pieces: &[Piece],
+        route: &[crate::PathSeg],
+        range: &std::ops::Range<usize>,
+        lost: Option<&LostRuns>,
+        section: &Plane,
+    ) -> bool {
+        let Some(lost) = lost.filter(|l| l.is_square(section)) else { return false };
+        lost.adjustments(&lost_reach(lost, section, pieces)).into_iter().any(|change| {
+            let (MitreAdjustment::Remove(prism) | MitreAdjustment::Add(prism)) = change;
+            let (mut low, mut high) = (Vec2::new(f64::MAX, f64::MAX), Vec2::new(f64::MIN, f64::MIN));
+            for q in prism.outline.segs.iter().map(Seg2::start) {
+                low = Vec2::new(low.x.min(q.x), low.y.min(q.y));
+                high = Vec2::new(high.x.max(q.x), high.y.max(q.y));
+            }
+            let Plane { origin, x, y } = prism.plane;
+            let around = MitreBox { at: origin, u: x, v: y, n: prism.direction, u0: low.x, u1: high.x, v0: low.y, v1: high.y, depth: prism.height };
+            segments_overlap_mitre_box(plane, pieces, route, range.clone(), &around)
+        })
+    }
+
     /// The path of a closed sweep that starts partway along a straight run, taken from that run's
     /// start instead, with its runs and the profile's plane there: where the profile outruns
     /// neighbouring runs so far that an end of that run comes past the path's start. Its two parts
@@ -2142,7 +2167,10 @@ mod imp {
             }
             let entry_pose = moved_plane(plane, m.dir * -m.lead);
             let cutter = run_mitre_box(&entry_pose, pieces, m);
-            segments_overlap_mitre_box(plane, pieces, route, s..route.len(), &cutter).then_some(s)
+            let rest = s..route.len();
+            (segments_overlap_mitre_box(plane, pieces, route, rest.clone(), &cutter)
+                || segments_overlap_adjustments(plane, pieces, route, &rest, m.lost, &entry_pose))
+            .then_some(s)
         });
         let exit_split = mitres.exit.and_then(|m| {
             let s = m.split;
@@ -2152,7 +2180,10 @@ mod imp {
             let end_affine = carried_along(route, route_len)?;
             let exit_pose = moved_plane(&placed(plane, &end_affine), m.dir * -m.lead);
             let cutter = run_mitre_box(&exit_pose, pieces, m);
-            segments_overlap_mitre_box(plane, pieces, route, 0..s, &cutter).then_some(s)
+            let rest = 0..s;
+            (segments_overlap_mitre_box(plane, pieces, route, rest.clone(), &cutter)
+                || segments_overlap_adjustments(plane, pieces, route, &rest, m.lost, &exit_pose))
+            .then_some(s)
         });
         if !reached.iter().any(|r| *r) && entry_split.is_none() && exit_split.is_none() {
             let (mut brep, motions) = swept(plane, pieces, route, translate)?;
@@ -2479,17 +2510,19 @@ mod imp {
             run_leads(plane, pieces, path, runs, closing, |turn, ahead| mitre_lead(&offsets, reach, turn, ahead))?
         };
         // The runs as the path's shape has them: round a closed path that starts partway along a
-        // run, the last run and the first are one.
+        // run, the last run and the first are one, and a straight run drawn in several lines is one line.
         let mut whole: Vec<Vec<crate::PathSeg>> = runs.iter().map(|r| path.get(r.clone()).unwrap_or_default().to_vec()).collect();
         let joined = closed && closing.is_none() && whole.len() > 1;
         if joined
             && let Some(end) = whole.pop()
             && let Some(first) = whole.first_mut()
         {
-            *first = match (&*end, &**first) {
-                (&[crate::PathSeg::Line { a, .. }], &[crate::PathSeg::Line { b, .. }]) => vec![crate::PathSeg::Line { a, b }],
-                (end, first) => [end, first].concat(),
-            };
+            *first = [end.as_slice(), first.as_slice()].concat();
+        }
+        for run in &mut whole {
+            if let Some(line) = one_line(run) {
+                *run = vec![line];
+            }
         }
         let whole: Vec<&[crate::PathSeg]> = whole.iter().map(Vec::as_slice).collect();
         if joined
