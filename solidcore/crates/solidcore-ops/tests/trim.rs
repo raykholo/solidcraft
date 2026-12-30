@@ -2068,8 +2068,11 @@ impl Dipped {
     }
 }
 
+/// A placement's name and where it takes a point.
+type Place = (&'static str, fn([f64; 3]) -> [f64; 3]);
+
 /// As drawn, mirrored, and turned by the angle whose cosine is 0.6 and moved.
-const PLACES: [(&str, fn([f64; 3]) -> [f64; 3]); 3] = [
+const PLACES: [Place; 3] = [
     ("as drawn", |p| p),
     ("mirrored", |[x, y, z]| [-x, y, z]),
     ("turned", |[x, y, z]| {
