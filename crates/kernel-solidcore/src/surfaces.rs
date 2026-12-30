@@ -4606,7 +4606,7 @@ fn lofted_sheet(
     if ring {
         return flat_ring(named_sheet(r, sources, &matched, all_closed, false)?, &matched, faced);
     }
-    named_sheet(r, sources, &matched, all_closed, faced)
+    lofted.refuse_crossed(named_sheet(r, sources, &matched, all_closed, faced), true)
 }
 
 /// Whether the matched closed sections all lie in one plane, a 3D section's its mean plane.
@@ -4782,7 +4782,7 @@ fn lofted_sheet_space(
             Err(why) => Err(failed(format!("surface loft: the sheet could not be checked for passing through itself: {why}"))),
         };
     }
-    named_sheet(r, sources, &matched, all_closed, faced)
+    lofted.refuse_crossed(named_sheet(r, sources, &matched, all_closed, faced), true)
 }
 
 /// Whether every closed section is flat: a planar one is, a 3D one where it lies within
