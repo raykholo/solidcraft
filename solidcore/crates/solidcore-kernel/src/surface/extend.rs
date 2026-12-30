@@ -297,12 +297,117 @@ impl Surface {
         side: BoxSide,
         how: Continuity,
     ) -> Result<bool> {
-        if how != Continuity::Natural
-            || !matches!(
-                self.kind(),
-                SurfaceKind::BSpline(_) | SurfaceKind::SurfOfExtrusion(_)
-            )
-        {
+        Ok(self.spans_to_its_ends(k, dom, side, how)? && self.distance_is_uniform(k, side, how)?)
+    }
+
+    /// [`Surface::can_extend_rectangular_side`] for the one extension by `distance`, on a
+    /// surface that may be off the exact product by rounding: its extension is no more than
+    /// `within` from what the exact one's would be ([`Surface::extends_uniformly`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Surface::can_extend_rectangular_side`] and [`Surface::extends_uniformly`].
+    pub fn can_extend_rectangular_side_within(
+        &self,
+        k: &Kernel,
+        dom: &Extent2d,
+        side: BoxSide,
+        how: Continuity,
+        distance: f64,
+        within: f64,
+    ) -> Result<bool> {
+        Ok(self.spans_to_its_ends(k, dom, side, how)?
+            && self.extends_uniformly(k, dom, side, how, distance, within)?)
+    }
+
+    /// Whether [`Surface::can_extend_rectangular_side_within`] can hold for some distance, told
+    /// without making an extension: the rectangle spans to the surface's ends, and the surface is
+    /// uniform there or a drawn wall ([`Surface::is_drawn_wall`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Surface::can_extend_rectangular_side`].
+    pub fn may_extend_rectangular_side(
+        &self,
+        k: &Kernel,
+        dom: &Extent2d,
+        side: BoxSide,
+        how: Continuity,
+    ) -> Result<bool> {
+        Ok(self.spans_to_its_ends(k, dom, side, how)?
+            && (self.is_drawn_wall(k)? || self.distance_is_uniform(k, side, how)?))
+    }
+
+    /// Whether the surface's net is polynomial and straight in one direction, as a curve drawn
+    /// in a sketch and extruded is: the nets [`Extended::uniform_within`] reads.
+    ///
+    /// # Errors
+    ///
+    /// Those of reading the surface's B-spline form.
+    fn is_drawn_wall(&self, k: &Kernel) -> Result<bool> {
+        if !self.is_free_or_extruded() {
+            return Ok(false);
+        }
+        let form = crate::blend::fillet_section::station::as_b_spline(k, self)?;
+        Ok(form
+            .as_ref()
+            .and_then(|f| f.gw_nurb())
+            .is_some_and(|net| !net.is_rational() && net.p().min(net.q()) == 1))
+    }
+
+    /// Whether `distance` past side `side` of the face box `dom` is met all along the side by
+    /// one parameter: exactly ([`Surface::distance_is_uniform`]), or, for a drawn wall
+    /// continued naturally whose net was rounded where it was placed, to `within`, read off that
+    /// extension ([`Extended::uniform_within`]). An extension that cannot be made is not.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Surface::distance_is_uniform`] and of reading the extension; a stop asked for
+    /// while the extension is made.
+    pub fn extends_uniformly(
+        &self,
+        k: &Kernel,
+        dom: &Extent2d,
+        side: BoxSide,
+        how: Continuity,
+        distance: f64,
+        within: f64,
+    ) -> Result<bool> {
+        if self.distance_is_uniform(k, side, how)? {
+            return Ok(true);
+        }
+        if how != Continuity::Natural || !self.is_drawn_wall(k)? {
+            return Ok(false);
+        }
+        match self.extended_by_distance(k, dom, side, how, distance) {
+            Ok(Some(made)) => made.uniform_within(k, side, within),
+            Err(e) if e.is_cancelled() => Err(e),
+            // (its refusal is said by whoever makes it for the result)
+            Ok(None) | Err(_) => Ok(false),
+        }
+    }
+
+    /// Whether the surface is a B-spline or an extrusion: the kinds a rectangle on which is
+    /// grown by [`Surface::can_extend_rectangular_side`].
+    #[must_use]
+    pub fn is_free_or_extruded(&self) -> bool {
+        matches!(
+            self.kind(),
+            SurfaceKind::BSpline(_) | SurfaceKind::SurfOfExtrusion(_)
+        )
+    }
+
+    /// Whether the rectangle `dom` lies in the surface's box and reaches both its ends in the
+    /// direction it would grow past `side`: what [`Surface::can_extend_rectangular_side`] asks
+    /// of the rectangle.
+    fn spans_to_its_ends(
+        &self,
+        k: &Kernel,
+        dom: &Extent2d,
+        side: BoxSide,
+        how: Continuity,
+    ) -> Result<bool> {
+        if how != Continuity::Natural || !self.is_free_or_extruded() {
             return Ok(false);
         }
         let n = self.natural_uv_domain_with_nurb(k)?;
@@ -317,7 +422,7 @@ impl Surface {
         } else {
             dom.min().y == n.min().y && dom.max().y == n.max().y
         };
-        Ok(inside && full && self.distance_is_uniform(k, side, how)?)
+        Ok(inside && full)
     }
 }
 
@@ -3023,12 +3128,14 @@ pub fn keeps(net: &Net, out: &Net, side: BoxSide) -> Result<bool> {
 mod analytic;
 mod ball;
 mod blend;
+mod clear;
 pub mod local_iso;
 mod measure;
 mod sides;
 mod uniform;
 mod zone;
 pub use analytic::{ConeForm, TorusForm};
+pub use clear::Behind;
 pub use sides::round_the_axis;
 pub use sides::{AxisRun, ExtendedSides, SideExtension};
 

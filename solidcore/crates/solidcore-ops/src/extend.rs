@@ -60,7 +60,7 @@ use solidcore::query::edge_turn::past_corner;
 pub use solidcore::query::edge_turn::PastCorner;
 /// Why the kernel refuses an extension as too far ([`Error::TooFar`]).
 pub use solidcore::surface::extend::ExtendRefusal;
-use solidcore::surface::extend::{Continuity, Extended};
+use solidcore::surface::extend::{Behind as Passed, Continuity, Extended};
 use solidcore::surface::reach::curves_on_sides;
 use solidcore::surface::side::BoxSide;
 use solidcore::surface::surface::Surface;
@@ -265,6 +265,16 @@ fn refused(e: SolidError) -> Error {
 )]
 fn near(b: &Brep) -> f64 {
     10.0 * b.tolerance().max(1e-9)
+}
+
+/// How far an extension of a drawn wall may be from the exact one and still be taken for it: the
+/// tenth of the body's tolerance a geodesic trim is itself made to.
+#[allow(
+    clippy::float_arithmetic,
+    reason = "a tolerance ops chooses: a tenth of the body's"
+)]
+fn as_a_geodesic(b: &Brep) -> f64 {
+    0.1 * b.tolerance()
 }
 
 /// The side of `surf`'s face box `dom` that `picked` runs along all of, each side not collapsed
@@ -559,7 +569,9 @@ fn one_face(
         // within the surface, the surface continued past its box where the trim needs it
         // (a flat run-off is not the trim grown along the bending surface: it is refused with
         // its own reason, for the caller to build from the edge)
-        let grow = match whole_box_side(k, b, f, &surf, &dom, holed, picked, how)? {
+        let side = whole_box_side(k, b, f, &surf, &dom, holed, picked, how, distance)?;
+        // (`dom` from here on is the rectangle the face fills, which its box may only contain)
+        let (grow, dom) = match side {
             Ok(s) => s,
             Err(e) if trimmed_within(&e) && how == Continuity::Ruled => {
                 return Ok(Err(Error::Unsupported(FLAT_RUN_OFF_OF_A_TRIMMED_EDGE)))
@@ -583,7 +595,9 @@ fn one_face(
             }
             Err(e) => return Ok(Err(e)),
         };
-        if measure != Measure::AllAlong || surf.distance_is_uniform(k, grow, how)? {
+        if measure != Measure::AllAlong
+            || surf.extends_uniformly(k, &dom, grow, how, distance, as_a_geodesic(b))?
+        {
             return Ok(surface_grown(
                 k,
                 b,
@@ -615,7 +629,8 @@ fn one_face(
     // does when it is the surface's whole box (the plane widened); otherwise, or where that is
     // refused, it grows its trim within the surface, the same for every continuation, its holes
     // kept
-    if let Ok(grow) = whole_box_side(k, b, f, &surf, &dom, holed, picked, how)? {
+    let side = whole_box_side(k, b, f, &surf, &dom, holed, picked, how, distance)?;
+    if let Ok((grow, dom)) = side {
         // a distance below the side's resolution is the answer whatever the route: there is no
         // extension that short (the trim's route would only refuse it otherwise)
         if let r @ (Ok(_) | Err(Error::NoEffect)) = surface_grown(
@@ -825,9 +840,13 @@ fn finish_curved_trim(
     trim_finished(k, b, f, Some(picked), made)
 }
 
-/// The side of the rectangle `dom` of face `f` that `picked` runs along all of, without
-/// holes. A subface is accepted only where the kernel proves the same box construction
-/// gives its geodesic trim ([`Surface::can_extend_rectangular_side`]).
+/// The rectangle of its surface's parameters that face `f` (its box `dom`), without holes,
+/// fills, and the side of it that `picked` runs along all of: `dom` itself, or, where the face
+/// was cut since it was made, the smaller one its trims bound ([`trimmed_rectangle`]). A cut
+/// leaves the face the box it had (`dom` may still be the surface's whole box), so the box alone
+/// does not say that the face is no longer a rectangle, nor that it still is one. A rectangle
+/// that is not the surface's whole box is accepted only where the kernel proves the same box
+/// construction gives its geodesic trim ([`Surface::can_extend_rectangular_side_within`]).
 #[allow(clippy::too_many_arguments)] // the face, its cached geometry and the requested continuation
 fn whole_box_side(
     k: &Kernel,
@@ -838,7 +857,8 @@ fn whole_box_side(
     holed: bool,
     picked: EdgeId,
     how: Continuity,
-) -> solidcore::Result<Result<BoxSide>> {
+    distance: f64,
+) -> solidcore::Result<Result<(BoxSide, Extent2d)>> {
     if holed {
         return Ok(Err(Error::Unsupported(HOLED)));
     }
@@ -846,32 +866,165 @@ fn whole_box_side(
     if !edges.contains(&picked) {
         return Ok(Err(Error::Argument));
     }
-    let whole = surf.is_whole_box(k, dom)?;
-    if !whole {
+    // An undecided rectangle within its surface is still the old trimmed-face construction, not
+    // a new refusal from a classification the trimmed route never needed.
+    let within = |rect: &Extent2d, on: f64| -> solidcore::Result<Option<BoxSide>> {
         // Leave every other trimmed construction on its existing route before asking
         // whether its boundary is rectangular (which need not be decidable there).
         let mut eligible = false;
         for side in BoxSide::ALL {
-            if surf.can_extend_rectangular_side(k, dom, side, how)? {
+            if surf.may_extend_rectangular_side(k, rect, side, how)? {
                 eligible = true;
                 break;
             }
         }
         if !eligible {
-            return Ok(Err(Error::Unsupported(NOT_WHOLE_BOX)));
+            return Ok(None);
+        }
+        let Ok(side) = grown_side(k, b, surf, rect, &edges, picked, on)? else {
+            return Ok(None);
+        };
+        let off = as_a_geodesic(b);
+        let grows = surf.can_extend_rectangular_side_within(k, rect, side, how, distance, off)?;
+        Ok(grows.then_some(side))
+    };
+    let refusal = if surf.is_whole_box(k, dom)? {
+        match grown_side(k, b, surf, dom, &edges, picked, near(b))? {
+            Ok(grow) => return Ok(Ok((grow, *dom))),
+            Err(e) => e,
+        }
+    } else {
+        if let Some(grow) = within(dom, near(b))? {
+            return Ok(Ok((grow, *dom)));
+        }
+        Error::Unsupported(NOT_WHOLE_BOX)
+    };
+    let cut = how == Continuity::Natural && surf.is_free_or_extruded() && trimmed_within(&refusal);
+    if cut {
+        if let Some(rect) = trimmed_rectangle(k, b, f, surf, &edges)? {
+            // (its cut edges become the rectangle's sides, so they are held to the body's own
+            // tolerance, not to the ten a side already the surface's own is found within)
+            if rect != *dom {
+                if let Some(grow) = within(&rect, b.tolerance())? {
+                    return Ok(Ok((grow, rect)));
+                }
+            }
         }
     }
-    let grow = match grown_side(k, b, surf, dom, &edges, picked, near(b))? {
-        Ok(grow) => grow,
-        // An undecided rectangle is still the old trimmed-face construction, not a
-        // new refusal from a classification the trimmed route never needed.
-        Err(_) if !whole => return Ok(Err(Error::Unsupported(NOT_WHOLE_BOX))),
-        Err(e) => return Ok(Err(e)),
+    Ok(Err(refusal))
+}
+
+/// The box of face `f`'s trims on its surface, each side put on the surface's own end where the
+/// face's `edges` run along that within the body's tolerance (a trim fitted to an edge there
+/// ends a hair off it): the rectangle the face fills, if it fills one, which [`grown_side`]
+/// decides. `None` where the trims have no certified box ([`face_p1::certified_uv_trim_domain`])
+/// on the surface.
+fn trimmed_rectangle(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    surf: &Surface,
+    edges: &[EdgeId],
+) -> solidcore::Result<Option<Extent2d>> {
+    let trims = match face_p1::certified_uv_trim_domain(k, b, f) {
+        Ok(Some(trims)) => trims,
+        Err(e) if e.is_cancelled() => return Err(e),
+        // no box, no rectangle: the face is grown as a trimmed one, as it was before
+        Ok(None) | Err(_) => return Ok(None),
     };
-    if !whole && !surf.can_extend_rectangular_side(k, dom, grow, how)? {
-        return Ok(Err(Error::Unsupported(NOT_WHOLE_BOX)));
+    let natural = surf.natural_uv_domain_with_nurb(k)?;
+    if trims.are_disjoint(&natural, 0.0) {
+        return Ok(None);
     }
-    Ok(Ok(grow))
+    let mut rect = trims.intersect(&natural)?;
+    for side in BoxSide::ALL {
+        let out = side.extended_box(&rect, &natural);
+        if on_edges(k, b, surf, &out, side, edges, b.tolerance())? {
+            rect = out;
+        }
+    }
+    Ok(Some(rect))
+}
+
+/// What an extension may have run past for good ([`runs_clear`]).
+#[derive(Clone, Copy, Debug)]
+pub enum Behind<'a> {
+    /// All of the plane through `origin` square to `normal` (any length).
+    Plane {
+        /// A point of the plane.
+        origin: [f64; 3],
+        /// Its normal.
+        normal: [f64; 3],
+    },
+    /// A surface over its own box; for a plane, all of it.
+    Surface(&'a crate::split::Tool),
+}
+
+/// Whether the one-face `sheet` continued naturally past record edge `edge` has, `distance` out,
+/// left `target` behind for good: past that end neither it nor any longer extension, up to
+/// `longest`, comes back to `target`, by the kernel's proof on the extension's own polynomials
+/// ([`Extended::runs_clear_of`]), with ten of the body's tolerance to spare. So a target that the
+/// extension by `distance` does not meet, none of those meets either. `false` where that is not
+/// proved, and for a face that grows its trim rather than its surface past a side of its box
+/// (its sides are not the surface's own lines).
+///
+/// # Errors
+/// [`Error::Argument`] for a distance not finite and positive, a `longest` not finite, or an edge past the order's;
+/// the kernel's errors.
+pub fn runs_clear(
+    sheet: &Body,
+    order: &Order,
+    edge: usize,
+    distance: f64,
+    longest: f64,
+    target: Behind<'_>,
+) -> Result<bool> {
+    if !(distance.is_finite() && distance > 0.0 && longest.is_finite()) {
+        return Err(Error::Argument);
+    }
+    let picked = *order.edges.get(edge).ok_or(Error::Argument)?;
+    read_body("extend_runs_clear", sheet, |k, b| {
+        let faces = brep_p1::faces(b, None)?;
+        let &[f] = faces.as_slice() else {
+            return Ok(Ok(false));
+        };
+        let Some(surf) = face_p2::surface(b, f)?.cloned() else {
+            return Ok(Ok(false));
+        };
+        let holed = face_p2::loops(b, f, false, None)?.len() != 1;
+        if surf.reaches_past_trims() {
+            return Ok(Ok(false));
+        }
+        let dom = face_p2::uv_domain(b, f)?;
+        let how = Continuity::Natural;
+        let side = whole_box_side(k, b, f, &surf, &dom, holed, picked, how, distance)?;
+        let Ok((grow, rect)) = side else {
+            return Ok(Ok(false));
+        };
+        let made = match surf.extended_by_distance(k, &rect, grow, how, distance) {
+            Ok(Some(made)) => made,
+            Err(e) if e.is_cancelled() => return Err(e),
+            // no such extension: nothing is proved of longer ones
+            Ok(None) | Err(_) => return Ok(Ok(false)),
+        };
+        let point = |p: [f64; 3]| solidcore::geom::vector3d::Vec3::new(p[0], p[1], p[2]);
+        let clear = match target {
+            Behind::Plane { origin, normal } => {
+                let plane = Passed::Plane {
+                    origin: point(origin),
+                    normal: point(normal),
+                };
+                made.runs_clear_of(k, grow, plane, near(b), longest)?
+            }
+            Behind::Surface(tool) => match crate::split::tool_surface(k, tool) {
+                Ok(s) => made.runs_clear_of(k, grow, Passed::Surface(&s), near(b), longest)?,
+                Err(e) if e.is_cancelled() => return Err(e),
+                Err(_) => false,
+            },
+        };
+        Ok(Ok(clear))
+    })
+    .and_then(|r| r)
 }
 
 /// [`one_face`] by its surface `surf` (the face's box `dom`) extended past side `grow`
@@ -1317,11 +1470,11 @@ fn grows_its_trim(
         return Ok(true);
     }
     let dom = face_p2::uv_domain(b, f)?;
-    if !surf.is_whole_box(k, &dom)? {
-        return Ok(whole_box_side(k, b, f, &surf, &dom, false, picked, how)?.is_err());
-    }
-    let edges = face_p4::edges(b, f, None, false, None)?;
     if surf.reaches_past_trims() {
+        if !surf.is_whole_box(k, &dom)? {
+            return Ok(true);
+        }
+        let edges = face_p4::edges(b, f, None, false, None)?;
         // [`one_face`]: the plane widened past the side its edge is all of, its trim grown where
         // that is refused (the edge no whole side, or the widening itself), not where the
         // distance is below the side's resolution
@@ -1333,12 +1486,11 @@ fn grows_its_trim(
             Err(e) if e != Error::NoEffect
         ));
     }
-    Ok(
-        match grown_side(k, b, &surf, &dom, &edges, picked, near(b))? {
-            Ok(_) => false,
-            Err(e) => trimmed_within(&e),
-        },
-    )
+    let side = whole_box_side(k, b, f, &surf, &dom, false, picked, how, distance)?;
+    Ok(match side {
+        Ok(_) => false,
+        Err(e) => trimmed_within(&e),
+    })
 }
 
 #[cfg(test)]
@@ -1485,10 +1637,11 @@ mod tests {
                             false,
                             picked,
                             Continuity::Natural,
+                            3.0,
                         )
                         .unwrap_or_else(|e| panic!("{row}: route: {e:?}"))
                         .unwrap_or_else(|e| panic!("{row}: rectangle refused: {e:?}")),
-                        BoxSide::UMin,
+                        (BoxSide::UMin, dom),
                         "{row}"
                     );
                     let distance = if cut { 6000.0 } else { 3.0 };
@@ -1544,6 +1697,185 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// The natural cubic through `points`, extruded from z = `low` to `high`, and with
+    /// `floor` extended down past it and cut there: every point put by `place`, read back from its
+    /// record as an application keeps it. A cut leaves a face the box it had, so the face's is the
+    /// support's whole box.
+    fn drawn_wall(
+        points: &[[f64; 2]],
+        [low, high]: [f64; 2],
+        floor: Option<f64>,
+        place: &dyn Fn(Vec3) -> Vec3,
+    ) -> (Body, Order) {
+        use solidcore::curve::fit_projection::fit_beziers;
+        use solidcore::math::Vec2;
+        use solidcore::nurbs::b_spline_surface::BSplineSurface;
+        use solidcore::nurbs::math::{CPoint, NOW};
+        use solidcore::nurbs::srf_basic::Surface as Net;
+
+        let points: Vec<Vec2> = points.iter().map(|&[x, y]| Vec2::new(x, y)).collect();
+        let spans = fit_beziers(&points, false).unwrap();
+        let at = |p: &Vec2, z: f64| {
+            let p = place(Vec3::new(p.x, p.y, z));
+            CPoint::new(p.x, p.y, p.z, NOW)
+        };
+        let rows = spans
+            .iter()
+            .enumerate()
+            .flat_map(|(i, span)| span.iter().skip(usize::from(i != 0)))
+            .map(|p| vec![at(p, low), at(p, high)])
+            .collect();
+        let mut knots = vec![0.0; 4];
+        for i in 1..=spans.len() {
+            knots.extend([i as f64; 3]);
+        }
+        knots.push(spans.len() as f64);
+        let net = Net::new(rows, 3, 1, knots, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+        let mut k = Kernel::default();
+        let mut surface = Surface::from(BSplineSurface::from_gw_nurb(&net));
+        let mut dom = surface.natural_uv_domain_with_nurb(&k).unwrap();
+        if let Some(floor) = floor {
+            surface = surface
+                .extended_by_distance(
+                    &k,
+                    &dom,
+                    BoxSide::VMin,
+                    Continuity::Natural,
+                    low - floor + 2.0,
+                )
+                .unwrap()
+                .unwrap()
+                .surface;
+            // the parameter is linear along a ruling, 0 at `low` and 1 at `high`
+            let v = (floor - low) / (high - low);
+            dom = Extent2d::from_bounds(dom.min().x, v, dom.max().x, dom.max().y);
+        }
+        let whole = surface.natural_uv_domain_with_nurb(&k).unwrap();
+        let (b, _) = sheet_on_box(&mut k, surface, &dom, 1e-6).unwrap();
+        let (mut record, _) = Body::new(b).to_record().unwrap();
+        record.faces[0].domain = [
+            [whole.min().x, whole.max().x],
+            [whole.min().y, whole.max().y],
+        ];
+        Body::from_record(&record, true).unwrap()
+    }
+
+    /// #43241: two natural cubic walls, z = 4 to 26, each extended to the floor z = 0 and cut
+    /// there. The cut leaves the face the box of the uncut one, so the face looked trimmed within
+    /// its surface and each extension shot geodesics from its side: tens of thousands, more the
+    /// longer it was. It is a rectangle of rulings still: a side of it moved by `d` adds 26 `d` to
+    /// its area, and no geodesic is shot, at any length. As drawn; mirrored; and with the sketch
+    /// tilted 3-4-5 about x, which rounds every point, so that the rulings are parallel, and the
+    /// drawn curves square to them, only to a few ulps.
+    #[test]
+    fn a_wall_cut_at_the_floor_is_extended_without_a_geodesic_at_any_length() {
+        type Place = fn(Vec3) -> Vec3;
+        let places: [(&str, Place); 3] = [
+            ("as drawn", |p| p),
+            ("mirrored", |p| Vec3::new(-p.x, p.y, p.z)),
+            ("tilted", |p| {
+                Vec3::new(p.x, 0.6 * p.y - 0.8 * p.z, 0.8 * p.y + 0.6 * p.z)
+            }),
+        ];
+        let walls = [
+            [[6.0, 2.0], [22.0, 7.0], [46.0, 3.0]],
+            [[2.0, 6.0], [7.0, 22.0], [3.0, 46.0]],
+        ];
+        for (name, place) in places {
+            for points in &walls {
+                let (wall, order) = drawn_wall(points, [4.0, 26.0], Some(0.0), &place);
+                let before = wall.area(1e-8).unwrap();
+                for [x, y] in [points[0], points[2]] {
+                    let p = place(Vec3::new(x, y, 13.0));
+                    let side = edge_at(&wall, &order, [p.x, p.y, p.z]);
+                    for measure in [Measure::ToTarget, Measure::AllAlong] {
+                        for distance in [50.0, 3000.0] {
+                            let row = format!("{name}, {points:?}, {x}, {measure:?}, {distance}");
+                            let extend = || {
+                                extend_sheet_measured(
+                                    &wall,
+                                    &order,
+                                    side,
+                                    distance,
+                                    Continuation::Natural,
+                                    measure,
+                                )
+                            };
+                            let (made, shot) = session::counted(
+                                |c| c.geodesics_integrated() + c.geodesics_unrolled(),
+                                extend,
+                            );
+                            let (grown, note) = made.unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                            assert_eq!(shot, 0, "{row}");
+                            assert!(note.is_none(), "{row}: {note:?}");
+                            let added = grown.area(1e-8).unwrap() - before;
+                            let want = 26.0 * distance;
+                            assert!(
+                                (added - want).abs() < 1e-7 * want,
+                                "{row}: {added}, {want}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// #43241: an extension that has passed a target for good is told, and one that has not is
+    /// never. The wall through (0, 0), (10, 4), (20, 0) is x = 10 t, y = 6 t - 2 t^3 on its first
+    /// span, so before its start it falls to y = -4 at t = -1 and then climbs without end, x
+    /// falling evenly. Extended by 8 its end is about (-7, -3.5): nothing is behind it. The integral
+    /// of the speed, (100 + 36 (t^2 - 1)^2)^(1/2), is 57.9 to t = -3 by Simpson's rule, so by 60 it
+    /// ends just past there, at about (-30.4, 38): higher than y = 30 and climbing, so a strip that
+    /// ends there is behind it, and so is the plane y = -10. One that reaches y = 200, farther out,
+    /// is not, nor is the plane y = 150 ahead of it, which it does meet.
+    #[test]
+    fn a_wall_that_has_climbed_past_a_target_runs_clear_of_it() {
+        type Place = fn(Vec3) -> Vec3;
+        let places: [Place; 3] = [
+            |p| p,
+            |p| Vec3::new(-p.x, p.y, p.z),
+            |p| Vec3::new(-p.y, p.x, p.z),
+        ];
+        for (turn, place) in places.into_iter().enumerate() {
+            let points = [[0.0, 0.0], [10.0, 4.0], [20.0, 0.0]];
+            let (wall, order) = drawn_wall(&points, [0.0, 10.0], None, &place);
+            let p = place(Vec3::new(0.0, 0.0, 5.0));
+            let side = edge_at(&wall, &order, [p.x, p.y, p.z]);
+            let array = |p: Vec3| [p.x, p.y, p.z];
+            let strip = |x: f64, [from, to]: [f64; 2]| crate::split::Tool {
+                surface: solidcore_record::brep::Surface::Spline {
+                    u_knots: vec![0.0, 0.0, 1.0, 1.0],
+                    v_knots: vec![0.0, 0.0, 1.0, 1.0],
+                    points: [from, to]
+                        .iter()
+                        .map(|&y| {
+                            [0.0, 10.0]
+                                .iter()
+                                .map(|&z| array(place(Vec3::new(x, y, z))))
+                                .collect()
+                        })
+                        .collect(),
+                },
+                domain: [[0.0, 1.0]; 2],
+            };
+            let plane = |y: f64| Behind::Plane {
+                origin: array(place(Vec3::new(0.0, y, 0.0))),
+                normal: array(place(Vec3::Y)),
+            };
+            let clear = |distance: f64, target: Behind<'_>| {
+                runs_clear(&wall, &order, side, distance, 1000.0, target).unwrap()
+            };
+            let beside = strip(-14.0, [5.0, 30.0]);
+            assert!(!clear(8.0, Behind::Surface(&beside)), "{turn}");
+            assert!(clear(60.0, Behind::Surface(&beside)), "{turn}");
+            let tall = strip(-60.0, [5.0, 200.0]);
+            assert!(!clear(60.0, Behind::Surface(&tall)), "{turn}");
+            assert!(clear(60.0, plane(-10.0)), "{turn}");
+            assert!(!clear(60.0, plane(150.0)), "{turn}");
         }
     }
 
