@@ -1476,9 +1476,9 @@ impl ClosedLedges {
 
 /// Not upstream (tangency-labs/solidcraft#43318): whether an inset ends an edge at the touch
 /// between the two places where a dip within the tolerance crosses a neighbour's offset, where the
-/// solve gave those as two single points, and whether it ended any so. The solve gives a line's two
-/// crossings as one where they are closer together than a ten-thousandth of the line's length and
-/// of the surface's parameter range, and a curve's as two. A corner of the part made from the one can
+/// solve gave those as two single points, and whether it ended any so. The solve gives an edge's two
+/// crossings, a line's or a curve's, as one where they are closer together than a ten-thousandth of
+/// the edge's parameter range and of the surface's. A corner of the part made from the one can
 /// stand at a crossing, off the touch, so the edges of that corner can end apart and nothing is
 /// left of the edge between them.
 /// Only a shell asks for the other way, with no edge ended so: one that was refused as an edge
