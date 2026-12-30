@@ -197,7 +197,9 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
         };
         let first = match along {
             // (equal distances: either face is the first)
-            None => solidcore::topology::edge::faces(b, e, None)?.first().copied(),
+            None => solidcore::topology::edge::faces(b, e, None)?
+                .first()
+                .copied(),
             Some(along) => first_faces(k, b, order.as_ref(), &[e], along)?
                 .and_then(|faces| faces.first().copied()),
         };
