@@ -37,8 +37,14 @@ const AT_END: f64 = 1e-6;
 /// control points.
 const SMOOTH: f64 = 1e-9;
 
-/// The most pieces of a curve that [`keeps_clear`] looks at.
-const LOOKS: usize = 8192;
+/// The most work [`keeps_clear`] does before it gives up, in comparisons of two boxes.
+const WORK: usize = 100_000_000;
+
+/// The work of measuring how far a point is from a piece, in comparisons of two boxes.
+const MEASURE: usize = 500;
+
+/// The most curves at one point that [`part_clearly`] compares with each other.
+const MOST_AT_POINT: usize = 64;
 
 /// The curves, by their places in `ends`, that have both ends in common, whichever way each
 /// runs. Only equal coordinates count. Curves that share their ends with no other are left out.
@@ -251,50 +257,77 @@ fn least(values: impl Iterator<Item = f64>) -> f64 {
     values.fold(f64::INFINITY, f64::min)
 }
 
-/// Whether `seg` keeps clear of `curve`, given by its pieces in order, and of every curve that
-/// lies beside it within `tol` ([`side_beside`]): twice `tol` away, or less only near an end of
-/// `curve`, which it may pass through or end at if it leaves it at a clear angle.
+/// Whether each of `segments` keeps clear of `curve`, given by its pieces in order, and of every curve
+/// that lies beside it within `tol` ([`side_beside`]): twice `tol` away, or less only near an end
+/// of `curve`, which it may pass through or end at if it leaves it at a clear angle. Not where that
+/// takes too long to tell.
 ///
-/// No point of a piece of `seg` is further from its middle than the piece is long, so what holds
-/// at the middle with that much to spare holds for the piece. Otherwise it is halved.
+/// No point of a part of a segment is further from its middle than the part is long, so what holds
+/// at the middle with that much to spare holds for the part. Otherwise it is halved. Only the
+/// pieces of `curve` with a box that near the part are measured.
 #[must_use]
-pub fn keeps_clear(seg: &Seg2, curve: &[Seg2], tol: f64) -> bool {
+pub fn keeps_clear<'a>(
+    segments: impl IntoIterator<Item = &'a Seg2>,
+    curve: &[Seg2],
+    tol: f64,
+) -> bool {
     let (Some(first), Some(last)) = (curve.first(), curve.last()) else {
         return true;
     };
     let ends = [first.start(), last.end()];
     let margin = 2.0 * tol;
-    let near = curve
+    let pieces: Vec<(Aabb2, &Seg2)> = curve
         .iter()
-        .fold(Aabb2::EMPTY, |b, s| b.union(&s.bounds()))
-        .inflated(margin);
-    let mut open = vec![*seg];
-    for _ in 0..LOOKS {
-        let Some(part) = open.pop() else { return true };
-        if !part.bounds().meets(&near) {
+        .map(|s| (s.bounds().inflated(margin), s))
+        .collect();
+    let around = pieces
+        .iter()
+        .fold(Aabb2::EMPTY, |all, (own, _)| all.union(own));
+    let mut work = WORK;
+    for seg in segments {
+        if !seg.bounds().meets(&around) {
             continue;
         }
-        let (p, reach) = (part.mid(), part.length());
-        let end = least(ends.iter().map(|e| e.dist(p)));
-        if end + reach <= AT_END {
-            continue;
+        let mut open = vec![(*seg, pieces.clone())];
+        while let Some((part, mut near)) = open.pop() {
+            let compared = near.len();
+            let own = part.bounds();
+            near.retain(|(piece, _)| piece.meets(&own));
+            let spent = near
+                .len()
+                .saturating_mul(MEASURE)
+                .saturating_add(compared)
+                .saturating_add(1);
+            let Some(left) = work.checked_sub(spent) else {
+                return false;
+            };
+            work = left;
+            if near.is_empty() {
+                continue;
+            }
+            let (p, reach) = (part.mid(), part.length());
+            let end = least(ends.iter().map(|e| e.dist(p)));
+            if end + reach <= AT_END {
+                continue;
+            }
+            let off = least(near.iter().map(|(_, s)| s.distance_to(p)));
+            if off - reach > margin.min(LEAVES * (end + reach)) {
+                continue;
+            }
+            if off <= margin.min(LEAVES * end) && end > AT_END {
+                return false;
+            }
+            let (a, b) = part.split_half();
+            open.push((b, near.clone()));
+            open.push((a, near));
         }
-        let off = least(curve.iter().map(|s| s.distance_to(p)));
-        if off - reach > margin.min(LEAVES * (end + reach)) {
-            continue;
-        }
-        if off <= margin.min(LEAVES * end) && end > AT_END {
-            return false;
-        }
-        let (a, b) = part.split_half();
-        open.push(b);
-        open.push(a);
     }
-    open.is_empty()
+    true
 }
 
 /// Whether the `curves` that end at `p`, or within twice `tol` of it, keep clear of each other
-/// ([`keeps_clear`]). Two that don't are one side drawn twice.
+/// ([`keeps_clear`]). Two that don't are one side drawn twice. Not where more than a few dozen end
+/// there.
 #[must_use]
 pub fn part_clearly(p: Vec2, curves: &[&[Seg2]], tol: f64) -> bool {
     let at = |q: Option<Vec2>| q.is_some_and(|q| q.dist(p) <= 2.0 * tol);
@@ -303,12 +336,13 @@ pub fn part_clearly(p: Vec2, curves: &[&[Seg2]], tol: f64) -> bool {
         .copied()
         .filter(|c| at(c.first().map(Seg2::start)) || at(c.last().map(Seg2::end)))
         .collect();
-    there.iter().enumerate().all(|(i, a)| {
-        there
-            .iter()
-            .skip(i + 1)
-            .all(|b| a.iter().all(|s| keeps_clear(s, b, tol)))
-    })
+    there.len() <= MOST_AT_POINT
+        && there.iter().enumerate().all(|(i, a)| {
+            there
+                .iter()
+                .skip(i + 1)
+                .all(|b| keeps_clear(a.iter(), b, tol))
+        })
 }
 
 #[cfg(test)]
@@ -405,7 +439,7 @@ mod tests {
     #[test]
     fn a_curve_keeps_clear_when_it_only_meets_an_end_at_an_angle() {
         let curve = over(2.0, 0.1);
-        let clear = |l: Seg2| keeps_clear(&l, &curve, 0.005);
+        let clear = |l: Seg2| keeps_clear(&[l], &curve, 0.005);
         // The sides of a rectangle through its ends, and one that is away from it.
         assert!(clear(line(0.0, -20.0, 0.0, 30.0)));
         assert!(clear(line(30.0, 0.0, 30.0, 30.0)));
@@ -415,6 +449,23 @@ mod tests {
         assert!(!clear(line(10.0, 20.0, 10.0, 2.0)));
         assert!(!clear(line(10.0, 20.0, 10.0, 2.001)));
         assert!(over(2.001, 0.1).iter().any(|s| !clear(*s)));
+    }
+
+    /// A curve of 2000 pieces up y = x and as many segments 1 mm above it: each is near the box of a
+    /// few pieces only, so all of them are told apart within the budget. A segment 0.009 above the
+    /// middle of the curve is 0.0064 from it, nearer than twice 0.005.
+    #[test]
+    fn many_segments_keep_clear_of_a_curve_of_many_pieces() {
+        let up = |k: i32, by: f64| {
+            let (from, to) = (f64::from(k), f64::from(k + 1));
+            line(from, from + by, to, to + by)
+        };
+        let curve: Vec<Seg2> = (0..2000).map(|k| up(k, 0.0)).collect();
+        let mut above: Vec<Seg2> = (0..2000).map(|k| up(k, 1.0)).collect();
+        assert!(keeps_clear(&above, &curve, 0.005));
+        above.push(up(1000, 0.009));
+        assert!(!keeps_clear(&above, &curve, 0.005));
+        assert!(keeps_clear(&above, &[], 0.005));
     }
 
     #[test]

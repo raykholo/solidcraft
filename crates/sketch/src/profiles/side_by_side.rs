@@ -116,7 +116,7 @@ impl Sheaf {
         let Some(one) = self.strands.first() else { return false };
         let ours = |ci: usize| self.strands.iter().any(|s| s.curve == ci);
         let others: Vec<&[Seg2]> = drawn.iter().filter(|(ci, _)| !ours(*ci)).map(|(_, segs)| segs.as_slice()).collect();
-        others.iter().flat_map(|segs| segs.iter()).all(|seg| keeps_clear(seg, &one.segs, APART))
+        keeps_clear(others.iter().copied().flatten(), &one.segs, APART)
             && [one.start(), one.end()].into_iter().flatten().all(|p| part_clearly(p, &others, APART))
     }
 
@@ -156,7 +156,7 @@ impl Sheaf {
     fn bound(&self, l: &mut IslandLoop, first: usize, own: &Strand, new: &Strand) {
         // The segments and their sources after the run, in order.
         let n = l.lp.segs.len();
-        let rest = || (own.segs.len()..n).map(|k| (first + k) % n);
+        let rest = || (own.segs.len()..n).map(move |k| (first + k) % n);
         let segs = new.segs.iter().copied().chain(rest().filter_map(|i| l.lp.segs.get(i).copied())).collect();
         let sources = new.sources.iter().cloned().chain(rest().filter_map(|i| l.seg_sources.get(i).cloned())).collect();
         let mut ids = std::mem::take(&mut l.ids);
