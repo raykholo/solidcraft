@@ -776,6 +776,92 @@ fn a_refused_almost_smooth_rim_keeps_its_first_refusal() {
     assert_eq!(session::take_failure_detail(), detail);
 }
 
+/// The rim of the review of #40673: a closed control-point spline whose ends meet at 5 degrees, on a
+/// prism 10 high.
+fn spline_rim_five_degrees() -> Body {
+    control_spline_prism(
+        &[
+            [20.0, 0.0],
+            [19.694_664_288, 6.993_337_551],
+            [15.239_191_899, 15.132_085_117],
+            [5.577_931_368, 21.153_775_596],
+            [-6.017_161_853, 22.119_701_422],
+            [-16.439_191_899, 16.546_298_68],
+            [-20.817_123_267, 5.926_956_133],
+            [-20.817_123_267, -5.668_137_088],
+            [-16.439_191_899, -15.132_085_117],
+            [-6.017_161_853, -21.153_775_596],
+            [5.577_931_368, -22.119_701_422],
+            [15.239_191_899, -16.546_298_68],
+            [19.694_664_288, -6.993_337_551],
+            [20.0, 0.0],
+        ],
+        10.0,
+    )
+}
+
+/// #40673: a hole or pin inside the band of such a rim is kept, or the blend is refused and the body
+/// left as it was: never a success without it. The extra attempt that turns a corner at the
+/// spline's ends lost a hole halfway round, where two faces of its band meet. Each volume is that of
+/// the same rim blended first and drilled, or the pin joined, after.
+#[test]
+fn a_blend_round_a_spline_rim_with_a_corner_never_loses_a_hole_or_pin_in_its_band() {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp::{Subtract, Union};
+
+    let blended = |body: &Body, kind| {
+        let rim = control_spline_top(body, 10.0);
+        blend(body, kind, &[rim], &[1.0], &[], Corners::Filled)
+    };
+    let volume = |body: &Body| body.volume(1e-10).unwrap();
+    let mut wrong = Vec::new();
+    // halfway round, opposite the corner, and beside it; a hole 5 deep, one right through, one the
+    // band covers in part, and a pin
+    let (opposite, beside, partly) = ([-20.134_709, 0.153_48], [19.2, 1.2], [-19.85, 0.153_48]);
+    for (kind, at, [from, to], op) in [
+        (Blend::Chamfer, opposite, [5.0, 14.0], Subtract),
+        (Blend::Round, opposite, [5.0, 14.0], Subtract),
+        (Blend::Chamfer, opposite, [-1.0, 14.0], Subtract),
+        (Blend::Chamfer, partly, [5.0, 14.0], Subtract),
+        (Blend::Chamfer, beside, [5.0, 14.0], Subtract),
+        (Blend::Round, beside, [5.0, 14.0], Subtract),
+        (Blend::Chamfer, opposite, [5.0, 14.0], Union),
+        (Blend::Round, opposite, [5.0, 14.0], Union),
+    ] {
+        let bar = || {
+            let base = Point3::new(at[0], at[1], from);
+            built(|k| create_cylinder(k, base, 0.2, to - from))
+        };
+        let first = boolean(spline_rim_five_degrees(), bar(), op)
+            .unwrap()
+            .unwrap();
+        let before = volume(&first);
+        match blended(&first, kind) {
+            Ok(_) => {
+                let last = spline_rim_five_degrees();
+                blended(&last, kind).unwrap();
+                let last = boolean(last, bar(), op).unwrap().unwrap();
+                let (got, want) = (volume(&first), volume(&last));
+                if (got - want).abs() > 1e-4 {
+                    wrong.push(format!(
+                        "{kind:?}, {op:?} at {at:?} from {from}: {got}, not {want}"
+                    ));
+                }
+            }
+            Err(e) => {
+                let left = volume(&first);
+                // beside the corner the hole is no obstacle
+                if at == beside || (left - before).abs() > 1e-9 {
+                    wrong.push(format!(
+                        "{kind:?}, {op:?} at {at:?} from {from}: {e}, {left} left of {before}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The record's edge indices (the order `blend_ordered` reads) of the edges from `a` to `b`, each
 /// pair either way round.
 fn edges(body: &Body, pairs: &[([f64; 3], [f64; 3])]) -> (Order, Vec<usize>) {
