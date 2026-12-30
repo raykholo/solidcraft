@@ -2914,10 +2914,6 @@ impl FilletCorner {
                 end_patch_surface(env.k, analytic, copy.clone(), &boundary, self.approx_tol_3d)?;
             let mut new_surface =
                 end_patch_choice(copy, on_face, |s| self.end_patch_builds_on(env, s))?;
-            eprintln!(
-                "PROBE cap on {face:?} built on {}",
-                crate::blend::fillet_executive::p1::probe_surface(&new_surface)
-            );
             keep_end_definition(
                 env.k,
                 env.pseudo.brep(),

@@ -2881,25 +2881,6 @@ impl FilletCorner {
             } else {
                 crate::surface::extend::Continuity::Tangent
             };
-            for (what, on) in [
-                ("end face", Some(face)),
-                ("blended face 0", eu1::face(target, filleted)?),
-                (
-                    "blended face 1",
-                    eu1::face(target, super::radial(target, filleted)?)?,
-                ),
-            ] {
-                if let Some(on) = on {
-                    eprintln!(
-                        "PROBE corner {vertex:?} in, {what} {on:?}: {} tangent sides {tangent_side:?} total {total} geoms {} how {extension:?} by {ext_dist}",
-                        target.face(on)?.surface.as_ref().map_or_else(
-                            String::new,
-                            crate::blend::fillet_executive::p1::probe_surface
-                        ),
-                        pseudo.geoms().len(),
-                    );
-                }
-            }
             let one_tangent_side = match extend_edge {
                 Some(edge)
                     if tangent_end
@@ -3054,17 +3035,8 @@ impl FilletCorner {
                     _ => made,
                 }
             };
-            eprintln!(
-                "PROBE corner {vertex:?} end face {face:?} continued past {:?}: {}",
-                self.end_extension.map(|made| made.sides),
-                crate::blend::fillet_executive::p1::probe_surface(&new_surface),
-            );
             // Copy pNewSurface, when possible as an analytic surface
             let new_extend_surface = new_surface.copy_and_add_analytics(k)?;
-            eprintln!(
-                "PROBE corner {vertex:?} end face {face:?} kept for the cap: {}",
-                crate::blend::fillet_executive::p1::probe_surface(&new_extend_surface),
-            );
             // If AddExtendedOriginalSurface() deleted pNewExtendSurface, then
             // pEndFace already had an extended surface, and we don't have to
             // deal with it anymore.
