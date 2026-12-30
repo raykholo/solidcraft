@@ -22,6 +22,12 @@
 //! face near the space swept, which there is none of. Anything else is left as it is, for the
 //! caller to move in another way.
 //!
+//! The curvature fillets beside the flat ([`curvature_fillets`], solidcraft#43144) go along as they
+//! are, on an outside corner too, and with them the flat moves in as well as out
+//! ([`slide_with_curvature_fillets`]). Moved in, the above holds with the body and the space outside
+//! it changed over: the space swept is all body. A leaning neighbour is then only cut back, so it must
+//! reach deeper than the move and the body widen along it ([`cut_back_beside`]).
+//!
 //! What is near is read off the faces' boxes. Those along x, y and z hold much that a part standing
 //! askew has no face in, so where they overlap the boxes along the move decide
 //! ([`clear_in_its_own_frame`]): how the part is turned does not matter.
@@ -29,6 +35,7 @@
 //! Deviations: clearance subdivision stops after twelve bisections along a branch. Every
 //! unresolved cell is a refusal of this construction, never an assumed clearance.
 
+use super::curvature_fillets::{curvature_fillets, off_its_plane};
 use super::{
     face_across, face_edges, holes, identify_along, rises_from, IdentifyFilletOptions, OP,
     TANGENCY_TOL_DEG,
@@ -55,6 +62,7 @@ use crate::surface::implicit::Implicit;
 use crate::surface::recognise::analytic_of;
 use crate::surface::side::BoxSide;
 use crate::surface::surface::{Surface, SurfaceKind};
+use crate::topology::brep::local_operation::{curved_supports, keep_analytic};
 use crate::topology::brep::p2::{brep_ref, replace_surface, OldSurface};
 use crate::topology::brep::p3::with_kernel_callbacks;
 use crate::topology::brep::p5::transform;
@@ -105,8 +113,85 @@ pub fn slide_out_with_fillets(
     if moving.len() < 2 {
         return Ok(false);
     }
+    moved_as_one(k, b, &moving, along, reach, true)
+}
+
+/// Moves the flat face `picked` of `b` by the part of `by` along its normal, out of the body or into
+/// it, with every curvature fillet beside it ([`curvature_fillets`]), and those pieces of fillet that
+/// [`slide_out_with_fillets`] takes, without changing the topology (module docs). Moved in, a
+/// neighbour of the flat may lean only where the move cuts it back and no more
+/// ([`cut_back_beside`]). Gives the axes of the round walls that are on their own
+/// cylinder again, each a point on it and its direction, as
+/// [`OffsetFacesExecutive::rounds_kept`](super::OffsetFacesExecutive::rounds_kept) does; `None`,
+/// with `b` as it came in, where no curvature fillet is beside the face, or no such move or
+/// clearance is proved. The caller checks the body made.
+///
+/// # Errors
+///
+/// Those of [`slide_out_with_fillets`], and those of giving the walls their cylinders back, with
+/// the body moved.
+pub fn slide_with_curvature_fillets(
+    k: &mut Kernel,
+    b: &mut Brep,
+    picked: FaceId,
+    by: Vec3,
+) -> Result<Option<Vec<(Vec3, Vec3)>>> {
+    let Some((along, reach, out)) = off_its_plane(b, picked, by)? else {
+        return Ok(None);
+    };
+    let fillets = curvature_fillets(k, b, picked, along, reach)?;
+    if fillets.is_empty() {
+        return Ok(None);
+    }
+    let tol = b.tolerance();
+    let mut moving = match with_inside_fillets(k, b, picked, tol) {
+        Ok(moving) => moving,
+        Err(e) if e.is_cancelled() => return Err(e),
+        // (a round piece left out here leans on the flat, which then moves another way)
+        Err(_) => vec![picked],
+    };
+    for (f, _) in fillets {
+        if !moving.contains(&f) {
+            moving.push(f);
+        }
+    }
+    // a round wall is continued on its net: it is its cylinder again at the end
+    let rounds = curved_supports(
+        b.face_list()
+            .iter()
+            .filter(|f| !moving.contains(f))
+            .filter_map(|&f| b.face(f).ok()?.surface.as_ref()),
+    );
+    if !moved_as_one(k, b, &moving, along, reach, out)? {
+        return Ok(None);
+    }
+    let editing = b.editing_enabled();
+    b.set_editing_enabled(true);
+    let kept = keep_analytic(k, b, &rounds);
+    b.set_editing_enabled(editing);
+    let kept = kept?;
+    b.refresh_cached_topology();
+    Ok(Some(kept))
+}
+
+/// Moves the faces `moving` of `b`, the flat one first, `reach` along the unit vector `along` as one:
+/// `out` of the body, or into it. `false`, with `b` as it came in, where that is not proved to be the
+/// whole move.
+///
+/// # Errors
+///
+/// Those of [`slide_out_with_fillets`].
+fn moved_as_one(
+    k: &mut Kernel,
+    b: &mut Brep,
+    moving: &[FaceId],
+    along: Vec3,
+    reach: f64,
+    out: bool,
+) -> Result<bool> {
+    let tol = b.tolerance();
     let mut leaning = BTreeSet::new();
-    for &f in &moving {
+    for &f in moving {
         for e in face_edges(b, f)? {
             for g in edge::faces(b, e, None)? {
                 if !moving.contains(&g) && !is_upright(k, b, g, along, reach, tol)? {
@@ -116,14 +201,17 @@ pub fn slide_out_with_fillets(
         }
     }
     if !leaning.is_empty() {
-        return continued(k, b, picked, &moving, &leaning, along, reach);
+        return match moving.first() {
+            Some(&flat) => continued(k, b, flat, moving, &leaning, along, reach, out),
+            None => Ok(false),
+        };
     }
-    if !(clear(k, b, &moving, along, reach, &[], &[])?
-        || clear_in_its_own_frame(k, b, &moving, along, reach, tol)?)
+    if !(clear(k, b, moving, along, reach, &[], &[])?
+        || clear_in_its_own_frame(k, b, moving, &leaning, along, reach, tol)?)
     {
         return Ok(false);
     }
-    let Some(slide) = planned(k, b, &moving, along, reach, tol)? else {
+    let Some(slide) = planned(k, b, moving, along, reach, tol)? else {
         return Ok(false);
     };
     let editing = b.editing_enabled();
@@ -239,7 +327,14 @@ fn rolled_on(k: &Kernel, b: &Brep, f: FaceId, tol: f64) -> Result<Option<Analyti
 
 /// Whether face `f` is a plane or an exact cylinder parallel to the unit vector `along`, near
 /// enough that a point of it moved `reach` along the vector stays within `tol` of its surface.
-fn is_upright(k: &Kernel, b: &Brep, f: FaceId, along: Vec3, reach: f64, tol: f64) -> Result<bool> {
+pub(super) fn is_upright(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    along: Vec3,
+    reach: f64,
+    tol: f64,
+) -> Result<bool> {
     if let Some(p) = consumed::plane(b, f)? {
         return Ok(leans_within(p.normal.dot(along), reach, tol));
     }
@@ -303,10 +398,12 @@ fn clear(
 /// (solidcraft#42096). On a part standing askew the boxes along x, y and z of a flat and of a
 /// slot's floor 1 mm under it overlap; these do not.
 /// `false` where all that already lies along the axes: the answer would be the one [`clear`] gave.
+/// With neighbours `leaning` that the move cuts back, [`clear_cutting_back`] asked so.
 fn clear_in_its_own_frame(
     k: &mut Kernel,
     b: &Brep,
     moving: &[FaceId],
+    leaning: &BTreeSet<FaceId>,
     along: Vec3,
     reach: f64,
     tol: f64,
@@ -338,7 +435,30 @@ fn clear_in_its_own_frame(
     }
     let mut turned = b.clone_for_trial_keeping_definitions()?;
     transform(k, &mut turned, &own.invert(), None, false)?;
-    clear(k, &turned, moving, Vec3::Z, reach, &[], &[])
+    clear_cutting_back(k, &turned, moving, leaning, Vec3::Z, reach)
+}
+
+/// [`clear`] for a flat, the first of `moving`, that cuts back its neighbours `leaning` as it moves
+/// into the body: `false` too where it does more to one of them ([`cut_back_beside`]).
+fn clear_cutting_back(
+    k: &Kernel,
+    b: &Brep,
+    moving: &[FaceId],
+    leaning: &BTreeSet<FaceId>,
+    along: Vec3,
+    reach: f64,
+) -> Result<bool> {
+    if leaning.is_empty() {
+        return clear(k, b, moving, along, reach, &[], &[]);
+    }
+    let Some(&flat) = moving.first() else {
+        return Ok(false);
+    };
+    let Some(strips) = cut_back_beside(k, b, flat, leaning, along, reach)? else {
+        return Ok(false);
+    };
+    let neighbours: Vec<_> = leaning.iter().copied().collect();
+    clear(k, b, moving, along, reach, &neighbours, &strips)
 }
 
 /// Proves the whole box `at` clear of the translated face's sweep. Reverse the sweep on
@@ -454,6 +574,9 @@ fn off_sweep(
 /// That section is not generally rational and the general SSI is not certified, so it is
 /// deliberately left to the caller, as are curved outer rounds and conical neighbours whose
 /// whole swept boundary has not been bounded here.
+///
+/// Moved into the body, not `out` of it, the neighbours are cut back instead of extended, and
+/// [`cut_back_beside`] bounds the flat's changing boundary.
 fn continued(
     k: &mut Kernel,
     b: &mut Brep,
@@ -462,6 +585,7 @@ fn continued(
     leaning: &BTreeSet<FaceId>,
     along: Vec3,
     reach: f64,
+    out: bool,
 ) -> Result<bool> {
     let tol = b.tolerance();
     let mut place = Axis2Placement::IDENTITY;
@@ -517,6 +641,9 @@ fn continued(
         if !meets_flat {
             return Ok(false);
         }
+        if !out {
+            continue;
+        }
         let Some(fu) = outer_faceuse(b, f)? else {
             return Ok(false);
         };
@@ -537,9 +664,15 @@ fn continued(
         }
         sideways = sideways.max(held.reach);
     }
+    if !out
+        && !clear_cutting_back(k, b, moving, leaning, along, reach)?
+        && !clear_in_its_own_frame(k, b, moving, leaning, along, reach, tol)?
+    {
+        return Ok(false);
+    }
     let mut extra = Vec::new();
     for e in face_edges(b, picked)? {
-        if !edge::faces(b, e, None)?.iter().any(|f| leaning.contains(f)) {
+        if !out || !edge::faces(b, e, None)?.iter().any(|f| leaning.contains(f)) {
             continue;
         }
         let Some(curve) = edge::curve(b, e)? else {
@@ -580,7 +713,7 @@ fn continued(
         extra.push(whole);
     }
     let neighbours: Vec<_> = leaning.iter().copied().collect();
-    if !clear(k, b, moving, along, reach, &neighbours, &extra)? {
+    if out && !clear(k, b, moving, along, reach, &neighbours, &extra)? {
         return Ok(false);
     }
     let mut rest = Vec::new();
@@ -602,6 +735,95 @@ fn continued(
     local_operation_simple(k, b, &rest, surfaces)?;
     b.refresh_cached_topology();
     Ok(true)
+}
+
+/// The strips the flat `picked` gains beside its `leaning` neighbours, each a plane, where it moves
+/// `reach` along the unit vector `along` into the body and only cuts them back: a box round each edge
+/// it shares with one, from its old place to its new one. The body must widen along each neighbour
+/// from the flat on, as beside a chamfer, and each must reach deeper than the move: every corner of
+/// the flat on it then runs down the one edge that leaves the flat there and stays on it, and its
+/// other edges all lie past the move. So no corner, hole or edge of a neighbour is passed, and the
+/// faces, edges and vertices stay as many as they are. `None` where that is not so: a chamfer the
+/// flat passes whole would be gone, and under a leaning wall that draws in the flat gets smaller, and
+/// what stands on it could be left over its edge.
+///
+/// # Errors
+///
+/// Those of the topology queries and of the curves' boxes.
+fn cut_back_beside(
+    k: &Kernel,
+    b: &Brep,
+    picked: FaceId,
+    leaning: &BTreeSet<FaceId>,
+    along: Vec3,
+    reach: f64,
+) -> Result<Option<Vec<Extent3d>>> {
+    let tol = b.tolerance();
+    let Some(flat) = consumed::plane(b, picked)? else {
+        return Ok(None);
+    };
+    let depth = |p: Vec3| along.dot(p - flat.origin);
+    let rim: BTreeSet<EdgeId> = face_edges(b, picked)?.into_iter().collect();
+    let mut strips = Vec::new();
+    for &f in leaning {
+        if consumed::plane(b, f)?.is_none_or(|p| p.normal.dot(along) >= 0.0) {
+            return Ok(None);
+        }
+        let edges = face_edges(b, f)?;
+        let mut runs_down: BTreeSet<EdgeId> = BTreeSet::new();
+        for &e in edges.iter().filter(|e| rim.contains(e)) {
+            let (Some(start), Some(end)) = edge::start_end_vertices(b, e)? else {
+                return Ok(None);
+            };
+            let mut strip = Extent3d::new();
+            let mut zone = edge::tolerance(b, e)?
+                .max(face_tolerance(b, picked)?)
+                .max(tol);
+            for v in [start, end] {
+                let mut sides = vertex::edges(b, v, None)?;
+                sides.retain(|side| !rim.contains(side));
+                let [side] = sides.as_slice() else {
+                    return Ok(None);
+                };
+                let Some(curve) = edge::curve(b, *side)? else {
+                    return Ok(None);
+                };
+                let far = match edge::start_end_vertices(b, *side)? {
+                    (Some(a), Some(z)) if a == v => z,
+                    (Some(a), Some(z)) if z == v => a,
+                    _ => return Ok(None),
+                };
+                let (from, to) = (vertex::point(b, v)?, vertex::point(b, far)?);
+                let deep = depth(to);
+                // (a depth that is no number is not past the move)
+                let past = deep > reach + tol;
+                if !past || !curve.is_linear(k, tol, false)?.linear {
+                    return Ok(None);
+                }
+                strip.add_point(from);
+                strip.add_point(from + (to - from) * (reach / deep));
+                zone = zone.max(vertex::tolerance(b, v)?);
+                runs_down.insert(*side);
+            }
+            strip.expand_absolute(zone);
+            strips.push(strip);
+        }
+        for &e in &edges {
+            if rim.contains(&e) || runs_down.contains(&e) {
+                continue;
+            }
+            let Some(curve) = edge::curve(b, e)? else {
+                return Ok(None);
+            };
+            let Some(held) = curve.certified_bounding_box(k, &edge::interval(b, e)?)? else {
+                return Ok(None);
+            };
+            if !held.corners().into_iter().all(|p| depth(p) > reach + tol) {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(strips))
 }
 
 /// The new geometry of the faces `moving` moved `reach` along the unit vector `along`, and of the

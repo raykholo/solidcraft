@@ -1236,6 +1236,25 @@ space swept; anything else there leaves the move to the local operation, as befo
 boxes along x, y and z, and where those overlap off boxes along the move and the flat's longest
 straight edge, so a part that is turned takes its cut fillets along as an upright one does.
 
+A flat face moved straight out or in takes the curvature fillets beside it along the same way, on an
+outside edge as in an inside corner (solidcraft#43144). Their section is no circle, so no radius is
+read off them, and one read from a file has no definition: nothing could be put back. Such a face is
+known by its two contact lines (`offset_faces/curvature_fillets.rs`). The far one runs level with the flat on a plane
+or cylinder parallel to the move, as far from the flat as the near one is from that wall, and along
+the whole of both the fillet is proved to bend as the face beside it (`g2_all_along`,
+`query/tangent_edge.rs`), within half a degree's share of one over its size. A chamfer, an arc (it
+jumps by one over its radius) and a spline drawn into the flat without that are not taken. Where the
+moved plane still crosses every such fillet, the ways without them come first: the round fillets in
+its inside corners put back or, moved out, taken along, then the face by itself, kept if it leaves as many faces, edges and
+vertices as before: the fillet is then trimmed, with no strip of wall. A round wall the slide
+lengthens is its cylinder again at the end, as after a face offset, which tells of it. A
+face offset, whose round fillets follow at every distance, takes a curvature fillet along there too.
+A leaning flat neighbour of the flat (a chamfer on another edge) is continued as it is beside a cut
+fillet for a move out. Moved in, the flat cuts it back, where the body widens along it from the flat on
+and it reaches deeper than the move: each of its corners on the flat then stays on the edge it runs
+down (`cut_back_beside`). A chamfer the flat would pass whole, and a wall that draws in below the flat,
+leave the flat to go as without this.
+
 "Moved no face" is decided face by face against the new surfaces. A new surface is bounded to the
 extent of the face it was offset from, and a face the move grew reaches past it. An analytic one is
 measured by its implicit equation at nine points of the face, and any other kind but an implicit

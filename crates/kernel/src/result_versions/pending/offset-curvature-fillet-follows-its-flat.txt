@@ -1,0 +1,1 @@
+offset: Transform Face and Offset Face take a curvature fillet between a flat face and an upright wall along with the flat, also one read from a file, where it was left behind on a strip of wall; an arc-shaped wall such a slide lengthens stays a cylinder (#43144)
