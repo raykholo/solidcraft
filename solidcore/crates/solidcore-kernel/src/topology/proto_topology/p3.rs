@@ -135,7 +135,9 @@
 //! - **An edge clear of a cylinder is off its rim** (not upstream, #39486): only where a cut is made
 //!   again because it was refused, and reads such edges so, a classification onto an edge proved
 //!   clear of a cylinder and one onto an edge of that cylinder's face make no proto vertex
-//!   (`edges_proved_apart`).
+//!   (`edges_proved_apart`). A curve that crosses the rim and ends on such an edge has its vertex
+//!   where it crosses, which the classification keeps apart from its end
+//!   (`CurveClassification::edge_solutions`, `intersect/curve_class/p9.rs`).
 //! - **Recursion.** None.
 //! - **Upper split child's interval** (WR-101): upstream's `SmProtoEdge::Split` sets
 //!   the upper child's interval from this edge's interval after clamping it, so the upper
@@ -523,7 +525,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // Not upstream (#39486): an edge proved clear of a cylinder has no point in common with an
         // edge of that cylinder's face, though a curve that ends on the one is still within the
         // band of both edges' tolerances of the other. No proto vertex is made there where the
-        // operation reads such edges so; the tries before that one note that there was one.
+        // operation reads such edges so; the tries before that one note that there was one. A curve
+        // that is refused a vertex at an end here makes no edge at all, so one that crosses the
+        // cylinder's edge on its way is to come with that crossing for its end, as it does where
+        // the operation reads such edges so (`stops_clear_of_a_rim` of the classification).
         let boundaries = k.contact_readings().cylinder_boundaries();
         if (boundaries.are_apart_from_rims() || boundaries.seek_a_rim())
             && edges_proved_apart(k, geometry, pc1, pc2)?

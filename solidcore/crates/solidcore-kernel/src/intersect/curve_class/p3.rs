@@ -2706,11 +2706,31 @@ impl<O: ClassObject> CurveClassification<O> {
                     continue;
                 }
             }
+            let curve = cc_curve(self, geometry, OP_EDGE_INTERVAL)?;
+            // Not upstream (#39486): nor along the rim of a cylinder that the curve's end is proved
+            // clear of, where the operation reads it so. A curve that crosses the rim at less than
+            // the angle tolerance and stops a hair past it is otherwise taken for one.
+            if k.contact_readings()
+                .cylinder_boundaries()
+                .are_apart_from_rims()
+            {
+                let ends = [ivl.interval.min(), ivl.interval.max()];
+                let mut stops = Vec::new();
+                for (found, t) in unclassified.iter().zip(ends) {
+                    if found.is_some() {
+                        stops.push(curve.evaluate_point(k, t)?);
+                    }
+                }
+                let owner = curve.owner_zone_tol_3d().unwrap_or(source_zone);
+                let zone = source_zone.max(owner);
+                if Self::clear_of_a_rim(k, geometry, (edge, edge_zone), (&stops, zone))? {
+                    continue;
+                }
+            }
 
             // Not upstream (#15718): both curves straight. The interval runs along the edge
             // when both its ends lie within the intersection tolerance of the edge's line
             // ([`straight_run_on_line`], a certificate, not a sample).
-            let curve = cc_curve(self, geometry, OP_EDGE_INTERVAL)?;
             let straight = matches!(curve.kind(), CurveKind::Line(_))
                 && matches!(target.kind(), CurveKind::Line(_));
             let on_edge = if straight {

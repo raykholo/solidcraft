@@ -30,7 +30,9 @@
 //! overlap past touching by less than [`contact_tol_3d`] touch at one point (WR-787,
 //! #15429), and so do a line and a circle, either one the edge's (#14599). A blend's rail
 //! along an edge meets the vertices it passes or does not run along the edge
-//! ([`super::refused_vertex_run`], #32350). Ignored native
+//! ([`super::refused_vertex_run`], #32350). Where a refused cut is made again with the spline
+//! edges beside a cylinder apart from its rims, a curve that crosses a rim and stops a hair past
+//! it meets the rim at the crossing and not at its end (#39486). Ignored native
 //! evaluation and drop statuses preserve initialized outputs; unported errors propagate. The
 //! native checked-drop guess aliases its output and is reset to zero before solving;
 //! the Rust call explicitly uses that zero guess. A 3D trim-boundary source returns
@@ -66,6 +68,7 @@ use crate::intersect::point_class::{
 };
 use crate::kernel::Kernel;
 use crate::math::{max2, min2, Point2, Point3, Vec3, BIG_DOUBLE, EFF_ZERO, EFF_ZERO_SQRT};
+use crate::surface::implicit::AnalyticSupport;
 use crate::surface::surface::p1::{map_to_2d, map_to_2d_on_curve};
 use crate::surface::surface::Surface;
 use crate::surface::surface_cache::p1::FaceContainment;
@@ -1242,7 +1245,29 @@ impl<O: ClassObject> CurveClassification<O> {
                     excluded_target_ends,
                 )
             };
-            let found = find(tolerance)?;
+            let mut found = find(tolerance)?;
+            // Not upstream (#39486): the intersector moves a crossing to the source's end where the
+            // curve between the two stays within both tolerances of the edge. An end proved clear of
+            // the cylinder the edge bounds is no point of the edge, and where the curves cross within
+            // the coincidence distance that crossing is the contact.
+            if !found.is_empty()
+                && ordinary
+                && edge.seam.is_none()
+                && self.stops_clear_of_a_rim(
+                    k,
+                    geometry,
+                    working,
+                    source_zone,
+                    edge,
+                    (found.as_slice(), tolerance),
+                )?
+            {
+                let coincident = coincidence_tol_3d(k, source_zone, edge_zone);
+                let crossing = find(min2(tolerance, coincident))?;
+                if !crossing.is_empty() {
+                    found = crossing;
+                }
+            }
             for s in found.as_slice() {
                 let mut s = *s;
                 crossing_of_a_short_line(
@@ -1399,6 +1424,94 @@ impl<O: ClassObject> CurveClassification<O> {
             )?;
         }
         Ok((solutions, tolerance))
+    }
+
+    /// Not upstream (#39486): whether one of the `contacts` found with `edge` within the distance
+    /// given is at an end of the source `working` that is proved farther off a cylinder `edge`
+    /// bounds a face of than the two coincide within, so that it is no point of that edge. `false`
+    /// unless the operation reads the edges beside a cylinder apart from its rims
+    /// ([`crate::kernel::CylinderBoundaries::apart_from_rims`]), and where it is not proved.
+    ///
+    /// # Errors
+    ///
+    /// Cancellation, an unported construction, those of the curve's evaluation at a contact, and
+    /// [`SolidError::NotFound`] for a dangling id.
+    fn stops_clear_of_a_rim(
+        &self,
+        k: &Kernel,
+        geometry: &impl ClassGeometry<O>,
+        working: &Curve,
+        source_zone: f64,
+        edge: &BoundaryEdge<O>,
+        (contacts, within): (&[Solution<Side>], f64),
+    ) -> Result<bool> {
+        let boundaries = k.contact_readings().cylinder_boundaries();
+        if !boundaries.are_apart_from_rims() || working.dim() != 3 {
+            return Ok(false);
+        }
+        let mut met = Vec::new();
+        for s in contacts {
+            met.push(working.evaluate_point(k, s.start.param(0)?)?);
+            if s.solution_type == SolutionType::RangeOfValues {
+                met.push(working.evaluate_point(k, s.end.param(0)?)?);
+            }
+        }
+        let interval = self.interval();
+        let mut ends = Vec::new();
+        for end in [interval.min(), interval.max()] {
+            if let Some(at) = ignored(working.evaluate_point(k, end))? {
+                if met.iter().any(|p| p.distance(at) <= within) {
+                    ends.push(at);
+                }
+            }
+        }
+        let zone = max2(
+            source_zone,
+            working.owner_zone_tol_3d().unwrap_or(source_zone),
+        );
+        Self::clear_of_a_rim(k, geometry, (edge.edge, edge.zone_tol_3d), (&ends, zone))
+    }
+
+    /// Not upstream (#39486): whether one of the `points`, known to within `zone`, is proved
+    /// farther off a cylinder that the edge `edge` of tolerance `edge_zone` bounds a face of than
+    /// the two coincide within. `false` unless the operation reads the edges beside a cylinder
+    /// apart from its rims ([`crate::kernel::CylinderBoundaries::apart_from_rims`]).
+    ///
+    /// # Errors
+    ///
+    /// Cancellation, an unported construction, and [`SolidError::NotFound`] for a dangling id.
+    pub(super) fn clear_of_a_rim(
+        k: &Kernel,
+        geometry: &impl ClassGeometry<O>,
+        (edge, edge_zone): (O, f64),
+        (points, zone): (&[Point3], f64),
+    ) -> Result<bool> {
+        let boundaries = k.contact_readings().cylinder_boundaries();
+        if !boundaries.are_apart_from_rims() || points.is_empty() {
+            return Ok(false);
+        }
+        let Some((brep, EntityRef::Edge(rim))) = geometry.topology_entity(edge) else {
+            return Ok(false);
+        };
+        for face in crate::topology::edge::faces(brep, rim, None)? {
+            let Some(surface) = crate::topology::face::p2::surface(brep, face)? else {
+                continue;
+            };
+            let Some(support @ AnalyticSupport::Cylinder { .. }) =
+                AnalyticSupport::for_boundary_classification(k, surface)?
+            else {
+                continue;
+            };
+            let face_zone = crate::topology::face::p2::tolerance(brep, face)?;
+            let rim_zone = max2(edge_zone, face_zone);
+            if points
+                .iter()
+                .any(|&at| NativeSupport::point(at).outside_surface(k, zone, &support, rim_zone))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Intersects a 2D source with a face's trim vertices and curves. A valid trim
@@ -2891,6 +3004,135 @@ mod tests {
                 "x_off={x_off}: expected hit={expect_hit}, got {} solution(s)",
                 sols.len()
             );
+        }
+    }
+
+    /// #39486: a curve in the end plane of a cylinder of radius 16.438 crosses its rim at a sine of
+    /// 0.02912, as the leaning side of a groove does, and stops 5.4612e-4 on. By hand it is there
+    /// L sin(a) + (L cos(a))^2 / (2 R) = 1.591e-5 outside the rim: past the 1e-5 the two coincide
+    /// within, inside the 2e-5 of both tolerances, and so is all of the piece from the crossing on.
+    /// The intersector moves the crossing to the curve's end. It stays there for every reading but
+    /// the one that reads the edges beside a cylinder apart from its rims, which has it where the
+    /// curves cross. A curve that stops 2e-4 on, 5.8e-6 outside, is on the rim there for all.
+    #[test]
+    fn a_curve_that_stops_clear_of_a_rim_meets_it_where_it_crosses() {
+        use crate::kernel::CylinderBoundaries;
+        use crate::nurbs::b_spline_curve::BSplineCurve;
+        use crate::nurbs::crv_basic::Curve as NurbCurve;
+        use crate::nurbs::math::CPoint;
+        use crate::primitive::api_primitives::create_cylinder;
+        use crate::topology::EdgeId;
+
+        struct Rim<'a> {
+            source: &'a Curve,
+            body: &'a Brep,
+            edge: EdgeId,
+        }
+        impl ClassGeometry<H> for Rim<'_> {
+            fn curve(&self, h: H) -> Option<&Curve> {
+                match h {
+                    H::Source => Some(self.source),
+                    H::Target => self.body.edge(self.edge).ok()?.curve.as_ref(),
+                    H::Edge => None,
+                }
+            }
+            fn surface(&self, _: H) -> Option<&Surface> {
+                None
+            }
+            fn volume(&self, _: H) -> Option<&Volume> {
+                None
+            }
+            fn point(&self, _: H) -> Option<Point3> {
+                None
+            }
+            fn topology_entity(&self, h: H) -> Option<(&Brep, EntityRef)> {
+                (h == H::Edge).then_some((self.body, EntityRef::Edge(self.edge)))
+            }
+        }
+
+        let (radius, height, sine) = (16.438, 6.042, 0.02912_f64);
+        let mut k = Kernel::default();
+        let body = create_cylinder(&mut k, Point3::ZERO, radius, height).unwrap();
+        let (edge, interval) = body
+            .edges()
+            .ids()
+            .find_map(|e| {
+                let edge = body.edge(e).ok()?;
+                let curve = edge.curve.as_ref()?;
+                let middle = curve.evaluate_point(&k, edge.interval.evaluate(0.5)).ok()?;
+                let round = matches!(curve.kind(), CurveKind::Ellipse(_));
+                (round && (middle.z - height).abs() < 1e-9).then_some((e, edge.interval))
+            })
+            .unwrap();
+        let rim = BoundaryEdge {
+            edge: H::Edge,
+            curve: H::Target,
+            interval,
+            zone_tol_3d: 1e-5,
+            face_gap: None,
+            seam: None,
+        };
+        // the crossing, away from the rim's own vertex, and the way over it
+        let crossing = Vec3::new(0.6 * radius, 0.8 * radius, height);
+        let cosine = (1.0 - sine * sine).sqrt();
+        let way = Vec3::new(-0.8, 0.6, 0.0) * cosine + Vec3::new(0.6, 0.8, 0.0) * sine;
+        let before = 0.05;
+        for (past, clear) in [(5.4612e-4, true), (2e-4, false)] {
+            let points = [-before, 0.5 * (past - before), past].map(|along| {
+                let p = crossing + way * along;
+                CPoint::new(p.x, p.y, p.z, 1.0)
+            });
+            let source = Curve::from(BSplineCurve::from_nurb(
+                NurbCurve::new(points.to_vec(), 2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap(),
+                3,
+                false,
+            ));
+            let geometry = Rim {
+                source: &source,
+                body: &body,
+                edge,
+            };
+            for (boundaries, reads) in [
+                (CylinderBoundaries::default(), false),
+                (CylinderBoundaries::apart(), false),
+                (CylinderBoundaries::apart_from_rims(), true),
+            ] {
+                k.set_contact_readings(
+                    ContactReadings::default().with_cylinder_boundaries(&boundaries),
+                );
+                let cc = CurveClassification::with_curve_interval(
+                    &k,
+                    H::Source,
+                    Extent1d::from_min_max(0.0, 1.0),
+                    1e-5,
+                );
+                let (met, _) = cc
+                    .edge_solutions(
+                        &k,
+                        &geometry,
+                        &source,
+                        H::Source,
+                        1e-5,
+                        &rim,
+                        IntersectEdgesOptions::default(),
+                        &mut None,
+                        &mut OnceCell::new(),
+                        &mut OnceCell::new(),
+                    )
+                    .unwrap();
+                assert_eq!(met.len(), 1, "{past} on, {boundaries:?}");
+                assert_eq!(met[0].solution_type, SolutionType::SingleValue);
+                let want = if clear && reads {
+                    before / (before + past)
+                } else {
+                    1.0
+                };
+                let at = met[0].start.param(0).unwrap();
+                assert!(
+                    (at - want).abs() < 1e-6,
+                    "{past} on, {boundaries:?}: {at} and not {want}"
+                );
+            }
         }
     }
 

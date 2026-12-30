@@ -991,7 +991,9 @@ fn normal_plane_groove_case(radius: f64, c: f64, s: f64, mirror: f64, command: b
 
 /// The same groove round a rod (solidcraft#39486). The sketch is P(u,v) = (R+u, -s v, z0+c v), with
 /// vertices (0,-b), (-a,0), (0,b), (w,b), (w,-b), so the mouth corners are at sqrt(R²+s²b²): a hair
-/// outside the rod, where the two flanks run on past its rim to the corner. Radius 16.438 is a rod
+/// outside the rod, where the two flanks run on past its rim to the corner. In the end faces a
+/// flank's curve crosses the rim 5.46e-4 before the corner at 1.67 degrees (R = 16.438; 8.07e-4 at
+/// 0.99 degrees for R = 32), and it has to be cut there and not at its end. Radius 16.438 is a rod
 /// whose cut was refused, 32 the issue's own groove turned outward; each is made in both hands.
 ///
 /// By hand: h=p/(2π), the screw map's Jacobian is c(R+u)+s h, and clipping to the rod's height H

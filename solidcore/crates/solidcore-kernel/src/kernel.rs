@@ -967,10 +967,14 @@ impl ContactReadings {
 /// the edges read by the tolerance, and [`Self::apart`] does so too.
 ///
 /// On a rod the same corner lies outside the part. The curve that a leaning flank makes in the end
-/// face then crosses the rim well before it reaches the corner, and its end there is still within
-/// the band of both edges' tolerances of the rim: the rim gets a second vertex, on the corner's
-/// edge, beside the one where the flank crosses it. [`Self::apart_from_rims`] makes no vertex there:
-/// an edge proved clear of the cylinder meets none of the edges of the cylinder's face.
+/// face then crosses the rim well before it reaches the corner, and all of it from there on is still
+/// within the band of both edges' tolerances of the rim. The intersector takes that for one contact
+/// and puts it at the curve's end, so the crossing is lost: the rim gets a vertex on the corner's
+/// edge, beside the one that the flank's curve on the wall gives it. With
+/// [`Self::apart_from_rims`] an end proved clear of the cylinder is no contact with an edge of its
+/// face, so the curve meets the rim where it crosses it, and an edge proved clear of the cylinder
+/// has no vertex on such an edge. The second alone would leave the curve with no end on the rim, and
+/// a curve that lacks an end makes no edge at all.
 ///
 /// A clone notes into the same record.
 #[derive(Clone, Debug, Default)]
@@ -994,7 +998,8 @@ enum BoundaryReading {
     OnePlace,
     /// Apart where the edge's own polynomial proves it clear; a gap as in [`Self::OnePlace`].
     Apart,
-    /// As [`Self::Apart`], and such an edge meets no edge of the cylinder's face either.
+    /// As [`Self::Apart`], and neither such an edge nor a curve's end as clear of the cylinder
+    /// meets an edge of the cylinder's face.
     ApartFromRims,
 }
 
@@ -1028,8 +1033,8 @@ impl CylinderBoundaries {
         }
     }
 
-    /// As [`Self::apart`], and an edge proved clear of a cylinder has no point in common with an edge
-    /// of that cylinder's face.
+    /// As [`Self::apart`], and an edge, or the end of a curve, proved clear of a cylinder has no
+    /// point in common with an edge of that cylinder's face.
     #[must_use]
     pub fn apart_from_rims() -> Self {
         Self {

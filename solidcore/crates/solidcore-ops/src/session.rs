@@ -808,7 +808,8 @@ pub fn settling_by<T>(first: T, second: impl FnOnce() -> T, stands: impl Fn(&T) 
 /// was made a closed edge on one vertex, with it as that vertex
 /// ([`CylinderBoundaries::one_place`]); then, where such an edge was met, with the edges that are
 /// proved clear of the cylinder apart from it ([`CylinderBoundaries::apart`]); then, where such an
-/// edge was given a vertex on an edge of the cylinder's face, without that vertex too
+/// edge was given a vertex on an edge of the cylinder's face, without that vertex too and with a
+/// curve that crosses such an edge a hair before its end meeting it at the crossing
 /// ([`CylinderBoundaries::apart_from_rims`]). The first of these
 /// answers that `holds` is returned; where none does the first answer is, with its failure's words
 /// and code for [`take_failure_detail`] and [`take_failure_code`].
