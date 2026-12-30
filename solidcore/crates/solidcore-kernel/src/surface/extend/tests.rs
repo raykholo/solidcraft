@@ -4770,6 +4770,43 @@ fn a_side_is_uniform_where_one_step_makes_one_distance_on_every_row() {
     assert!((low - high).abs() > 1e-3, "{low} and {high}");
 }
 
+/// Shortening the parabola's extrusion changes neither its perpendicular parameter
+/// lines nor their continuation. Shortening along the parabola does: an interior
+/// trim must follow the existing surface, not extrapolate from its cut span.
+#[test]
+fn a_rectangular_trim_only_uses_box_growth_at_the_supports_own_ends() {
+    let kk = k();
+    let s = parabola();
+    let short = Extent2d::from_bounds(0.0, 0.2, 1.0, 0.8);
+    for side in [BoxSide::UMin, BoxSide::UMax] {
+        assert!(s
+            .can_extend_rectangular_side(&kk, &short, side, Continuity::Natural)
+            .unwrap_or_else(|e| panic!("{side:?}: {e:?}")));
+        for how in [
+            Continuity::Tangent,
+            Continuity::Curvature,
+            Continuity::Ruled,
+        ] {
+            assert!(!s
+                .can_extend_rectangular_side(&kk, &short, side, how)
+                .unwrap_or_else(|e| panic!("{side:?}, {how:?}: {e:?}")));
+        }
+    }
+    for side in [BoxSide::VMin, BoxSide::VMax] {
+        assert!(!s
+            .can_extend_rectangular_side(&kk, &short, side, Continuity::Natural)
+            .unwrap_or_else(|e| panic!("{side:?}: {e:?}")));
+    }
+    let along = Extent2d::from_bounds(0.2, 0.0, 1.0, 1.0);
+    assert!(!s
+        .can_extend_rectangular_side(&kk, &along, BoxSide::UMax, Continuity::Natural)
+        .unwrap());
+    let extended = Extent2d::from_bounds(-2.0, -1.0, 3.0, 2.0);
+    let bx = BoxSide::UMin.extended_box(&short, &extended);
+    assert_eq!(bx.min(), Vec2::new(-2.0, 0.2));
+    assert_eq!(bx.max(), Vec2::new(1.0, 0.8));
+}
+
 /// A torus carried on once is a B-spline with no label (solidcraft#38230). [`TorusForm`] reads the
 /// torus off it and carries it on again on the torus, round its tube past the quarter of the open
 /// turn a B-spline is given: a quarter turn of a tube of radius 2 about a circle of radius 6 leaves
