@@ -246,7 +246,9 @@ pub(super) fn band_ends_along_rulings(
             continue; // the seam
         }
         let through = in_section(&section, low - section.m);
-        if band.may_meet(through, in_section(&section, along)) {
+        let past = band.may_meet(through, in_section(&section, along));
+        eprintln!("PROBE vertex {at:?} far ruling {low:?} {high:?} met by the band: {past}");
+        if past {
             return Ok(None);
         }
     }

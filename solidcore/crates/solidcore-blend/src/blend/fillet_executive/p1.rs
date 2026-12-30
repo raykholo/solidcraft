@@ -1462,6 +1462,41 @@ pub fn remove_topo_edges(k: &mut Kernel, b: &mut Brep, edges: &[Option<EdgeId>])
     remove_topo_edges_with_notifications(k, b, edges, None)
 }
 
+/// The kind and box of `s` for a probe line.
+pub(crate) fn probe_surface(s: &Surface) -> String {
+    use crate::surface::surface::SurfaceKind;
+    let kind = match s.kind() {
+        SurfaceKind::Plane(_) => "plane".to_owned(),
+        SurfaceKind::Cone(c) if c.is_cylinder() => format!("cylinder r={}", c.radius(0.0)),
+        SurfaceKind::Cone(_) => "cone".to_owned(),
+        SurfaceKind::BSpline(_) => "B-SPLINE".to_owned(),
+        SurfaceKind::ProceduralBlend(_) => "blend".to_owned(),
+        _ => "other".to_owned(),
+    };
+    let d = s.natural_uv_domain_if_built();
+    let (lo, hi) = (d.min(), d.max());
+    format!(
+        "[{kind} u {:.4}..{:.4} v {:.4}..{:.4}]",
+        lo.x, hi.x, lo.y, hi.y
+    )
+}
+
+/// A probe line for every curved face of `b`, and how many planes it has.
+fn probe_faces(b: &Brep, when: &str) {
+    let mut planes = 0_usize;
+    for &f in b.face_list() {
+        let Ok(Some(s)) = face_p2::surface(b, f) else {
+            continue;
+        };
+        if matches!(s.kind(), crate::surface::surface::SurfaceKind::Plane(_)) {
+            planes += 1;
+        } else {
+            eprintln!("PROBE {when}: {f:?} {}", probe_surface(s));
+        }
+    }
+    eprintln!("PROBE {when}: {planes} planes");
+}
+
 /// [`remove_topo_edges`] with the caller's notification state: the face merges of
 /// `DeleteEdge` and the edge merges of `DeleteVertex` / `DeleteTopologicalVertex`
 /// notify through `notifications` (its records, attributes and identities), so the
@@ -1478,6 +1513,7 @@ pub(crate) fn remove_topo_edges_with_notifications(
     mut notifications: Option<&mut topo_edge::NotifyEnv<'_>>,
 ) -> Result<()> {
     const OP: &str = "blend::fillet_executive::p1::remove_topo_edges";
+    probe_faces(b, "before the cap edges go");
 
     // for every Edge in the m_vTopoEdges list
     for &edge in edges {
@@ -1508,6 +1544,12 @@ pub(crate) fn remove_topo_edges_with_notifications(
                 let new_surface = face_p2::surface(b, kept_face)?
                     .ok_or_else(|| SolidError::invalid_input(OP, "face without surface"))?
                     .copy_and_add_analytics(k)?;
+                eprintln!(
+                    "PROBE cap edge {edge:?}: {delete_face:?} was {} takes {kept_face:?}'s {} as {}",
+                    face_p2::surface(b, delete_face)?.map_or_else(String::new, probe_surface),
+                    face_p2::surface(b, kept_face)?.map_or_else(String::new, probe_surface),
+                    probe_surface(&new_surface),
+                );
                 let face_domain = new_surface.natural_uv_domain_with_nurb(k)?;
                 face_p2::set_uv_domain(b, delete_face, &face_domain)?;
                 // the face owns the copy (under the identity the DeleteSurface names it
@@ -1578,6 +1620,7 @@ pub(crate) fn remove_topo_edges_with_notifications(
             }
         }
     }
+    probe_faces(b, "out");
     Ok(())
 }
 
