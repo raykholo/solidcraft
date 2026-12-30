@@ -45834,6 +45834,222 @@ fn two_distance_chamfers_on_leaning_flats_keep_their_roots_when_turned_and_swapp
     check_two_distance_chamfers_on_leaning_flats(true, true);
 }
 
+/// A cone about +Z from radius `foot` at z = 0 to `top` at z = `height`, cut by the flat `y = -flat`,
+/// which keeps `y >= -flat`; a chamfer of the edges between the two.
+struct FlattedCone {
+    name: &'static str,
+    foot: f64,
+    top: f64,
+    height: f64,
+    flat: f64,
+    /// The first distance asked, along the round side, and the second, along the flat.
+    sizes: [f64; 2],
+    /// The volume left with those distances, and with the two exchanged.
+    left: [f64; 2],
+}
+
+/// Shafts whose chamfer kept the corner it should cut off, 8.94, 25.25, 2.717 and 27.716 mm3, or was
+/// refused (the third), #43233 and #43332. The volumes are worked out by hand, as follows.
+///
+/// With `k = (top - foot) / height`, `h = sqrt(1 + k^2)` and `t` the angle about the axis, the cone's
+/// outward normal is `n = (cos t, sin t, -k) / h` and the flat's is `m = (0, -1, 0)`. Let `d = n.m`,
+/// `S = sqrt(1 - d^2)`. In the plane square to both faces the tangents cross at `M`, and the contacts are
+/// the distances asked from `M`: `Q = M + dC u` on the cone and `P = M + dF v` on the flat, with
+/// `u = -(m - d n) / S`, `v = -(n - d m) / S`. `Q` is on the cone and `M` on the flat, so
+/// `Q.y = -flat + dC S`, `Q = (r cos t, Q.y, (r - foot) / k)` with `r = Q.y / sin t`: everything
+/// follows from `t`. The chamfer is the ruled surface of the lines `PQ`. At each height a slice of it is
+/// a curve from the flat to the cone, and Green's theorem gives the area between that curve, the flat
+/// and the cone, which is integrated over the height.
+///
+/// By Gauss points, 32 along the height by 12 along the slice and 44 by 16: the two agree to 4e-10 mm3 on
+/// every row. The first of each pair is, to the last digit given, the volume the reports state:
+/// 2599.200, 12807.866, 3875.408, 1579.494 and 5962.701.
+const FLATTED_CONES: [FlattedCone; 5] = [
+    FlattedCone {
+        name: "review 1",
+        foot: 8.29,
+        top: 5.223,
+        height: 20.61,
+        flat: 4.282_614,
+        sizes: [1.08, 0.99],
+        left: [2_599.199_890_7, 2_599.119_195_8],
+    },
+    FlattedCone {
+        name: "review 2",
+        foot: 13.83,
+        top: 8.021,
+        height: 37.96,
+        flat: 7.299_474,
+        sizes: [1.31, 1.31],
+        left: [12_807.866_420_2, 12_807.866_420_2],
+    },
+    FlattedCone {
+        name: "review 3",
+        foot: 10.85,
+        top: 7.703,
+        height: 15.62,
+        flat: 6.702_045,
+        sizes: [1.42, 1.15],
+        left: [3_875.408_505_5, 3_875.239_009_0],
+    },
+    FlattedCone {
+        name: "#43332 part 1",
+        foot: 8.34,
+        top: 5.171,
+        height: 12.19,
+        flat: 4.602_012,
+        sizes: [0.79, 0.7],
+        left: [1_579.493_932_0, 1_579.473_551_3],
+    },
+    FlattedCone {
+        name: "#43332 part 2",
+        foot: 9.84,
+        top: 5.707,
+        height: 35.41,
+        flat: 5.022_336,
+        sizes: [1.4, 1.4],
+        left: [5_962.700_983_8, 5_962.700_983_8],
+    },
+];
+
+/// Those shafts with both distances 15 % smaller, which built before: the volumes by the same
+/// integral.
+const SMALLER_ON_FLATTED_CONES: [[f64; 2]; 5] = [
+    [2_601.709_009_4, 2_601.662_311_8],
+    [12_814.994_024_7, 12_814.994_024_7],
+    [3_878.129_749_4, 3_878.032_446_7],
+    [1_580.256_360_4, 1_580.244_537_9],
+    [5_970.533_227_3, 5_970.533_227_3],
+];
+
+impl FlattedCone {
+    /// What is left after the chamfer of `sizes` (along the round side, along the flat) of the edge
+    /// at `side` (1: +X, -1: -X). `placed`: 0 as given, 1 its mirror image in y, 2 turned a quarter
+    /// about Y.
+    fn chamfered(&self, side: f64, sizes: [f64; 2], placed: usize) -> Result<f64, String> {
+        use solidcore_ops::boolean::{boolean, BooleanOp};
+
+        all_fixes();
+        let up = if placed == 1 { 1.0 } else { -1.0 };
+        let round = if self.foot == self.top {
+            make_cylinder([0.0; 3], self.foot, self.height)
+        } else {
+            make_cone([0.0; 3], self.foot, self.top, self.height)
+        };
+        let from = if placed == 1 { self.flat } else { -99.0 };
+        let past = make_box(
+            [-99.0, from, -9.0],
+            [198.0, 99.0 - self.flat, self.height + 20.0],
+        )
+        .unwrap();
+        let part = boolean(round.unwrap(), past, BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        let half = 0.5 * (self.foot + self.top);
+        let mut pick = [
+            side * (half * half - self.flat * self.flat).sqrt(),
+            up * self.flat,
+            0.5 * self.height,
+        ];
+        if placed == 2 {
+            // (x, y, z) to (z, y, -x)
+            part.transform(&[
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap();
+            pick = [pick[2], pick[1], -pick[0]];
+        }
+        let edge = edge_at(&part, pick);
+        // of the two faces, the one that looks away from the flat most is the round one
+        chamfer_sides_facing(
+            &part,
+            &[edge],
+            sizes[0],
+            ChamferSecond::Distance(sizes[1]),
+            [0.0, -up, 0.0],
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        if part.check(CheckLevel::All).unwrap().failures != 0 {
+            return Err("not a sound body".into());
+        }
+        Ok(part.volume(1e-10).unwrap())
+    }
+
+    /// The chamfers of `sizes` at both edges, in each of `places`, that do not leave `want`, to a
+    /// millionth of the part.
+    fn wrong(&self, sizes: [f64; 2], places: &[usize], want: f64) -> Vec<String> {
+        let mut wrong = Vec::new();
+        for &placed in places {
+            for side in [1.0, -1.0] {
+                let got = self.chamfered(side, sizes, placed);
+                if !matches!(got, Ok(v) if (v - want).abs() < 1e-6 * want) {
+                    wrong.push(format!(
+                        "{}, side {side}, place {placed}, {sizes:?}: {got:?}, not {want}",
+                        self.name
+                    ));
+                }
+            }
+        }
+        wrong
+    }
+}
+
+/// Every one of those shafts, on both edges, as given, mirrored and turned.
+#[test]
+fn a_chamfer_beside_a_flat_on_a_cone_keeps_the_part_not_the_corner() {
+    let wrong: Vec<String> = FLATTED_CONES
+        .iter()
+        .flat_map(|part| part.wrong(part.sizes, &[0, 1, 2], part.left[0]))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The same with the two distances exchanged: another chamfer, of another volume where they differ.
+#[test]
+fn a_chamfer_beside_a_flat_on_a_cone_with_its_distances_exchanged() {
+    let wrong: Vec<String> = FLATTED_CONES
+        .iter()
+        .filter(|part| part.sizes[0] != part.sizes[1])
+        .flat_map(|part| {
+            let [a, b] = part.sizes;
+            part.wrong([b, a], &[0, 1, 2], part.left[1])
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Neighbours that built before stay as they were: the same shafts with distances 15 % smaller, and a
+/// cylinder of radius 6 and height 14 with a flat parallel to its axis 3.7 off it. There the section is
+/// one all along: with the contact on the cylinder at the angle `t`, `6 sin t = -3.7 + dC cos t`, which
+/// gives an area of 0.1925030 mm2 for 0.8 along the cylinder and 0.6 along the flat, 0.1969073 for 0.6
+/// and 0.8, off the 97.9470979 mm2 of the section.
+#[test]
+fn chamfers_near_those_beside_a_flat_on_a_cone_stay_as_they_were() {
+    let mut wrong = Vec::new();
+    for (part, left) in FLATTED_CONES.iter().zip(SMALLER_ON_FLATTED_CONES) {
+        let [a, b] = part.sizes.map(|d| 0.85 * d);
+        wrong.extend(part.wrong([a, b], &[0], left[0]));
+        if a != b {
+            wrong.extend(part.wrong([b, a], &[0], left[1]));
+        }
+    }
+    let parallel = FlattedCone {
+        name: "parallel flat",
+        foot: 6.0,
+        top: 6.0,
+        height: 14.0,
+        flat: 3.7,
+        sizes: [0.8, 0.6],
+        left: [1_368.564_328_3, 1_368.502_667_6],
+    };
+    wrong.extend(parallel.wrong([0.8, 0.6], &[0, 1, 2], parallel.left[0]));
+    wrong.extend(parallel.wrong([0.6, 0.8], &[0, 1, 2], parallel.left[1]));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// T-7073: the block of [`an_open_edge_whose_wedge_varies_keeps_its_chamfer_setback_everywhere`],
 /// its hole's axis through (0, `middle`, 0) (20: on the side face, the rim open; 0: inside the
 /// block, the rim one closed edge), its rim chamfered by `chamfer`, and the setbacks measured

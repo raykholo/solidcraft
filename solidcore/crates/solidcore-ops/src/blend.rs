@@ -146,6 +146,7 @@ mod exact_round;
 mod fill_past_flat;
 mod fill_to_mitre;
 mod flared_mouths;
+mod other_side;
 mod past_opening;
 mod past_voids;
 mod resize;
@@ -2650,13 +2651,22 @@ fn pass_on(
     Ok(Ok(Made { faces, patches }))
 }
 
-/// [`pass`] whose refusals are the operation's (a corner refused is [`Error::CornerRefused`]).
+/// [`pass`] whose refusals are the operation's (a corner refused is [`Error::CornerRefused`]). A
+/// chamfer that lost a point of the part it cannot get to kept the wrong side of its cut and is
+/// refused too ([`other_side::Watch`]).
 fn pass_or_refuse(k: &mut Kernel, b: &mut Brep, p: Pass<'_>) -> solidcore::Result<Result<Made>> {
-    Ok(match pass(k, b, p, &mut Stopped::default())? {
-        Ok(made) => Ok(made),
-        Err(Refused::Corner(corner)) => Err(Error::CornerRefused { corner }),
-        Err(Refused::Error(e)) => Err(e),
-    })
+    let watch = other_side::Watch::of(k, b, p.edges, p.section)?;
+    let made = match pass(k, b, p, &mut Stopped::default())? {
+        Ok(made) => made,
+        Err(Refused::Corner(corner)) => return Ok(Err(Error::CornerRefused { corner })),
+        Err(Refused::Error(e)) => return Ok(Err(e)),
+    };
+    if let Some(watch) = watch {
+        if let Some(refused) = watch.refused(k, b)? {
+            return Ok(Err(refused));
+        }
+    }
+    Ok(Ok(made))
 }
 
 /// A plain pass of `edges` with `section`, turning as `turn` (or per-edge `edge_turns`), handed
@@ -4696,6 +4706,16 @@ fn blend_impl_tried(
             })
         })
     };
+    // the one distance of a plain equal chamfer, for [`other_side`]
+    let sized_alike = || {
+        let (&size, others) = sizes.split_first()?;
+        (kind == Blend::Chamfer
+            && corners == Corners::Filled
+            && setbacks.is_empty()
+            && !any_swept(options.turn, edge_turns)
+            && others.iter().all(|&s| s == size))
+        .then_some(size)
+    };
     // an equal chamfer whose two ends run into each other ([`rim_round`], #38749)
     let round_the_rim = |body: &Body, order: Option<&crate::Order>, sizes: &[f64]| {
         let &[size, ref others @ ..] = sizes else {
@@ -4755,6 +4775,18 @@ fn blend_impl_tried(
             !options.square_wall_runs,
             || build(body, order, sizes),
             || round_the_rim(body, order, sizes),
+            sized_alike().map(|size| other_side::Asked {
+                order,
+                edges,
+                sizes: apex_cone::Sizes::Equal(size),
+                contract: options.contract,
+                judge: options.judge,
+            }),
+            |made| Blended {
+                dropped: vec![false; edges.len()],
+                holes: Vec::new(),
+                made,
+            },
         ),
     });
     // (not upstream) an equal chamfer refused by all of that: the half-space it takes
@@ -5060,6 +5092,12 @@ fn blend_impl_tried(
                     false,
                     || build(&copy, mapped.as_ref(), &each),
                     || Ok(None),
+                    None,
+                    |made| Blended {
+                        dropped: vec![false; edges.len()],
+                        holes: Vec::new(),
+                        made,
+                    },
                 )
             })
         });
@@ -15029,17 +15067,128 @@ fn chamfer_sides_impl_in(
         )
     };
     match in_turn {
-        InTurn::No => held_or_one_offset(body, true, once, || {
+        InTurn::No => {
             let sizes = apex_cone::Sizes::Sides {
                 along,
                 distance,
                 second,
             };
-            let made = rim_round::chamfer_round_the_rim(body, order, edges, sizes, contract, None)?;
-            Ok(made.map(|_| ()))
-        }),
+            let round_the_rim = || {
+                rim_round::chamfer_round_the_rim(body, order, edges, sizes, contract, None)
+                    .map(|made| made.map(|_| ()))
+            };
+            let asked = other_side::Asked {
+                order,
+                edges,
+                sizes,
+                contract,
+                judge: None,
+            };
+            held_or_one_offset(body, true, once, round_the_rim, Some(asked), |_| ())
+        }
         InTurn::Yes => once(),
     }
+}
+
+/// [`tried_with_one_offset`], and where that is refused for a chamfer `asked` for (`None`: not one
+/// this can say more of), the ways to build it that it never comes to. They are tried only
+/// here, last, so a chamfer it builds comes out as it always has:
+/// 1. `attempt` with each rail's end looked for on the picked edge only
+///    ([`with_rail_ends_on_the_picked_edge`], solidcraft#42377), where the edge's two faces also meet
+///    along another edge. Then so with the seams cleared, where one was met.
+/// 2. the part less what the chamfer takes off it ([`other_side`], solidcraft#43332), its faces told
+///    by `made_of`: only where the edge's faces meet twice, or a chamfer of it came out on the wrong
+///    side of its cut.
+///
+/// Where these are refused too, the first refusal is the answer. They are left out where the traces
+/// ended at the edge are: for a size only tried to see what fits, and where this is not
+/// `first_asked`.
+///
+/// [`with_rail_ends_on_the_picked_edge`]: solidcore::blend::fillet_executive::session::with_rail_ends_on_the_picked_edge
+fn held_or_one_offset<T>(
+    body: &Body,
+    first_asked: bool,
+    attempt: impl Fn() -> Result<T>,
+    round_the_rim: impl Fn() -> Result<Option<T>>,
+    asked: Option<other_side::Asked<'_>>,
+    made_of: impl Fn(Vec<usize>) -> T,
+) -> Result<T> {
+    use solidcore::blend::fillet_executive::session::{
+        open_chains_held_stationwise, with_rail_ends_on_the_picked_edge,
+    };
+    let before = open_chains_held_stationwise();
+    let edits = body.edits_now();
+    let (first, mut chip) =
+        other_side::watching(|| tried_with_one_offset(body, first_asked, &attempt, round_the_rim));
+    let refused = match first {
+        Err(e) if !stops_the_work(&e) => e,
+        made => return made,
+    };
+    // a refusal of the arguments, or before any chamfer was traced, is no matter of a side
+    let traced = open_chains_held_stationwise() != before || chip.is_some();
+    let Some(asked) = asked.filter(|_| {
+        traced
+            && first_asked
+            && !estimated_sizes()
+            && !matches!(rim_chamfers(), RimChamfers::Only | RimChamfers::Asked)
+    }) else {
+        return Err(refused);
+    };
+    let note = crate::session::note();
+    let code = crate::session::code_now();
+    let put_back = || {
+        crate::session::note_back(note);
+        crate::session::code_back(code);
+    };
+    let twin = match other_side::has_a_twin(body, asked) {
+        Err(e) if stops_the_work(&e) => return Err(e),
+        Err(_) => {
+            put_back();
+            false
+        }
+        Ok(found) => found,
+    };
+    if twin {
+        let mut seams = false;
+        for clear in [false, true] {
+            if clear && !seams {
+                break;
+            }
+            let ((held, seam), wrong) = other_side::watching(|| {
+                watching_seams_to_clear(|| {
+                    crate::attempts::run("ops.blend.chamfer_rail_ends_on_the_picked_edge", || {
+                        crate::body::expecting_unchanged(body, edits, || {
+                            with_rail_ends_on_the_picked_edge(|| {
+                                if clear {
+                                    with_seams_cleared(&attempt)
+                                } else {
+                                    attempt()
+                                }
+                            })
+                        })
+                    })
+                })
+            });
+            seams |= seam;
+            chip = chip.or(wrong);
+            match held {
+                Err(e) if !stops_the_work(&e) => put_back(),
+                made => return made,
+            }
+        }
+    }
+    if twin || chip.is_some() {
+        match crate::attempts::run_opt("ops.blend.chamfer_other_side", || {
+            crate::body::expecting_unchanged(body, edits, || {
+                other_side::other_side(body, asked, chip)
+            })
+        }) {
+            Ok(Some(made)) => return Ok(made_of(made)),
+            Err(e) if stops_the_work(&e) => return Err(e),
+            Ok(None) | Err(_) => put_back(),
+        }
+    }
+    Err(refused)
 }
 
 /// COMPROMISE (T-7073): `attempt`, and where it failed after chamfering an open chain, a creased
@@ -15053,8 +15202,9 @@ fn chamfer_sides_impl_in(
 /// loft from a circle to a polygon, solidcraft#38005).
 /// There the chamfer keeps main's offset, its setback varying with the wedge, rather than being
 /// refused. A cancellation, a fuel limit or a body changed meanwhile ends it at once.
-/// For two unequal setbacks, the preparation refuses that retry where its exact wedge
-/// measurements require different offsets: one constant pair would change the requested sizes.
+/// For two unequal setbacks along an open edge, the preparation refuses that retry where the one pair
+/// of offsets makes a size somewhere along the edge too far from the one asked. It is left out where a
+/// chamfer came out on the wrong side of its cut ([`other_side::Watch`]).
 ///
 /// Before that, `attempt` runs once more with the seams cleared ([`with_seams_cleared`]): a
 /// cylinder's seam is only its parameterisation, and one that splits the chain or lies under its
@@ -15077,7 +15227,7 @@ fn chamfer_sides_impl_in(
 /// all the others.
 ///
 /// [`watching_traces_past_the_edge`]: solidcore::blend::fillet_executive::session::watching_traces_past_the_edge
-fn held_or_one_offset<T>(
+fn tried_with_one_offset<T>(
     body: &Body,
     first_asked: bool,
     attempt: impl Fn() -> Result<T>,
@@ -15174,6 +15324,11 @@ fn held_or_one_offset<T>(
                 }
             }
         }
+    }
+    // a chamfer that came out on the wrong side of its cut is no reason to build one of other sizes:
+    // the caller has the ways to build this one ([`held_or_one_offset`])
+    if other_side::seen_a_wrong_side() {
+        return Err(refused);
     }
     match refused {
         // a refusal as too large for its faces (the room checks of a chamfer held at every

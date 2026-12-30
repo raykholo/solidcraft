@@ -4,8 +4,8 @@
 //! radius along the end edge instead, which on a narrow flat is past the flat's other edge, and
 //! found the mirror image of the end there: the chamfer ran along both edges, and only the
 //! cut-off chip was left, or far too much was taken off. These are parts on which the attempts before
-//! the one that ends at the edge are refused; where one of those builds the mirror image, it stays
-//! (#41907 is open for that).
+//! the one that ends at the edge are refused. One of those that builds the mirror image has lost the
+//! flat's other edge, and is refused for that too (#43332).
 //!
 //! The volumes are worked out apart from the kernel. At each height the chamfer runs straight
 //! from the flat to the cylinder, between the contacts of the ball that touches both from inside,

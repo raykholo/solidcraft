@@ -69,8 +69,9 @@
 //!   The same rails say whether two rounds next to each other round a vertex of four edges have
 //!   a crossing beside the vertex to mitre on (`rails_cross_beside_vertex`, read by
 //!   [`crate::blend::blend_corner::end_face_mitre`]).
-//! - **A held chamfer's rail end belongs to its selected edge (#42377).** A converged
-//!   root on the same two supports can belong to their other edge. The supports' tangent
+//! - **A held chamfer's rail end belongs to its selected edge (#42377).** Only within
+//!   `with_rail_ends_on_the_picked_edge`, a further try of a chamfer refused or built
+//!   wrong without it. A converged root on the same two supports can belong to their other edge. The supports' tangent
 //!   planes at the two feet identify the nearer shared support edge, including edges on
 //!   separate faces proved to lie on the same analytic supports. Connected pieces are kept
 //!   together; only a strictly nearer disconnected component continues the search.
@@ -1477,6 +1478,8 @@ fn rail_edgeuse_intersect(
         None => DirectTemporaryRadiusChange::default(),
     };
     let si = RailSolvers::geom_solver(fb, g)?;
+    let before = crate::blend::fillet_executive::session::rail_ends_on_the_picked_edge()
+        .then(|| tsect.clone());
     let result = {
         let fs = solvers.solver_ops_mut(si)?;
         fb.rail_edgeuse_intersect_with_geometry(k, g, fs, target, rail_index, side_eu, guess, tsect)
@@ -1486,12 +1489,14 @@ fn rail_edgeuse_intersect(
             change.revert(vrfs);
         }
     }
-    if matches!(result, Ok(Some(_)))
-        && !rail_section_belongs_to_edge(fb, k, g, solvers, target, tsect)?
-    {
-        // The equations name both supports, not which of their edges is being chamfered.
-        // Keep searching the side edge rather than ending this rail on the other root.
-        return Ok(None);
+    if let (Some(before), Ok(Some(_))) = (before, &result) {
+        if !rail_section_belongs_to_edge(fb, k, g, solvers, target, tsect)? {
+            // The equations name both supports, not which of their edges is being chamfered.
+            // Keep searching the side edge rather than ending this rail on the other root,
+            // from the section the search was at.
+            *tsect = before;
+            return Ok(None);
+        }
     }
     result
 }
@@ -1607,9 +1612,45 @@ fn section_belongs_to_support_edge(
     meet: Point3,
     tol: f64,
 ) -> Result<bool> {
+    let Some(shared) = edges_of_the_same_supports(k, target, selected)? else {
+        return Ok(true);
+    };
+    section_belongs_to_edge_component(k, target, selected, meet, tol, &shared)
+}
+
+/// The edges that the two faces of `edge` (or faces on the same surfaces) also meet along and that are
+/// not joined on to it: a flat cut on a cone's side meets it along two. A rail of a chamfer of `edge`
+/// can then end on another one, which [`with_rail_ends_on_the_picked_edge`] rules out. None for an
+/// edge that is not between two faces.
+///
+/// # Errors
+///
+/// Those of the topology and curve reads; a cancellation.
+///
+/// [`with_rail_ends_on_the_picked_edge`]: crate::blend::fillet_executive::session::with_rail_ends_on_the_picked_edge
+pub fn edges_apart_on_the_same_faces(
+    k: &Kernel,
+    target: &Brep,
+    edge: EdgeId,
+) -> Result<Vec<EdgeId>> {
+    let Some(mut shared) = edges_of_the_same_supports(k, target, edge)? else {
+        return Ok(Vec::new());
+    };
+    let joined = joined_edges(target, edge, &shared)?;
+    shared.retain(|id| !joined.contains(id));
+    Ok(shared)
+}
+
+/// The edges along which the supports of `selected`'s two faces meet ([`shared_support_edges`]);
+/// `None` for an edge that is not between two faces.
+fn edges_of_the_same_supports(
+    k: &Kernel,
+    target: &Brep,
+    selected: EdgeId,
+) -> Result<Option<Vec<EdgeId>>> {
     let faces = edge::faces(target, selected, None)?;
     let [first, second] = faces.as_slice() else {
-        return Ok(true);
+        return Ok(None);
     };
     let first_edges = crate::topology::face::edges(target, *first, None, false, None)?;
     let second_edges = crate::topology::face::edges(target, *second, None, false, None)?;
@@ -1620,13 +1661,31 @@ fn section_belongs_to_support_edge(
         })
     });
     let [first_support, second_support] = supports;
-    let shared = shared_support_edges(
+    shared_support_edges(
         k,
         target,
         [&first_edges, &second_edges],
         [first_support?, second_support?],
-    )?;
-    section_belongs_to_edge_component(k, target, selected, meet, tol, &shared)
+    )
+    .map(Some)
+}
+
+/// `selected` and those of `shared` joined on to it, vertex to vertex.
+fn joined_edges(target: &Brep, selected: EdgeId, shared: &[EdgeId]) -> Result<Vec<EdgeId>> {
+    let mut component = vec![selected];
+    let mut next = 0;
+    while let Some(&id) = component.get(next) {
+        next += 1;
+        let (start, end) = edge::start_end_vertices(target, id)?;
+        for v in [start, end].into_iter().flatten() {
+            for adjacent in vertex::edges(target, v, None)? {
+                if shared.contains(&adjacent) && !component.contains(&adjacent) {
+                    component.push(adjacent);
+                }
+            }
+        }
+    }
+    Ok(component)
 }
 
 /// Face identity alone misses a second branch carried by another face of the same support.
@@ -1685,19 +1744,7 @@ fn section_belongs_to_edge_component(
     if !shared.contains(&selected) {
         return Ok(true);
     }
-    let mut component = vec![selected];
-    let mut next = 0;
-    while let Some(&id) = component.get(next) {
-        next += 1;
-        let (start, end) = edge::start_end_vertices(target, id)?;
-        for v in [start, end].into_iter().flatten() {
-            for adjacent in vertex::edges(target, v, None)? {
-                if shared.contains(&adjacent) && !component.contains(&adjacent) {
-                    component.push(adjacent);
-                }
-            }
-        }
-    }
+    let component = joined_edges(target, selected, shared)?;
     if shared.iter().all(|id| component.contains(id)) {
         return Ok(true);
     }

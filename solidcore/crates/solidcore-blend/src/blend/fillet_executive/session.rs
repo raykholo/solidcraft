@@ -145,6 +145,8 @@ thread_local! {
     static OPEN_CHAINS_ONE_OFFSET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How far this thread's traces go past the edge's end.
     static EDGE_TRACES: std::cell::Cell<EdgeTraces> = const { std::cell::Cell::new(EdgeTraces::RunOn) };
+    /// [`with_rail_ends_on_the_picked_edge`] is running on this thread.
+    static RAIL_ENDS_ON_THE_PICKED_EDGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many chains (or single edges) this thread has chamfered station by station that
     /// may be tried again with one offset ([`open_chains_held_stationwise`]).
     static OPEN_CHAINS_STATIONWISE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -244,6 +246,32 @@ pub fn with_open_chains_one_offset<T>(f: impl FnOnce() -> T) -> T {
     }
     let _restore = Restore(OPEN_CHAINS_ONE_OFFSET.with(|c| c.replace(true)));
     f()
+}
+
+/// `f`, with each rail end of a chamfer held station by station looked for on the picked edge
+/// only (solidcraft#42377). Two faces can meet along two edges: a flat cut on a cone's side does.
+/// The equations of a rail's end name the two faces, not the edge, so their root can be the
+/// contact on the other edge. Within `f` such a root is not taken and the search goes on
+/// (`fillet_geom`), and the solve starts from the faces themselves, not from the offsets an
+/// earlier trial left (`fillet_standard_solver`).
+///
+/// For a caller whose blend was refused, or came out wrong, without it. The usual search finds the
+/// right end of most chamfers, and other starting points can lead it to another root of those.
+pub fn with_rail_ends_on_the_picked_edge<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let before = self.0;
+            RAIL_ENDS_ON_THE_PICKED_EDGE.with(|c| c.set(before));
+        }
+    }
+    let _restore = Restore(RAIL_ENDS_ON_THE_PICKED_EDGE.with(|c| c.replace(true)));
+    f()
+}
+
+/// Whether [`with_rail_ends_on_the_picked_edge`] is running on this thread.
+pub(crate) fn rail_ends_on_the_picked_edge() -> bool {
+    RAIL_ENDS_ON_THE_PICKED_EDGE.with(std::cell::Cell::get)
 }
 
 /// Whether [`with_open_chains_one_offset`] is running on this thread.

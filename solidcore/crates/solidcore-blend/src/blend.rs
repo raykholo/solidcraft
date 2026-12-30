@@ -17,6 +17,7 @@ pub use solidcore_kernel::blend::blend_setback;
 pub mod carried_face;
 pub mod chain_seams;
 pub mod chain_touches;
+pub mod chamfer_reach;
 pub mod chamfer_section;
 pub mod chamfer_side;
 pub mod closed_rim;
