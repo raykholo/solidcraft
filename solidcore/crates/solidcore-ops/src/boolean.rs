@@ -559,7 +559,7 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
         let done = match &hairpin {
             // (a later try: the walls are not taken apart, nor the planes' gap, inside it)
             Some(hairpin) => {
-                let done = k.with_clear_edges_first(|k| run(k, ca, cb));
+                let done = k.with_tight_hairpins(|k| run(k, ca, cb));
                 done.and_then(|done| hairpin.mended(k, done, op, expect, contract))
             }
             None => pair_past_leaning_walls(k, ca, cb, run),
@@ -3364,7 +3364,8 @@ mod tests {
     }
 
     /// A cylinder of `radius` and `height` that starts at `base`, its axis leaning by `lean` in the
-    /// plane y = 0, its seam away from that plane.
+    /// plane y = 0, its seam away from that plane, through its record as a feature is handed it: its
+    /// wall is then a cylinder, whatever the sweep made it.
     #[allow(clippy::disallowed_methods)] // the test's operands, not ops computing geometry
     fn leaning_cylinder(base: [f64; 3], lean: f64, radius: f64, height: f64) -> Body {
         use crate::sweep::{extrude, Curve, DraftCorner};
@@ -3377,7 +3378,10 @@ mod tests {
             start: 0.6,
             end: 0.6 + std::f64::consts::TAU,
         };
-        extrude(&[circle], axis, height, 0.0, DraftCorner::Curvature, true).unwrap()
+        let made = extrude(&[circle], axis, height, 0.0, DraftCorner::Curvature, true).unwrap();
+        Body::from_record(&made.to_record().unwrap().0, true)
+            .unwrap()
+            .0
     }
 
     /// #38747: which pairs of cylinders [`hairpin_witnesses`] finds, for walls of 10 about z and 3

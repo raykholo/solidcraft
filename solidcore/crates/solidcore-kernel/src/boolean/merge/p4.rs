@@ -2615,7 +2615,7 @@ fn clear_pairs_first(
     operation: BooleanOperation,
     pairs: Vec<(EdgeId, EdgeId)>,
 ) -> Result<Vec<(EdgeId, EdgeId)>> {
-    let mut ranked = Vec::with_capacity(pairs.len());
+    let mut ranked = Vec::new();
     for pair in pairs {
         let mut unclear = 0_usize;
         for in_other in [false, true] {
@@ -5329,7 +5329,7 @@ fn editing_stages(
             .copied()
             .zip(state.other_edges.iter().copied())
             .collect();
-        let edge_pairs = if kernels.primary.caches.clear_edges_first.get() {
+        let edge_pairs = if kernels.primary.caches.tight_hairpins.get() {
             clear_pairs_first(kernels, primary, other, operation, edge_pairs)?
         } else {
             edge_pairs

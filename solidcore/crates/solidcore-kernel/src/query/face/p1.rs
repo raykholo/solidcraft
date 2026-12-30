@@ -65,6 +65,7 @@ use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::math::{NOW, NOZ};
 use crate::query::brep::LazyBrep;
 use crate::query::face::p2::{face_surface_cache, stored_face_surface_cache, FaceSurfaceCache};
+use crate::surface::cone::hairpin::turns_tightly;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::surface::volume::Volume;
@@ -262,7 +263,8 @@ const WITNESS_HEIGHTS: [f64; 5] = [0.05, 0.25, 0.5, 0.75, 0.95];
 /// turns at its tip on a radius of `s / K`. `SmBSplineCurve` tests 13 and 14 refuse a radius below
 /// a ten-thousandth of the curve's size over its parameter's span, or of its size where the span is
 /// below 1. The size of the walls' common box bounds both, so `s / K` is compared with a
-/// ten-thousandth of that, by the greater `K`: a pair too many costs its caller a look at a result.
+/// ten-thousandth of that, by the greater `K` (`surface::cone::hairpin::turns_tightly`): a pair too
+/// many costs its caller a look at a result.
 /// The walls can cross so only where the distance of their axes comes as near `r + q` or `|r - q|` as
 /// the lean moves it over that box.
 ///
@@ -335,8 +337,7 @@ pub fn hairpin_witnesses(k: &Kernel, a: &Brep, b: &Brep) -> Result<Vec<Point3>> 
                 continue;
             }
             let size = both.size().length();
-            let bend = lean / (1.0 / p.radius + 1.0 / q.radius);
-            if bend.is_nan() || bend >= size * 1e-4 {
+            if !turns_tightly(lean, [p.radius, q.radius], size) {
                 continue;
             }
             // the point of `p`'s axis at a height, the nearest of `q`'s, and the way there

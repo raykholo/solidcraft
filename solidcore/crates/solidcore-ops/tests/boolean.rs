@@ -22770,14 +22770,18 @@ impl HairPlace {
     }
 }
 
-/// A cylinder as the application makes one, its axis in the plane y = 0 before it is `place`d, and
-/// through its record as a feature is handed it.
+/// Where the application's own cylinders have their seam, in radians from the plane of the axes.
+const HAIR_SEAM: f64 = 0.6131;
+
+/// A cylinder as the application makes one, its axis in the plane y = 0 before it is `place`d and
+/// its seam `seam` radians round it from there, through its record as a feature is handed it.
 #[allow(clippy::disallowed_methods)] // the test's frame, not ops geometry
 fn hair_overlap_cylinder(
     base: [f64; 3],
     axis: [f64; 3],
     radius: f64,
     height: f64,
+    seam: f64,
     place: HairPlace,
 ) -> Result<Body, String> {
     let axis = unit3(axis);
@@ -22786,8 +22790,8 @@ fn hair_overlap_cylinder(
         axis: place.of(axis),
         reference: place.of([axis[2], 0.0, -axis[0]]),
         radius,
-        start: 0.6131,
-        end: 0.6131 + TAU,
+        start: seam,
+        end: seam + TAU,
     };
     let made = extrude(
         &[circle],
@@ -22870,17 +22874,18 @@ impl HairRow {
         (whole, loss)
     }
 
-    /// The boolean tried as the application tries it, each answer through its record, and what is
-    /// wrong with it.
+    /// The boolean of the cylinder and the tool with their `seams`, tried as the application tries
+    /// it, each answer through its record, and what is wrong with it.
     #[allow(clippy::disallowed_methods)] // the test's closed form, not ops geometry
-    fn run(&self, place: HairPlace) -> Result<(), String> {
+    fn run(&self, seams: [f64; 2], place: HairPlace) -> Result<(), String> {
         let c = (1.0 - self.lean * self.lean).sqrt();
         let up = [0.0, 0.0, 1.0];
         let once = || -> Result<Body, String> {
-            let a = hair_overlap_cylinder([0.0; 3], up, self.radius, self.height, place)?;
+            let a = hair_overlap_cylinder([0.0; 3], up, self.radius, self.height, seams[0], place)?;
             let base = [self.at, 0.0, -1.0];
             let axis = [self.lean, 0.0, c];
-            let b = hair_overlap_cylinder(base, axis, self.tool, self.height + 2.0, place)?;
+            let long = self.height + 2.0;
+            let b = hair_overlap_cylinder(base, axis, self.tool, long, seams[1], place)?;
             let made = boolean(a, b, self.op).map_err(|e| e.to_string())?;
             made.map(|m| round_tripped(&m))
                 .ok_or_else(|| "nothing".to_owned())
@@ -22925,6 +22930,30 @@ impl HairRow {
     }
 }
 
+/// The two pairs of #38747: the cut and the intersection.
+fn hair_rows_of_the_issue() -> [HairRow; 2] {
+    [
+        HairRow {
+            name: "the issue's cut",
+            op: BooleanOp::Subtract,
+            radius: 10.432,
+            height: 19.783,
+            tool: 2.948,
+            lean: 9.172_114_295_293_407e-6,
+            at: 13.379_833_192_971_471,
+        },
+        HairRow {
+            name: "the issue's intersection",
+            op: BooleanOp::Intersect,
+            radius: 11.399,
+            height: 25.783,
+            tool: 1.797,
+            lean: -1.162_977_230_864_645e-5,
+            at: 9.602_235_843_046_417,
+        },
+    ]
+}
+
 /// #38747: two cylinders that pass each other by a hair at one end and lean apart, so that their walls
 /// cross in one narrow hairpin. The two examples of the issue (a cut refused since #38196, an
 /// intersection), and pairs of our own.
@@ -22949,25 +22978,10 @@ fn cylinders_that_cross_in_a_hairpin_are_cut_and_intersected() {
     use BooleanOp::{Intersect, Subtract};
     all_fixes();
     let own = [10.0, 20.0, 3.0];
+    let [cut, intersection] = hair_rows_of_the_issue();
     let rows = [
-        HairRow {
-            name: "the issue's cut",
-            op: Subtract,
-            radius: 10.432,
-            height: 19.783,
-            tool: 2.948,
-            lean: 9.172_114_295_293_407e-6,
-            at: 13.379_833_192_971_471,
-        },
-        HairRow {
-            name: "the issue's intersection",
-            op: Intersect,
-            radius: 11.399,
-            height: 25.783,
-            tool: 1.797,
-            lean: -1.162_977_230_864_645e-5,
-            at: 9.602_235_843_046_417,
-        },
+        cut,
+        intersection,
         HairRow::of_depth("a hair, cut", Subtract, own, 1e-5, 1.5e-4),
         HairRow::of_depth("a hair, shared", Intersect, own, -1e-5, 1.5e-4),
         HairRow::of_depth("half the limit", Subtract, own, 4.5e-4, 3.6e-3),
@@ -22977,8 +22991,34 @@ fn cylinders_that_cross_in_a_hairpin_are_cut_and_intersected() {
     let mut wrong = Vec::new();
     for row in &rows {
         for place in [HairPlace::AsGiven, HairPlace::Turned, HairPlace::Mirrored] {
-            if let Err(why) = row.run(place) {
+            if let Err(why) = row.run([HAIR_SEAM; 2], place) {
                 wrong.push(format!("{}, {place:?}: {why}", row.name));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #38747: the issue's two pairs with a seam where the hairpin turns, as cylinders drawn along x have
+/// theirs: the first one's, the tool's, or both, and the tool's a millionth of a radian off, which is
+/// 3e-6 or less from the tip. The tool of the cut faces the cylinder half a turn from its own x, the
+/// one inside the cylinder at it. Seams change no volume and no side of the walls, so each is held to
+/// what [`cylinders_that_cross_in_a_hairpin_are_cut_and_intersected`] derives.
+#[test]
+fn hairpins_that_turn_on_a_seam_are_cut_and_intersected() {
+    all_fixes();
+    let mut wrong = Vec::new();
+    for (row, facing) in hair_rows_of_the_issue().iter().zip([PI, 0.0]) {
+        for seams in [
+            [0.0, HAIR_SEAM],
+            [HAIR_SEAM, facing],
+            [0.0, facing],
+            [HAIR_SEAM, facing + 1e-6],
+        ] {
+            for place in [HairPlace::AsGiven, HairPlace::Turned, HairPlace::Mirrored] {
+                if let Err(why) = row.run(seams, place) {
+                    wrong.push(format!("{}, seams {seams:?}, {place:?}: {why}", row.name));
+                }
             }
         }
     }
