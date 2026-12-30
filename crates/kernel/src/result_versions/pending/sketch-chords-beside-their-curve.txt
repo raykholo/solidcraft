@@ -1,0 +1,1 @@
+sketch: joined areas no longer keep a hairline hole or crumb where one area has a curve and its neighbour the search's chords of it, so sketches cut by nearly equal splines build again (#44445)

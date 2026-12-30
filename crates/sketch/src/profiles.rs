@@ -2419,7 +2419,8 @@ enum Turns {
 /// Where two curves leave a point so nearly the same way that their bend alone would turn
 /// another way than their exact directions, both ways are tried. The one whose regions join into
 /// more area is taken, and of two within a strip of each other the one that joins into fewer
-/// outlines and pieces: there the regions' copies of a shared boundary are one curve.
+/// outlines and pieces: there the regions' copies of a shared boundary are one curve. Chords left
+/// beside the curve they were sampled from are no outline of their own ([`cancel_chorded_curves`]).
 fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
     let close = Close::exact();
     let exact = island_drawn(sk, curves, max_edges, &close);
@@ -5088,6 +5089,70 @@ fn cancel_opposite_pairs(segs: &[Seg2], loop_ids: &[usize], alive: &mut [bool], 
     shared
 }
 
+/// Cancel each free-form piece still left over against the chords of it that another region has
+/// for the same stretch, returning whether any was cancelled.
+///
+/// Two curves a hair apart near their shared end are told apart by the straight pieces the area
+/// search sampled them at. One region can then keep two or more of those pieces where its
+/// neighbour has the exact curve. Left over, the two bound a hole or a crumb well under a micron
+/// wide in the joined outline. Such a hole is no wall anybody drew, and it counted against the
+/// right reading in [`island_drawn_once`] (#44445).
+///
+/// Only chords go: each has both ends on the curve to [`MERGE_TOL`], and together they lead from
+/// its end back to its start, nowhere further from it than the search samples curves
+/// ([`SAMPLE_TOL`]). One straight piece alone is no such copy. It can be a line somebody drew
+/// across the curve's ends, so the narrow area between the two stays.
+fn cancel_chorded_curves(segs: &[Seg2], loop_ids: &[usize], alive: &mut [bool]) -> bool {
+    let left = |alive: &[bool], i: usize| alive.get(i).copied().unwrap_or(false);
+    let is_line = |s: &Seg2| matches!(s, Seg2::Line { .. });
+    let curves: Vec<usize> =
+        (0..segs.len()).filter(|&i| left(alive, i) && segs.get(i).is_some_and(|s| !is_line(s) && !matches!(s, Seg2::Arc { .. }))).collect();
+    if curves.is_empty() {
+        return false;
+    }
+    let mut starts = PointGrid::new(MERGE_TOL, segs.len());
+    for (k, s) in segs.iter().enumerate() {
+        if left(alive, k) && is_line(s) {
+            starts.insert(s.start(), k);
+        }
+    }
+    let mut shared = false;
+    for i in curves {
+        let Some(mut rest) = segs.get(i).copied() else { continue };
+        let mut chords: Vec<usize> = Vec::new();
+        let mut back = false;
+        // Every chord shortens what is left of the curve; no line is taken twice.
+        while !back && chords.len() < segs.len() {
+            let mut next: Option<(usize, f64)> = None;
+            starts.for_each_near(rest.end(), |k| {
+                if next.is_none_or(|(best, _)| k < best)
+                    && left(alive, k)
+                    && loop_ids.get(k) != loop_ids.get(i)
+                    && !chords.contains(&k)
+                    && let Some(at) = segs.get(k).and_then(|s| cad_geom::profile::chord_back_along(&rest, s, SAMPLE_TOL, MERGE_TOL))
+                {
+                    next = Some((k, at));
+                }
+            });
+            let Some((k, at)) = next else { break };
+            chords.push(k);
+            back = at <= 0.0;
+            if !back {
+                rest = rest.split_at(at).0;
+            }
+        }
+        if back && chords.len() > 1 {
+            for k in chords.into_iter().chain([i]) {
+                if let Some(a) = alive.get_mut(k) {
+                    *a = false;
+                }
+            }
+            shared = true;
+        }
+    }
+    shared
+}
+
 /// Whether two free-form overlap sub-segments stay within `carrier_tol` across their interior.
 /// The interval Bernstein certificate of whole-edge matching passes cubics directly; other pairs
 /// (including higher-degree Béziers or reparametrised curves) are checked along both chord-bounded
@@ -5368,6 +5433,7 @@ fn merge_distinct(regions: &[Region2]) -> Vec<Region2> {
     shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol, |a, b| {
         matches!((a, b), (Seg2::Cubic { .. }, Seg2::Cubic { .. })) && runs_alongside(a, b, tol)
     });
+    shared |= cancel_chorded_curves(&segs, &loop_ids, &mut alive);
     if !shared {
         return cad_geom::profile::absorb_contained_regions(regions.to_vec());
     }
@@ -6199,6 +6265,121 @@ mod tests {
             assert!(merged[0].holes.is_empty() && merged[0].outer.segs.iter().all(|s| matches!(s, Seg2::Line { .. })), "{turn}: {merged:?}");
             assert!((merged[0].area() - w * h).abs() < 1e-6, "{turn}: {merged:?}");
         }
+    }
+
+    /// #44445: a rectangle cut across by two or three fit splines with the same ends, their middle
+    /// points `gaps` above the lowest one's. Below 0.0001 mm the search tells them apart near
+    /// their ends by straight pieces beside the exact curve. The joined areas kept holes there,
+    /// and in the first sketch the two sides were not found, only the rectangle. 0.01 mm apart,
+    /// the strip is an area of its own.
+    ///
+    /// By hand: the splines run inside the rectangle, so the areas found are the two sides and
+    /// the strips between. All of them join to the rectangle, `w * h` with four straight edges.
+    /// The strips are no longer than 250 mm, so in the close sketches they hold less than
+    /// 250 * 0.00007 = 0.0175 mm^2, and the two sides are the rectangle to within that.
+    #[test]
+    fn a_rectangle_cut_by_splines_a_hair_apart_keeps_both_sides_and_joins_whole() {
+        // (width, height, y at the left, middle x, middle y, gaps, y at the right, areas)
+        let rows = [
+            (152.7, 63.5, 37.3, 42.8, 20.7, vec![0.0, 0.00002], 29.5, 2),
+            (53.8, 161.4, 89.1, 32.7, 48.0, vec![0.0, 0.00007], 75.9, 2),
+            (113.3, 185.7, 93.8, 80.3, 60.6, vec![0.0, 0.00007], 103.6, 2),
+            (141.9, 170.8, 71.8, 105.4, 41.1, vec![0.0, 0.01], 62.6, 3),
+            (97.4, 71.9, 38.6, 24.3, 22.8, vec![0.0, 0.00003, 0.00005], 33.1, 2),
+        ];
+        let mut wrong = Vec::new();
+        for (w, h, left, x, y, gaps, right, areas) in rows {
+            for (mirror, turn, swapped) in (0..8).map(|k| (k & 1 != 0, k & 2 != 0, k & 4 != 0)) {
+                let at = |x: f64, y: f64| {
+                    let x = if mirror { -x } else { x };
+                    if turn { Vec2::new(-y, x) } else { Vec2::new(x, y) }
+                };
+                let mut sk = Sketch::new();
+                for (a, b) in [((0.0, 0.0), (w, 0.0)), ((w, 0.0), (w, h)), ((w, h), (0.0, h)), ((0.0, h), (0.0, 0.0))] {
+                    sk.add_line(at(a.0, a.1), at(b.0, b.1), None, None, None).unwrap();
+                }
+                let mut ys: Vec<f64> = gaps.iter().map(|gap| y + *gap).collect();
+                if swapped {
+                    ys.reverse();
+                }
+                for y in ys {
+                    let pts = [(0.0, left), (x, y), (w, right)].into_iter().map(|(x, y)| sk.add_point(at(x, y), None).unwrap()).collect();
+                    let spline = CurveKind::Spline { pts, control: false, degree: 3, periodic: false, nurbs: None, handles: Vec::new() };
+                    sk.add_curve(spline, None).unwrap();
+                }
+                let found = find_profiles_checked(&sk);
+                let wide: Vec<f64> = found.profiles.iter().map(|p| p.region.area()).filter(|a| *a > 0.5).collect();
+                let regions: Vec<Region2> = found.profiles.into_iter().map(|p| p.region).collect();
+                let merged = merge_regions(&regions);
+                let whole = match merged.as_slice() {
+                    [r] => {
+                        r.holes.is_empty()
+                            && r.outer.segs.len() == 4
+                            && r.outer.segs.iter().all(|s| matches!(s, Seg2::Line { .. }))
+                            && (r.area() - w * h).abs() < 1e-6
+                    }
+                    _ => false,
+                };
+                if found.incomplete || wide.len() != areas || (wide.iter().sum::<f64>() - w * h).abs() > 0.0175 || !whole {
+                    wrong.push(format!("{w} x {h}, mirror={mirror}, turn={turn}, swapped={swapped}: areas {wide:?}, joined {merged:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+    }
+
+    /// Two rectangles 3 wide and 1 high meet at `y = 1`. The lower one's top edge bows up by
+    /// `3e*t*(1-t)`, 0.75e in the middle. The upper one has chords of that edge.
+    ///
+    /// By hand: the area under the bow is 1.5e, and under its two chords 1.125e. Either half of
+    /// the bow is a parabola 3e/16 high over its chord. At e = 0.0036 that is 0.000675 and at
+    /// e = 0.0048 it is 0.0009, within the 0.001 the search samples curves to: the chords are the
+    /// curve and the two join to 3 * 2. At e = 0.0064 it is 0.0012: both stay as they were,
+    /// 3 + 1.5e = 3.0096 and 3 - 1.125e = 2.9928. So do they where the upper one has one straight
+    /// line from end to end, which somebody can have drawn: 3 + 1.5e and 3.
+    #[test]
+    fn a_region_joins_one_that_has_chords_of_the_curve_between_them() {
+        let v = Vec2::new;
+        let line = |a, b| Seg2::Line { a, b };
+        let mut wrong = Vec::new();
+        for (e, chords, want) in [(0.0036, 2, vec![6.0]), (0.0048, 2, vec![6.0]), (0.0064, 2, vec![2.9928, 3.0096]), (0.0004, 1, vec![3.0, 3.0006])] {
+            let bow = Seg2::Cubic { p0: v(3.0, 1.0), p1: v(2.0, 1.0 + e), p2: v(1.0, 1.0 + e), p3: v(0.0, 1.0) };
+            let lower = vec![line(v(0.0, 0.0), v(3.0, 0.0)), line(v(3.0, 0.0), v(3.0, 1.0)), bow, line(v(0.0, 1.0), v(0.0, 0.0))];
+            let middle = v(1.5, 1.0 + 0.75 * e);
+            let (from, to) = (v(0.0, 1.0), v(3.0, 1.0));
+            let mut upper = if chords == 2 { vec![line(from, middle), line(middle, to)] } else { vec![line(from, to)] };
+            upper.extend([line(v(3.0, 1.0), v(3.0, 2.0)), line(v(3.0, 2.0), v(0.0, 2.0)), line(v(0.0, 2.0), v(0.0, 1.0))]);
+            for (mirror, turn, swapped) in (0..8).map(|k| (k & 1 != 0, k & 2 != 0, k & 4 != 0)) {
+                let place = |segs: &[Seg2]| Region2 {
+                    outer: Loop2 {
+                        segs: segs
+                            .iter()
+                            .map(|s| {
+                                s.map_controls(|p| {
+                                    let x = if mirror { -p.x } else { p.x };
+                                    if turn { v(-p.y, x) } else { v(x, p.y) }
+                                })
+                            })
+                            .collect(),
+                    },
+                    holes: Vec::new(),
+                };
+                let mut regions = vec![place(&lower), place(&upper)];
+                if swapped {
+                    regions.reverse();
+                }
+                let merged = merge_regions(&regions);
+                let mut areas: Vec<f64> = merged.iter().map(Region2::area).collect();
+                areas.sort_by(f64::total_cmp);
+                let same = areas.len() == want.len() && areas.iter().zip(&want).all(|(a, w)| (a - w).abs() < 1e-9);
+                let plain = want.len() != 1 || merged.iter().all(|r| r.holes.is_empty() && r.outer.segs.len() == 4);
+                if !same || !plain {
+                    let case = format!("e={e}, chords={chords}, mirror={mirror}, turn={turn}, swapped={swapped}");
+                    wrong.push(format!("{case}: {areas:?}, not {want:?}: {merged:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
     }
 
     /// Two rectangles 3 wide and 1 high meet at `y = 1`. The lower one's top edge bows by

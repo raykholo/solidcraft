@@ -6776,6 +6776,73 @@ fn extruding_all_regions_between_nearly_equal_fit_splines_keeps_the_whole_rectan
     }
 }
 
+/// #44445: a rectangle cut across by two or three fit splines with the same ends, at most
+/// 0.00007 mm apart in the middle, extruded by 5 mm. All its areas make one block of
+/// w * h * 5 mm^3 with six faces. The area below the splines and the one above build on their own
+/// too. Together they are the block less the strips between the splines, at most 250 mm long and
+/// 0.00007 mm wide: 250 * 0.00007 * 5 = 0.0875 mm^3.
+#[test]
+fn extruding_a_rectangle_cut_by_splines_a_hair_apart_builds_all_of_it_and_each_side() {
+    // (width, height, y at the left, middle x, the middle ys, y at the right)
+    let rows = [
+        (152.7, 63.5, 37.3, 42.8, vec![20.7, 20.70002], 29.5),
+        (53.8, 161.4, 89.1, 32.7, vec![48.0, 48.00007], 75.9),
+        (97.4, 71.9, 38.6, 24.3, vec![22.8, 22.80003, 22.80005], 33.1),
+    ];
+    let mut wrong = Vec::new();
+    for (w, h, left, x, ys, right) in rows {
+        for (mirror, turn, swapped) in [(false, false, false), (true, false, false), (false, true, false), (false, false, true)] {
+            let at = |x: f64, y: f64| {
+                let x = if mirror { -x } else { x };
+                if turn { [-y, x] } else { [x, y] }
+            };
+            let case = format!("{w} x {h}, mirror={mirror}, turn={turn}, swapped={swapped}");
+            let picks = [("all", json!("all")), ("below", json!([{"point": at(w / 2.0, 1.0)}])), ("above", json!([{"point": at(w / 2.0, h - 1.0)}]))];
+            let mut ys = ys.clone();
+            if swapped {
+                ys.reverse();
+            }
+            let mut volumes = Vec::new();
+            for (name, profiles) in picks {
+                let mut s = crate::session();
+                s.execute("sketch.create", &json!({"plane": "XY", "name": "S"})).unwrap_or_else(|e| panic!("{case}: sketch: {e:?}"));
+                for (a, b) in [((0.0, 0.0), (w, 0.0)), ((w, 0.0), (w, h)), ((w, h), (0.0, h)), ((0.0, h), (0.0, 0.0))] {
+                    s.execute("sketch.line", &json!({"points": [at(a.0, a.1), at(b.0, b.1)], "infer": false}))
+                        .unwrap_or_else(|e| panic!("{case}: line: {e:?}"));
+                }
+                for &y in &ys {
+                    s.execute("sketch.spline.fit_point", &json!({"points": [at(0.0, left), at(x, y), at(w, right)]}))
+                        .unwrap_or_else(|e| panic!("{case}: spline: {e:?}"));
+                }
+                s.execute("sketch.finish", &json!({})).unwrap_or_else(|e| panic!("{case}: finish: {e:?}"));
+                if let Err(e) = s.execute("solid.extrude", &json!({"sketch": "S", "profiles": profiles, "distance": 5})) {
+                    wrong.push(format!("{case}: {name}: {e:?}"));
+                    continue;
+                }
+                let state = s.model.state();
+                let [made] = state.bodies.as_slice() else {
+                    wrong.push(format!("{case}: {name}: {} bodies", state.bodies.len()));
+                    continue;
+                };
+                if !made.body.validity().is_empty() || (name == "all" && made.body.face_count() != 6) {
+                    wrong.push(format!("{case}: {name}: {} faces, {:?}", made.body.face_count(), made.body.validity()));
+                }
+                match solidcraft_kernel::measure(&made.body) {
+                    Ok(measured) => volumes.push(measured.volume),
+                    Err(e) => wrong.push(format!("{case}: {name}: measure: {e:?}")),
+                }
+            }
+            if let [all, below, above] = volumes[..] {
+                let block = w * h * 5.0;
+                if (all - block).abs() > 1e-5 || (below + above - block).abs() > 0.0875 {
+                    wrong.push(format!("{case}: volumes {all}, {below} and {above}, not {block}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
 /// #22139: the lower plate meets the upper one at z = 0, with its first sketch corner
 /// shifted by 2e-5 mm in both directions. The original public sketch/extrude path must
 /// join them, including the first extrusion's rebuilt operand, as one closed body.

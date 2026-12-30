@@ -627,6 +627,37 @@ pub fn without_strips_inside(regions: Vec<Region2>, hair: f64, tol: f64) -> Vec<
         .collect()
 }
 
+/// Where the straight piece `chord`, which leaves the end of the free-form `curve`, comes back to
+/// it: the curve's parameter there, 0 at its start. `None` unless both ends of the chord lie on
+/// the curve within `tol` and the part of the curve between them stays within `sag` of the chord.
+/// [`Seg2Geom::chords`] decides, the bound [`Seg2Geom::polyline`] takes its steps by: every chord
+/// of a polyline sampled at `sag` passes, however much of `sag` it uses. The control points can
+/// stand off a chord by a third more than the curve does, so they would turn the longest away.
+#[must_use]
+pub fn chord_back_along(curve: &Seg2, chord: &Seg2, sag: f64, tol: f64) -> Option<f64> {
+    let Seg2::Line { a, b } = *chord else {
+        return None;
+    };
+    if matches!(curve, Seg2::Line { .. } | Seg2::Arc { .. }) || a.dist(curve.end()) > tol {
+        return None;
+    }
+    let at = if b.dist(curve.start()) <= tol {
+        0.0
+    } else {
+        curve.closest_param(b)
+    };
+    if !at.is_finite() || at >= 1.0 - 1e-9 || curve.point_at(at).dist(b) > tol {
+        return None;
+    }
+    let over = if at > 0.0 {
+        curve.split_at(at).1
+    } else {
+        *curve
+    };
+    // The slack is round-off's: a chord that uses all of `sag` counts as one.
+    (over.chords(sag) <= 1.0 + 1e-6).then_some(at)
+}
+
 /// Absorb union regions certified to lie inside a larger, hole-free polygon.
 /// Convex containers use each exact curve's control hull in every supporting half-plane.
 /// Otherwise outline supports must separate the full hull from every boundary edge;
@@ -2813,6 +2844,53 @@ mod tests {
         nested.push(square(190.0, 190.0, 0.5));
         assert_eq!(absorb_contained_regions(nested), apart);
         assert_eq!(HULL_TESTS.with(std::cell::Cell::get), 1);
+    }
+
+    /// The cubic runs from (3,1) back to (0,1) with x = 3-3t and height 1+3e*t*(1-t). Half way it
+    /// is at (1.5, 1+0.75e). Either half is a parabola with a sag of 6e*(1/2)^2/8 = 3e/16 over its
+    /// chord. With 1e-3 allowed, e = 3.6e-3 (6.75e-4) and e = 4.8e-3 (9e-4) are chords of the
+    /// curve and e = 6.4e-3 (1.2e-3) is not. At e = 4.8e-3 the inner control points stand
+    /// 0.25e = 1.2e-3 off, further than the curve ever does.
+    #[test]
+    fn a_chord_leads_back_along_the_curve_it_was_cut_from() {
+        let mut wrong = Vec::new();
+        for (e, chorded) in [(3.6e-3, true), (4.8e-3, true), (6.4e-3, false)] {
+            let curve = Seg2::Cubic {
+                p0: Vec2::new(3.0, 1.0),
+                p1: Vec2::new(2.0, 1.0 + e),
+                p2: Vec2::new(1.0, 1.0 + e),
+                p3: Vec2::new(0.0, 1.0),
+            };
+            let middle = Vec2::new(1.5, 1.0 + 0.75 * e);
+            let line = |a, b| Seg2::Line { a, b };
+            let first = line(curve.end(), middle);
+            let rest = curve.split_at(0.5).0;
+            let last = line(middle, curve.start());
+            let rows = [
+                ("first", curve, first, chorded.then_some(0.5)),
+                ("last", rest, last, chorded.then_some(0.0)),
+                // Half the way up the chord is off the curve.
+                (
+                    "short",
+                    curve,
+                    line(curve.end(), (curve.end() + middle) * 0.5),
+                    None,
+                ),
+                ("from the middle", curve, last, None),
+                ("a curve", curve, rest, None),
+            ];
+            for (name, curve, chord, want) in rows {
+                let got = chord_back_along(&curve, &chord, 1e-3, 1e-6);
+                let same = match (got, want) {
+                    (Some(g), Some(w)) => (g - w).abs() < 1e-9,
+                    (g, w) => g.is_none() && w.is_none(),
+                };
+                if !same {
+                    wrong.push(format!("e={e} {name}: {got:?}, not {want:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// The cubic lens has x=3t and height 3e*t*(1-t), e=4e-5 mm, hence area
