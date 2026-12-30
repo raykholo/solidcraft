@@ -534,6 +534,19 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             && edges_proved_apart(k, geometry, pc1, pc2)?
         {
             if boundaries.are_apart_from_rims() {
+                if crate::probe::on(k) {
+                    let at = crossing
+                        .and_then(|(c, t)| geometry.curve(c)?.evaluate_point(k, t).ok())
+                        .unwrap_or(Vec3::UNDEF);
+                    crate::probe::line(format_args!(
+                        "vertex refused, its edges are proved apart: at ({}, {}, {}) edge params {} {}",
+                        at.x,
+                        at.y,
+                        at.z,
+                        pc1.t_param(),
+                        pc2.t_param()
+                    ));
+                }
                 return Ok((None, false));
             }
             boundaries.note_on_rim();

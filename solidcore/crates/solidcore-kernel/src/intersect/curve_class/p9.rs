@@ -1264,6 +1264,25 @@ impl<O: ClassObject> CurveClassification<O> {
             {
                 let coincident = coincidence_tol_3d(k, source_zone, edge_zone);
                 let crossing = find(min2(tolerance, coincident))?;
+                if crate::probe::on(k) {
+                    let ends = [self.interval().min(), self.interval().max()];
+                    for (name, set) in [("usual", &found), ("narrow", &crossing)] {
+                        for s in set.as_slice() {
+                            let (t, u) = (s.start.param(0)?, s.start.param(1)?);
+                            let at = working.evaluate_point(k, t)?;
+                            let gap = at.distance(target.evaluate_point(k, u)?);
+                            crate::probe::line(format_args!(
+                                "contact {name}: {:?} t={t} of {ends:?} at ({}, {}, {}) gap={gap:e} within={tolerance:e}/{coincident:e}",
+                                s.solution_type, at.x, at.y, at.z
+                            ));
+                        }
+                    }
+                    if crossing.is_empty() {
+                        crate::probe::line(format_args!(
+                            "contact narrow: none, the usual one is kept"
+                        ));
+                    }
+                }
                 if !crossing.is_empty() {
                     found = crossing;
                 }

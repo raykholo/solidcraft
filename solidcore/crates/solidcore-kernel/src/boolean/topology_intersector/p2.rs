@@ -2122,6 +2122,29 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     };
                     *cc1.at_mut(ll)? = ci1;
                     *cc2.at_mut(ll)? = ci2;
+                    if crate::probe::on(k) {
+                        let curve = curve_of(&*brep, cc1.curve())?;
+                        let a = curve.evaluate_point(k, ci1.interval.min())?;
+                        let b = curve.evaluate_point(k, ci1.interval.max())?;
+                        let inside = [&ci1.mid, &ci2.mid]
+                            .iter()
+                            .all(|pc| can_imprint(pc.point_class()));
+                        if found.is_some() || inside || a.distance(b) < 1e-2 {
+                            crate::probe::line(format_args!(
+                                "piece {ll}/{num_ivls} edge={:?} ({}, {}, {}) to ({}, {}, {}) long={:e} first={:?} second={:?}",
+                                found.map(|pe| pe.index()),
+                                a.x,
+                                a.y,
+                                a.z,
+                                b.x,
+                                b.y,
+                                b.z,
+                                a.distance(b),
+                                [&ci1.start, &ci1.mid, &ci1.end].map(|pc| pc.point_class()),
+                                [&ci2.start, &ci2.mid, &ci2.end].map(|pc| pc.point_class()),
+                            ));
+                        }
+                    }
 
                     // remember pNewPE is part of the trim boundary of this
                     // coincident face pair
@@ -2206,6 +2229,34 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         // `remove_coincident_no_edge_proto_vertex` never edits `proto_edges`, so snapshot
         // the list once outside the loop).
         remove_coincident_proto_vertices(k, &*brep, mgr, &pe_boxes)?;
+        if crate::probe::on(k) {
+            crate::probe::line(format_args!(
+                "all pieces done: {} edges, {} vertices; a vertex with one edge leaves its loop open",
+                mgr.proto_edges().len(),
+                mgr.proto_vertices().len()
+            ));
+            for &id in mgr.proto_vertices() {
+                let Some(pv) = mgr.proto_vertex(id) else {
+                    continue;
+                };
+                let at = pv.position();
+                let made_by: Vec<_> = pv
+                    .vertex_definitions()
+                    .iter()
+                    .filter_map(|&vd| mgr.vertex_def(vd))
+                    .map(|vd| (vd.brep1_topo_type(), vd.brep2_topo_type()))
+                    .collect();
+                crate::probe::line(format_args!(
+                    "vertex {} at ({}, {}, {}) tolerance={:e} edges={} from {made_by:?}",
+                    id.index(),
+                    at.x,
+                    at.y,
+                    at.z,
+                    pv.tolerance(k),
+                    pv.num_proto_edges()
+                ));
+            }
+        }
 
         Ok(deleted)
     }

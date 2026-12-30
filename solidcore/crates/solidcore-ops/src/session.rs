@@ -873,6 +873,16 @@ pub fn settling_cylinder_boundaries<T>(
             entry.built();
             return answer;
         }
+        if name == "ops.cut.cylinder_boundaries_apart_from_rims" {
+            let words = DETAIL.with(|d| d.borrow().clone());
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "PROBE the third way does not hold: refused={} failure={words:?}",
+                    refused(&answer)
+                );
+            }
+        }
         entry.none("the answer does not hold");
     }
     DETAIL.with(|d| d.replace(words));
