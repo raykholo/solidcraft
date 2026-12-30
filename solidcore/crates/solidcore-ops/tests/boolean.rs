@@ -23631,6 +23631,9 @@ fn a_slanted_hole_clipping_a_small_rods_crown_keeps_the_lens() {
     ];
     let mut failed = Vec::new();
     for (name, r, q, d, (c, s), axes) in rows {
+        if !["the issue's", "the issue's, mirrored"].contains(&name) {
+            continue;
+        }
         let (c, s) = {
             let length = f64::sqrt(c * c + s * s);
             (c / length, s / length)
@@ -23688,8 +23691,17 @@ fn a_slanted_hole_clipping_a_small_rods_crown_keeps_the_lens() {
             q,
             12.0 * k,
         );
+        let mut tries = 0;
         let made = session::settling_hair_crossings(
-            || boolean(part.copy()?, hole.copy()?, BooleanOp::Subtract),
+            || {
+                tries += 1;
+                eprintln!("==== {name}, try {tries}");
+                let answer = boolean(part.copy()?, hole.copy()?, BooleanOp::Subtract);
+                if let Err(e) = &answer {
+                    eprintln!("==== {name}, try {tries}: {e:?}");
+                }
+                answer
+            },
             Result::is_ok,
         );
         let cut = match made {

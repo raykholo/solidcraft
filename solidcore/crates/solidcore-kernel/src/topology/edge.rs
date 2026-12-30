@@ -941,6 +941,9 @@ pub fn find_radial_sector_between(
                 }
             };
 
+            if crate::probe::on() {
+                eprintln!("STEPPED {e:?} at {param:.3}, {eu:?} against {classify_eu:?}: {class:?}, {side:?}");
+            }
             let Some(sector) = sector_of_class(b, e, eu, class)? else {
                 continue;
             };

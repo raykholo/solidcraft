@@ -1225,6 +1225,18 @@ fn connect_edge_loops(
                         face,
                         surface_key,
                     };
+                    if crate::probe::on() {
+                        let all: Vec<_> = options
+                            .edgeuses
+                            .iter()
+                            .map(|&u| brep.edgeuse(u).map(|u| u.edge))
+                            .collect();
+                        eprintln!(
+                            "SECOND USE of {edge:?} by {face:?}, use {j} of loop {kk}, loops {:?}, edges {all:?}",
+                            options.edge_loops
+                        );
+                        crate::probe::edge(k, brep, edge, "used twice");
+                    }
                     match find_sector(k, brep, env, sector)? {
                         SectorFound::Found(found) => input_eu = found,
                         // Note the problem and carry on.

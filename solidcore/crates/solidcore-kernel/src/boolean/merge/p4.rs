@@ -1997,6 +1997,12 @@ fn classify_edge_faces(
                 other,
             )?
         };
+        if crate::probe::on() {
+            eprintln!(
+                "FACE {source_face:?} of the {} at {edge_id:?}: read as a lens or strip {strip:?}, known already {source_marked}",
+                if reverse { "hole" } else { "rod" }
+            );
+        }
         if let Some(r) = strip {
             if source_marked {
                 continue;
@@ -5242,6 +5248,18 @@ fn editing_stages(
             manifold,
             attributes,
         )?;
+        if crate::probe::on() {
+            eprintln!(
+                "COMMON: {} edges, {} vertices, loop closed {}",
+                state.edges.len(),
+                state.vertices.len(),
+                state.intersection_loop_closed
+            );
+            for (&e, &oe) in state.edges.iter().zip(&state.other_edges) {
+                crate::probe::edge(kernels.primary, primary, e, "rod's");
+                crate::probe::edge(kernels.primary, other, oe, "hole's");
+            }
+        }
         if operation == BooleanOperation::Imprint || options.imprinting {
             return Ok(true);
         }

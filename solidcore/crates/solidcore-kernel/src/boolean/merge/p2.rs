@@ -993,6 +993,11 @@ fn make_faceuse_attempt_with_precomputed(
                 copy,
             )?
             .ok_or(dangling(OP_FACEUSE, "merged edge use without edge"))?;
+            if crate::probe::on() {
+                eprintln!(
+                    "MAKE FACE of {face_to_make:?} in {region:?}: its {other_edge:?} is {brep_edge:?}"
+                );
+            }
 
             // Find the orientation of the Edgeuse to look for in the radial sector.
             let orient = orientation_to_find(

@@ -1229,6 +1229,15 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
             )?;
         }
 
+        if crate::probe::on() && !curves_3d.is_empty() {
+            eprintln!("CURVES of a face pair: {}", curves_3d.len());
+            for (c, t) in curves_3d.iter().zip(&curve_types) {
+                let i = c.natural_interval();
+                let at = [0.0, 0.25, 0.5, 0.75, 1.0].map(|x| c.evaluate_point(k, i.evaluate(x)));
+                eprintln!("  {t:?} {at:?}");
+            }
+        }
+
         // not upstream (#18117): a self intersection drops the curves that are the
         // surface's own closure, its seam's two sides meeting, and keeps every other
         if self.base.doing_self_intersection {

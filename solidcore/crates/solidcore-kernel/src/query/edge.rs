@@ -1084,6 +1084,9 @@ pub(crate) fn sector_of_crossing_cylinders(
         ))?
         .flatten();
         let Some(face) = face else {
+            if crate::probe::on() {
+                eprintln!("NORMALS {edge:?} at {param:.3}: the classified face tells no direction");
+            }
             continue;
         };
         let mut inside = Vec::new();
@@ -1097,9 +1100,32 @@ pub(crate) fn sector_of_crossing_cylinders(
                 ignored(wall_leaving(k, b, radial, at.this_param, point))?.flatten(),
             );
             let (Some(one), Some(two)) = bounds else {
+                if crate::probe::on() {
+                    eprintln!("NORMALS {edge:?} at {param:.3}, {eu:?}: a sector face tells no direction");
+                }
                 proved = false;
                 break;
             };
+            if crate::probe::on() {
+                eprintln!("NORMALS {edge:?} at {param:.3}, {eu:?} against {classify_eu:?}, point {point:?}");
+                for (what, p, q) in [
+                    ("sector", &one, &two),
+                    ("first and face", &one, &face),
+                    ("second and face", &two, &face),
+                ] {
+                    let e = (p.1.off_axis(point) - p.1.radius).abs()
+                        + (q.1.off_axis(point) - q.1.radius).abs();
+                    let c = 1.0 / p.1.radius + 1.0 / q.1.radius;
+                    let a = p.0.binormal.angle_between(q.0.binormal);
+                    eprintln!(
+                        "    {what}: angle {a:?}, off {e:.3e}, 8 c e {:.3e}, proved {}, directions {:?} {:?}",
+                        8.0 * c * e,
+                        order_is_proved(p, q, point),
+                        p.0.binormal,
+                        q.0.binormal
+                    );
+                }
+            }
             if ![(&one, &two), (&one, &face), (&two, &face)]
                 .into_iter()
                 .all(|(p, q)| order_is_proved(p, q, point))
@@ -1113,6 +1139,9 @@ pub(crate) fn sector_of_crossing_cylinders(
             if leaves.is_inside_sector(one.binormal, normal, two.binormal) {
                 inside.push(eu);
             }
+        }
+        if crate::probe::on() {
+            eprintln!("NORMALS {edge:?} at {param:.3}: proved {proved}, inside {inside:?} of {cands:?}");
         }
         if let (true, &[eu]) = (proved, inside.as_slice()) {
             return Ok(Some(eu));

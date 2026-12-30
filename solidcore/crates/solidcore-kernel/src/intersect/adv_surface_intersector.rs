@@ -875,6 +875,21 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                 proved_crossing
             };
 
+            if crate::probe::on() {
+                let at: Vec<_> = self
+                    .base
+                    .curve_points()
+                    .iter()
+                    .map(|&id| self.base.point(id).map(|p| p.crv_pos()))
+                    .collect();
+                eprintln!(
+                    "TRACE from {surf_pnt:?}, tolerance {:e}: small angle {low_angle_start}, closed {}, kept {keep_curve}, {} points {at:?}",
+                    self.base.this_approx_tol_3d,
+                    self.base.curve_is_closed,
+                    at.len()
+                );
+            }
+
             // turn m_vCurvePoints into an intersection curve
             let num_curves = out.curves_3d.len();
             match flush_curve(k, &mut self.base, out) {

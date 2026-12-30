@@ -566,6 +566,13 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
             }
             done
         });
+        if solidcore::probe::on() {
+            match &done {
+                Ok(Done::Refused(e)) => eprintln!("USUAL WAY: refused {e:?}"),
+                Ok(_) => eprintln!("USUAL WAY: an answer"),
+                Err(e) => eprintln!("USUAL WAY: error {e:?}"),
+            }
+        }
         if let Err(e) = &done {
             if matches!(
                 e.boolean_failure(),
@@ -635,9 +642,23 @@ fn cut_by_normals(k: &mut Kernel, mut a: Brep, mut b: Brep, expect: Expect) -> K
     let mut done = k.with_crossing_cylinders_read_at_edge(|k| {
         matched_pair(k, a, b, op, expect, Contract::Proved)
     });
-    if !refused_or_unsound(k, &mut done)? {
+    let unsound = refused_or_unsound(k, &mut done)?;
+    if solidcore::probe::on() {
+        match &done {
+            Ok(Done::Body(b, _)) => eprintln!("BY NORMALS: a body of {} faces", b.face_list().len()),
+            Ok(Done::Empty) => eprintln!("BY NORMALS: empty"),
+            Ok(Done::Refused(e)) => eprintln!("BY NORMALS: refused {e:?}"),
+            Err(e) => eprintln!("BY NORMALS: error {e:?}"),
+        }
+        eprintln!("BY NORMALS: refused or unsound {unsound}");
+    }
+    if !unsound {
         if let Done::Body(body, outward) = done? {
-            if has_every_piece(k, &body, &first, &second, op)? {
+            let every = has_every_piece(k, &body, &first, &second, op)?;
+            if solidcore::probe::on() {
+                eprintln!("BY NORMALS: has every piece {every}");
+            }
+            if every {
                 return Ok(Done::Body(body, outward));
             }
         }
