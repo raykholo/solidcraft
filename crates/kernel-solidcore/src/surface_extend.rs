@@ -6861,10 +6861,9 @@ mod tests {
             let why = extend_surface(&down, &side, &with(ExtendMode::Natural, ExtendLimit::UpTo(&above), true)).unwrap_err();
             assert!(matches!(&why, KernelError::Invalid(why) if why.contains("the target never meets the extension")), "{name}: {why:?}");
             // 60 out the wall is about 38 up and climbing; 8 out it is still falling
+            let (picked, longest) = (picked_edges(down.record(), down.size(), &side).unwrap(), down.size() * REACH);
             for (length, passed) in [(60.0, true), (8.0, false)] {
-                let (long, grown, ..) = continued(&down, &side, &picked_edges(down.record(), down.size(), &side).unwrap(), length, ExtendMode::Natural, false)
-                    .unwrap_or_else(|e| panic!("{name}, {length}: {e:?}"));
-                let longest = down.size() * REACH;
+                let (long, grown, ..) = continued(&down, &side, &picked, length, ExtendMode::Natural, false).unwrap();
                 let got = passed_for_good(&down, &long, &grown, [length, longest], ExtendMode::Natural, &above, &FarPoints::default()).unwrap();
                 assert_eq!(got, passed, "{name}, {length}");
             }
