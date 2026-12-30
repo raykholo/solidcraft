@@ -1,0 +1,6 @@
+solidcore-ops beside_a_flat
+solidcore-ops tilted_bore
+solidcore-ops circle_to_polygon_lofts_chamfer
+solidcore-blend two_offsets
+solidcore-blend chamfer_reach
+solidcraft-engine chamfer_beside
