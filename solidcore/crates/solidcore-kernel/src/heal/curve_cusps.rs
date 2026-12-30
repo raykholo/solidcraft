@@ -3147,12 +3147,12 @@ mod tests {
 
     /// The parabola `(a (2t - 1), c (2t - 1)², 0)`, `c = 10`, turns at `t = 1/2` on the radius
     /// `(2a)² / (8c) = a² / (2c)`. For `a = 0.02` that is 2e-5, and the check asks a ten-thousandth of
-    /// the size of a curve whose parameter spans 1 or less: 1e-3 of the whole curve and of each half. The piece `1/2 ± w` is `4 c w²`
-    /// high, `4 a w` wide: at `w = 1/8` that is 0.625 and asks 6.3e-5, at `1/16` 0.1563 and asks 1.6e-5.
-    /// So the window reaches `1/16` either way, and the next one within it `1/32`. Beside the first
-    /// the radius is `|v|³ / |v × a|`, with `v = (0.04, 5)` there and `v × a = 0.04 · 80`: 39, and
-    /// beside the second, with `v = (0.04, 2.5)`, 4.9. Turned end for end or mirrored the curve is
-    /// the same size.
+    /// the size of a curve whose parameter spans 1 or less: 1e-3 of the whole curve and of each
+    /// half. The piece `1/2 ± w` is `4 c w²` high, `4 a w` wide: at `w = 1/8` that is 0.625 and
+    /// asks 6.3e-5, at `1/16` 0.1563 and asks 1.6e-5. So the window reaches `1/16` either way, and
+    /// the next one within it `1/32`. Beside the first the radius is `|v|³ / |v × a|`, with `v =
+    /// (0.04, 5)` there and `v × a = 0.04 · 80`: 39, and beside the second, with `v = (0.04, 2.5)`,
+    /// 4.9. Turned end for end or mirrored the curve is the same size.
     /// With `a = 0.2` the bend's radius is 2e-3 and the whole curve passes.
     #[test]
     fn a_tight_bend_is_cut_out_where_a_cut_at_its_tip_does_not_do() {
