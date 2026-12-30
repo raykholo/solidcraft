@@ -29,8 +29,9 @@ The order is proved while a^2 > 8 c e, e = how far the edge's point lies off the
 | narrower angle | 0.0351 x 0.0039 | 0.00171 | 0.01540 | 4.6e-8 | 3.7e-6 |
 | larger | 0.1227 x 0.0160 | 0.00049 | 0.00375 | 6.3e-8 | 3.7e-6 |
 
-At the sides the most e is h/4 in the limit of a small angle; three rows that are said to pass
-have less room than the issue's at the tips and two at the sides. So no bound on overlap or
+At the sides the most e nears h/4 as the angle gets small. Of the rows that are said to pass, four
+have less room than the issue's at the tips (0.8e-5, 1.2e-5, narrower, larger) and four at the
+sides (0.8e-5, 1.2e-5, wider, square). So no bound on overlap or
 angle in the new try separates this row, and its mirror image, which passes, has every one of
 these numbers the same. What differs is where the crossing curve starts, how it is cut, its
 direction and its rounding. Edge tolerances are not known without a run.
