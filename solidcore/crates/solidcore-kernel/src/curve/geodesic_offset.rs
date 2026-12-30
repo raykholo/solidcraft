@@ -679,7 +679,7 @@ pub fn geodesic_from(
                 return Ok((end.p, stopped));
             }
         }
-        k.work_counters.add_geodesic_integrated();
+        eprintln!("PROBE to_side: chart {} flat {} exit {:?} len {s} along {along:?} at {:?} {flat:?}", shoot.unrolled.is_some(), flat.is_some(), flat.as_ref().map(|(c, f)| c.exit(f, along)), d.p);k.work_counters.add_geodesic_integrated();
         let mut steps = FIRST_STEPS;
         let (end, _, stopped) = shoot.integrate_over(start, steps, s)?;
         let mut last = (shoot.derivs(end, (0.0, 0.0))?.p, stopped);
@@ -822,7 +822,7 @@ pub fn geodesic_arc(
                 return Ok(end.p);
             }
         }
-        k.work_counters.add_geodesic_integrated();
+        eprintln!("PROBE arc: chart {} flat {} w {w:?} at {:?} {flat:?}", shoot.unrolled.is_some(), flat.is_some(), d.p);k.work_counters.add_geodesic_integrated();
         let (du, dv) = Shoot::parameter_direction(&d, w)?;
         let start = [uv.x, uv.y, du, dv];
         let mut steps = FIRST_STEPS;
@@ -1528,7 +1528,7 @@ impl Shoot<'_> {
                 return Ok((end.p, self.carried(end.along, end.normal)?));
             }
         }
-        k.work_counters.add_geodesic_integrated();
+        eprintln!("PROBE end_at: chart {} flat {:?} p {p:?} tangent {tangent:?}", self.unrolled.is_some(), self.unrolled_at(p));k.work_counters.add_geodesic_integrated();
         let foot = self
             .surface
             .drop_point::<NoObject>(k, p, self.domain, &DropPointOptions::default())
