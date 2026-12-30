@@ -658,6 +658,31 @@ pub fn chord_back_along(curve: &Seg2, chord: &Seg2, sag: f64, tol: f64) -> Optio
     (over.chords(sag) <= 1.0 + 1e-6).then_some(at)
 }
 
+/// Which of `sides` the segment `part` is a part of, run the same way: the place of the nearest
+/// one of its kind that has its start, middle and end within `tol`. `None` where no side has
+/// them.
+///
+/// Two sides of a strip narrower than `tol` are both near, but run opposite ways round it.
+#[must_use]
+pub fn side_along(part: &Seg2, sides: &[Seg2], tol: f64) -> Option<usize> {
+    let mut nearest: Option<(usize, f64)> = None;
+    for (k, side) in sides.iter().enumerate() {
+        if std::mem::discriminant(side) != std::mem::discriminant(part) {
+            continue;
+        }
+        let off = [part.start(), part.mid(), part.end()].map(|p| side.distance_to(p));
+        let along = side.derivative(side.closest_param(part.mid()));
+        if !off.iter().all(|d| *d <= tol) || along.dot(part.derivative(0.5)) <= 0.0 {
+            continue;
+        }
+        let far = off.into_iter().fold(0.0, f64::max);
+        if nearest.is_none_or(|(_, best)| far < best) {
+            nearest = Some((k, far));
+        }
+    }
+    nearest.map(|(k, _)| k)
+}
+
 /// Absorb union regions certified to lie inside a larger, hole-free polygon.
 /// Convex containers use each exact curve's control hull in every supporting half-plane.
 /// Otherwise outline supports must separate the full hull from every boundary edge;
@@ -2891,6 +2916,38 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The two long sides of a strip 1e-5 wide run opposite ways, so each is told from the other
+    /// although both are within the 1e-4 allowed. A part of a side is that side's; a line further
+    /// off, one across the strip and a curve on the side are not.
+    #[test]
+    fn a_part_of_a_side_is_told_from_the_side_across_a_strip() {
+        let v = Vec2::new;
+        let line = |a, b| Seg2::Line { a, b };
+        let sides = [
+            line(v(3.0, 1e-5), v(0.0, 1e-5)),
+            line(v(0.0, 0.0), v(3.0, 0.0)),
+        ];
+        let rows = [
+            (line(v(1.0, 0.0), v(2.0, 0.0)), Some(1)),
+            (line(v(1.0, 9e-6), v(2.0, 9e-6)), Some(1)),
+            (line(v(2.0, 0.0), v(1.0, 0.0)), Some(0)),
+            (line(v(1.0, -2e-4), v(2.0, -2e-4)), None),
+            (line(v(1.0, 0.0), v(4.0, 0.0)), None),
+            (
+                Seg2::Cubic {
+                    p0: v(0.0, 0.0),
+                    p1: v(1.0, 0.0),
+                    p2: v(2.0, 0.0),
+                    p3: v(3.0, 0.0),
+                },
+                None,
+            ),
+        ];
+        for (part, want) in rows {
+            assert_eq!(side_along(&part, &sides, 1e-4), want, "{part:?}");
+        }
     }
 
     /// The cubic lens has x=3t and height 3e*t*(1-t), e=4e-5 mm, hence area

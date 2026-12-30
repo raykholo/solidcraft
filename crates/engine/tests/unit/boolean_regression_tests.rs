@@ -6845,6 +6845,126 @@ fn extruding_a_rectangle_cut_by_splines_a_hair_apart_builds_all_of_it_and_each_s
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
+/// #44445: an area beside splines a hair apart has the faces of the splines that bound it, not of
+/// chords that jump from one to the next. Extruded by 5 mm, or 50 mm in the last sketch.
+///
+/// By hand: in the first sketch the lowest spline is lowest all along, so the area below has six
+/// faces: three sides, that spline, the bottom and the top. Its volume is 5 mm times the area
+/// under a natural spline through the three points, 2075.9081135946 mm^2. All areas together are the
+/// rectangle, a block with six faces. In the other sketches the splines cross, so an area has one
+/// face for each stretch of a spline. How many is not derived: the numbers are what the areas had
+/// when each was bounded by the splines (#44445), and more would be chords again.
+#[test]
+fn an_area_beside_splines_a_hair_apart_has_no_faces_of_their_chords() {
+    // (width, height, depth, each spline's points, the most faces below and above)
+    let rows = [
+        (
+            109.49739025565188,
+            44.67231314111164,
+            5.0,
+            [16.680851000809497, 16.68086612125101, 16.680982638111697]
+                .map(|y| vec![[0.0, 21.28773917807802], [27.37434756391297, y], [109.49739025565188, 25.59987180530217]])
+                .to_vec(),
+            (6, 11),
+        ),
+        (
+            88.30613513427022,
+            77.16130626509255,
+            5.0,
+            [[23.988073978333762, 45.923997356899406], [23.988043880139415, 45.92391010786087], [23.988038819327564, 45.92398572188855]]
+                .map(|[y0, y1]| {
+                    vec![[0.0, 40.020402484353106], [22.076533783567555, y0], [44.15306756713511, y1], [88.30613513427022, 33.50871539481777]]
+                })
+                .to_vec(),
+            (15, 11),
+        ),
+        (
+            587.6593639457144,
+            1029.6593725613277,
+            50.0,
+            [[576.8291824236302, 264.9829202119299], [576.8292462870984, 264.9830110742648]]
+                .map(|[y0, y1]| {
+                    vec![[0.0, 550.9401255534673], [146.9148409864286, y0], [391.772909297143, y1], [587.6593639457144, 548.0634340787715]]
+                })
+                .to_vec(),
+            (12, 18),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (w, h, depth, splines, (most_below, most_above)) in rows {
+        let picks = [
+            ("all", json!("all"), 6),
+            ("below", json!([{"point": [w / 2.0, 1.0]}]), most_below),
+            ("above", json!([{"point": [w / 2.0, h - 1.0]}]), most_above),
+        ];
+        for (name, profiles, most) in picks {
+            let case = format!("{w} x {h}: {name}");
+            let mut s = crate::session();
+            s.execute("sketch.create", &json!({"plane": "XY", "name": "S"})).unwrap_or_else(|e| panic!("{case}: sketch: {e:?}"));
+            for (a, b) in [([0.0, 0.0], [w, 0.0]), ([w, 0.0], [w, h]), ([w, h], [0.0, h]), ([0.0, h], [0.0, 0.0])] {
+                s.execute("sketch.line", &json!({"points": [a, b], "infer": false})).unwrap_or_else(|e| panic!("{case}: line: {e:?}"));
+            }
+            for points in &splines {
+                s.execute("sketch.spline.fit_point", &json!({"points": points})).unwrap_or_else(|e| panic!("{case}: spline: {e:?}"));
+            }
+            s.execute("sketch.finish", &json!({})).unwrap_or_else(|e| panic!("{case}: finish: {e:?}"));
+            if let Err(e) = s.execute("solid.extrude", &json!({"sketch": "S", "profiles": profiles, "distance": depth})) {
+                wrong.push(format!("{case}: {e:?}"));
+                continue;
+            }
+            let state = s.model.state();
+            let [made] = state.bodies.as_slice() else {
+                wrong.push(format!("{case}: {} bodies", state.bodies.len()));
+                continue;
+            };
+            if !made.body.validity().is_empty() || made.body.face_count() > most {
+                wrong.push(format!("{case}: {} faces, not {most}, {:?}", made.body.face_count(), made.body.validity()));
+            }
+            let volume = solidcraft_kernel::measure(&made.body).unwrap_or_else(|e| panic!("{case}: measure: {e:?}")).volume;
+            let want = match (name, most) {
+                ("all", _) => w * h * depth,
+                ("below", 6) => 2_075.908_113_594_6 * depth,
+                _ => continue,
+            };
+            if (volume - want).abs() > 1e-5 * depth {
+                wrong.push(format!("{case}: volume {volume}, not {want}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// #44445: the area below three splines a hair apart keeps its six faces and its volume when the
+/// rectangle around them is made higher or lower: its top side is no side of that area. The volume
+/// is 5 mm times the area under the lowest spline, 2075.9081135946 mm^2.
+#[test]
+fn an_area_below_splines_a_hair_apart_keeps_its_faces_when_the_rectangle_grows() {
+    let w = 109.49739025565188;
+    let mut s = crate::session();
+    s.execute("parameters.add", &json!({"name": "high", "expression": "44.67231314111164 mm"})).unwrap();
+    s.execute("sketch.create", &json!({"plane": "XY", "name": "S"})).unwrap();
+    let r = s.execute("sketch.rectangle.two_point", &json!({"p0": [0, 0], "p1": [w, 44.67231314111164]})).unwrap();
+    s.execute("sketch.constraint.coincident", &json!({"a": r["corners"]["bottom_left"], "b": "origin"})).unwrap();
+    s.execute("sketch.dimension", &json!({"entities": [r["sides"]["bottom"]], "value": w})).unwrap();
+    s.execute("sketch.dimension", &json!({"entities": [r["sides"]["left"]], "value": "high"})).unwrap();
+    for y in [16.680851000809497, 16.68086612125101, 16.680982638111697] {
+        let points = [[0.0, 21.28773917807802], [27.37434756391297, y], [w, 25.59987180530217]];
+        s.execute("sketch.spline.fit_point", &json!({"points": points})).unwrap();
+    }
+    s.execute("sketch.finish", &json!({})).unwrap();
+    s.execute("solid.extrude", &json!({"sketch": "S", "profiles": [{"point": [w / 2.0, 1.0]}], "distance": 5, "body_name": "Below"})).unwrap();
+    for high in [None, Some("60 mm"), Some("38 mm")] {
+        if let Some(high) = high {
+            s.execute("parameters.change", &json!({"name": "high", "expression": high})).unwrap_or_else(|e| panic!("{high}: {e:?}"));
+        }
+        let state = s.model.state();
+        let body = &state.body("Below").unwrap_or_else(|| panic!("{high:?}: no body")).body;
+        assert!(body.validity().is_empty(), "{high:?}: {:?}", body.validity());
+        assert_eq!(body.face_count(), 6, "{high:?}");
+        assert!((volume(&s, "Below") - 5.0 * 2_075.908_113_594_6).abs() < 5e-5, "{high:?}: {}", volume(&s, "Below"));
+    }
+}
+
 /// #22139: the lower plate meets the upper one at z = 0, with its first sketch corner
 /// shifted by 2e-5 mm in both directions. The original public sketch/extrude path must
 /// join them, including the first extrusion's rebuilt operand, as one closed body.

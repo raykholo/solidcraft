@@ -1,1 +1,1 @@
-sketch: a strip between nearly equal splines is no longer lost and left as a hairline hole, and both sides of an area they cut are found, so more such sketches build and either side can be picked (#44445)
+sketch: a strip lost between nearly equal splines is found from the sides beside it, which stay as they were, and both sides of an area the splines cut are found, so more such sketches build and either side can be picked (#44445)
