@@ -476,3 +476,34 @@ fn a_chamfer_on_either_edge_of_a_leaning_flat_has_the_two_sizes_asked() {
         }
     }
 }
+
+/// #43332: a chamfer between the round side of a tapered shaft and a flat cut on it, on either edge of
+/// the flat, takes the corner off and keeps the shaft. The first of these came out as the 2.7 mm3
+/// corner alone, with no message; the second was right in 0.77.0. The volumes are worked out by hand:
+/// at each height the chamfer runs between its two ends, each its distance from where the tangents of
+/// the two faces cross, the first distance along the round side, and the area it cuts off is added up
+/// over the height (`FLATTED_CONES` in solidcore-ops' `tests/blend.rs` has the formula).
+#[test]
+fn a_chamfer_beside_a_flat_on_a_tapered_shaft_keeps_the_shaft() {
+    let mut wrong = Vec::new();
+    for (foot, top, height, flat, pick, sizes, want) in [
+        (8.34, 5.171, 12.19, 4.602_012, [4.94553, -4.602_012, 6.095], [0.79, 0.7], 1_579.493_932),
+        (8.29, 5.223, 20.61, 4.282_614, [5.22585, -4.282_614, 10.305], [1.08, 0.99], 2_599.199_891),
+    ] {
+        for side in [1.0, -1.0] {
+            let mut s = Session::default();
+            run(&mut s, "solid.cone", json!({"radius": foot, "top_radius": top, "height": height, "body_name": "S"}));
+            run(&mut s, "solid.box", json!({"corner": [-99, -99, -9], "length": 198, "width": 99.0 - flat, "height": height + 20.0, "operation": "cut"}));
+            let edge = [side * pick[0], pick[1], pick[2]];
+            if let Err(e) = s.execute("solid.chamfer", &json!({"edges": [edge], "distance": sizes[0], "distance2": sizes[1]})) {
+                wrong.push(format!("radius {foot}, side {side}: {e}"));
+                continue;
+            }
+            let got = volume(&mut s);
+            if (got - want).abs() >= 1e-6 * want {
+                wrong.push(format!("radius {foot}, side {side}: {got} against {want}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
