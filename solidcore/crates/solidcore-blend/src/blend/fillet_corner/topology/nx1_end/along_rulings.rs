@@ -508,7 +508,9 @@ pub(super) fn band_ends_along_rulings(
         if (from - low).cross(along).length() <= tol * along.length() {
             continue; // the seam
         }
-        if band.may_meet([low, high], tol) {
+        let past = band.may_meet([low, high], tol);
+        eprintln!("PROBE vertex {at:?} far ruling {low:?} {high:?} met by the band: {past}");
+        if past {
             return Ok(None);
         }
     }
