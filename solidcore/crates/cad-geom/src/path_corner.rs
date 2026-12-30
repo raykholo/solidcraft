@@ -1613,6 +1613,16 @@ mod tests {
     /// each of them `6 (tan(a/2) + tan(b/2))` long between its turns `a` and `b`. The two long
     /// runs beside them then go on together from the origin, on the plane halving the angle
     /// between them: they may be in line, or turn away from the side.
+    ///
+    /// Past the spot the run ends on that plane, so `h` further out it is `h tan(w/2)` shorter, `w`
+    /// the turn on the whole, where its own corner of the turn `t` made it `h tan(t/2)` shorter.
+    /// The change is the triangle between the two: `h^2 |tan(w/2) - tan(t/2)| / 2`. For 0, -50, 50
+    /// and 0 degrees, `h` = 4.501, it adds 4.501^2 tan(25) / 2 = 4.7235, all of what lies behind
+    /// the plane x = 0 there.
+    ///
+    /// Any two turns beside each other here go toward the side together, else the run between them
+    /// had no length. So three runs, between four turns, never leave the path in line on the whole;
+    /// two and four can.
     #[test]
     fn runs_lost_in_one_place_are_lost_together() {
         let spot = 6.0_f64;
@@ -1680,9 +1690,14 @@ mod tests {
                     let halves = |p: Vec3| halving.cross(Vec2::new(p.x, mirror * p.y)).abs() < 1e-9;
                     let old = |p: &Vec3| out(kept, *p) && out(beside, *p);
                     let new = |p: &Vec3| out(kept, *p) && out(other, *p) && halves(*p);
+                    let bend = |turn: f64| crate::det::tan((0.5 * turn).to_radians());
+                    let beyond = past - spot;
+                    let area = 0.5 * beyond * beyond * (bend(turned) - bend(turn)).abs();
+                    // (the prism starts below the path's plane, by its pad)
                     let right = before.is_empty()
                         && corners.len() == 3
-                        && corners.iter().any(|p| p.len() < 1e-9)
+                        && (prism.outline.signed_area() - area).abs() < 1e-9
+                        && corners.iter().any(|p| far(p.x, p.y) < 1e-9)
                         && corners.iter().any(old)
                         && corners.iter().any(new);
                     if !right {
@@ -1706,6 +1721,51 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The V of the headings -50 and 50 above with its tip cut off by a level run at y = -8. That
+    /// run goes first, where it meets the V's tip: `-8 + d = -(6 - d) / cos(50)`, so at the level
+    /// 2.4011. The two sides of the V then meet each other and go at the origin, at the level 6,
+    /// where three runs are gone and the path turns by nothing on the whole. The outer runs are cut
+    /// as beside the whole V: the plane x = 0 in place of the one at 25 degrees to it.
+    #[test]
+    fn three_lost_runs_may_leave_the_path_in_line() {
+        let tilt = 50.0_f64.to_radians();
+        let top = 6.0 * crate::det::tan(0.5 * tilt);
+        let low = (6.0 / crate::det::cos(tilt) - 8.0) / crate::det::tan(tilt);
+        let path = [
+            [-top - 30.0, -6.0],
+            [-top, -6.0],
+            [-low, -8.0],
+            [low, -8.0],
+            [top, -6.0],
+            [top + 30.0, -6.0],
+        ];
+        for mirror in [1.0, -1.0] {
+            let runs = runs(&path, mirror);
+            for (kept, side) in [(0, CornerSide::Before), (4, CornerSide::After)] {
+                let c = end_of(&runs, kept, side).unwrap();
+                for inner in [2.3, 2.5, 5.9] {
+                    let got = c.adjustments(&to_the_side(&c, mirror, inner));
+                    assert!(got.is_empty(), "{mirror}, {side:?}, {inner}: {got:?}");
+                }
+                let got = c.adjustments(&to_the_side(&c, mirror, 10.0));
+                let [MitreAdjustment::Add(prism)] = got.as_slice() else {
+                    panic!("{mirror}, {side:?}: {got:?}")
+                };
+                // From the origin up to the reach, 10.501 from the outer runs' line.
+                let area = 0.5 * 4.501 * 4.501 * crate::det::tan(0.5 * tilt);
+                assert!((prism.outline.signed_area() - area).abs() < 1e-9);
+                for y in [0.0, 4.501] {
+                    let here = |s: &Seg2| {
+                        let p = prism.plane.to_world(s.start());
+                        far(p.x, mirror * p.y - y) < 1e-9
+                    };
+                    let any = prism.outline.segs.iter().any(here);
+                    assert!(any, "{mirror}, {side:?}: no corner at (0, {y}) in {got:?}");
+                }
+            }
+        }
     }
 
     /// Where a stretch of lost runs reaches a free end of the path, or one of the runs that would
