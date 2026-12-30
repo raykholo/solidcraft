@@ -1,0 +1,4 @@
+solidcore-ops offset::tests::thicken
+solidcore-offset extract_sheet
+solidcraft-kernel-solidcore thicken
+solidcraft-engine thicken
