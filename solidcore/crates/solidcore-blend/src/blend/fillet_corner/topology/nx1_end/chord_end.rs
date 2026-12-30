@@ -45,26 +45,27 @@ use crate::surface::surface::{p4::NoObject, Surface, SurfaceKind};
 use crate::topology::edgeuse::p1 as eu1;
 use crate::topology::{vertex, Brep, VertexId};
 
-/// An end face continued only along its chords.
+/// An end face continued only along its chords or rulings.
 pub(super) struct AlongChords {
     pub(super) surface: Surface,
     /// The sides it is continued past.
     pub(super) sides: &'static [BoxSide],
 }
 
-/// The straight chords a chamfer's face is made of ([`chords_of`]).
-struct Chords {
+/// The straight chords a chamfer's face is made of ([`chords_of`]), or a cylinder's or cone's
+/// rulings (`along_rulings`).
+pub(super) struct Chords {
     /// The chords run along u, the stations along v (the definition's map is swapped).
-    along_u: bool,
+    pub(super) along_u: bool,
     /// The sides the chords end on, the low one first.
-    sides: &'static [BoxSide; 2],
+    pub(super) sides: &'static [BoxSide; 2],
     /// The face's own box.
-    face_box: Extent2d,
+    pub(super) face_box: Extent2d,
 }
 
 impl Chords {
     /// The chord of `surface` at `station`, from the face's low side to its high one.
-    fn at(&self, k: &Kernel, surface: &Surface, station: f64) -> Result<Vec3> {
+    pub(super) fn at(&self, k: &Kernel, surface: &Surface, station: f64) -> Result<Vec3> {
         let [low, high] = self.sides.each_ref().map(|side| {
             let across = side.at(&self.face_box);
             if self.along_u {
