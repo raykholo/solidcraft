@@ -2503,6 +2503,12 @@ fn appearance_inspector_glow_edits_preserve_the_surface_and_undo() {
     assert_ne!(h.app.session.doc.appearances.bodies["Subject"].emissive, before_drag.emissive);
     h.app.run("edit.undo", json!({})).unwrap();
     assert_eq!(h.app.session.doc.appearances.bodies["Subject"], before_drag);
+    // Undo clears the selection, and with it the editor.
+    h.app.session.selection = vec![Sel::Body { name: "Subject".into() }];
+    {
+        let selection = super::super::object_selection(&h.app);
+        super::super::selection_editor(&mut h.app, &selection);
+    }
     h.frames(3);
     let colour = format!("dialog:color:{}", h.app.tr_by_id("appearance.glow_colour"));
     reveal_inspector_target(&mut h, &colour);
@@ -2563,6 +2569,12 @@ fn mixed_glows_are_inert_until_edited_in_a_small_inspector() {
     h.app.run("edit.undo", json!({})).unwrap();
     assert_eq!(h.app.session.doc.to_json(), before);
     h.app.run("appearance.assign", json!({"bodies":["Other"],"color":"#182c40","emissive":null})).unwrap();
+    // Undo clears the selection, and with it the editor.
+    h.app.session.selection = vec![Sel::Body { name: "Subject".into() }, Sel::Body { name: "Other".into() }];
+    {
+        let selection = super::super::object_selection(&h.app);
+        super::super::selection_editor(&mut h.app, &selection);
+    }
     h.frames(3);
     let before = h.app.session.doc.to_json();
     let undo = h.app.session.undo.len();

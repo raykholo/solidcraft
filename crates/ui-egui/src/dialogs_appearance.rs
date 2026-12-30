@@ -599,10 +599,13 @@ fn live_apply(app: &mut SolveApp, k: &mut Ap, picked: &[Sel]) {
         k.live = false;
         k.applied = None;
     }
+    let before = app.session.doc.clone();
     k.note = Some(match app.run("appearance.assign", p.clone()) {
         Ok(_) => {
             k.applied = Some(p);
-            k.live = true;
+            // A look the objects already have changes nothing and makes no undo step. Taking one
+            // back for it would undo what the user did before the dialog.
+            k.live = *app.session.doc != *before;
             "Appearance applied".into()
         }
         Err(e) => e,
@@ -1519,6 +1522,32 @@ mod tests {
         h.app.run("appearance.assign", params).unwrap();
         let look = &h.app.session.doc.appearances.bodies["Body1"];
         assert_eq!((look.color, look.emissive), ([20, 30, 40], Emissive::new([255, 40, 0], 3.0).unwrap()));
+    }
+
+    /// A preview that comes back to the look the body already has makes no undo step, so neither
+    /// the next preview nor Cancel may take one back: it would be the user's step before the dialog.
+    #[test]
+    fn a_preview_of_the_look_a_body_already_has_leaves_earlier_undo_steps() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("solid.box", json!({"length":10,"width":10,"height":10})).unwrap();
+        h.app.run("appearance.assign", json!({"bodies":["Body1"],"color":"#101010"})).unwrap();
+        let picked = vec![Sel::Body { name: "Body1".into() }];
+        h.app.session.selection = picked.clone();
+        let saved = h.app.session.doc.appearances.bodies["Body1"].clone();
+        let undo = h.app.session.undo.len();
+        h.app.start("appearance.assign");
+        h.frames(3);
+        let mut dialog = h.app.dialog.take().unwrap();
+        let Kind::Appearance(k) = &mut dialog.kind else { panic!("appearance editor") };
+        for (color, steps) in [([16, 16, 16], 0), ([171, 205, 239], 1), ([16, 16, 16], 0)] {
+            k.color = color;
+            live_apply(&mut h.app, k, &picked);
+            assert_eq!(h.app.session.doc.appearances.bodies["Body1"].color, color);
+            assert_eq!(h.app.session.undo.len(), undo + steps, "{color:?}");
+        }
+        cancelled(&mut h.app, k);
+        assert_eq!(h.app.session.undo.len(), undo, "Cancel has nothing to take back");
+        assert_eq!(h.app.session.doc.appearances.bodies["Body1"], saved);
     }
 
     #[test]
