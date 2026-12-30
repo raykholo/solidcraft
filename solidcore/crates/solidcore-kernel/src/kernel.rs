@@ -1256,9 +1256,10 @@ pub struct Caches {
     /// Not upstream (tangency-labs/solidcraft#38726): whether the sector of an edge two cylinders
     /// cross in at a small angle is read from their normals there, where those are proved to
     /// tell it (`query::edge::sector_of_crossing_cylinders`), before any face is stepped off the
-    /// edge. Set only for a cut's last try, after every other was refused
-    /// ([`Kernel::with_crossing_cylinders_read_at_edge`]). A [`Cell`] as
-    /// [`Self::refit_raising_trims`]. Crate-private: not a kernel option.
+    /// edge. A trace round the small loop they cross in is not closed across it then either
+    /// (`surface_intersector::p1::is_point_across_tsect_loop`). Set only for a cut's last try,
+    /// after every other was refused ([`Kernel::with_crossing_cylinders_read_at_edge`]). A
+    /// [`Cell`] as [`Self::refit_raising_trims`]. Crate-private: not a kernel option.
     pub(crate) crossing_cylinders_at_edge: Cell<bool>,
     /// Not upstream (tangency-labs/solidcore#3776): whether an offset takes its rules for a
     /// curved wall that touches its neighbours at a corner of four faces: how the corner opens
@@ -4553,6 +4554,9 @@ impl Kernel {
             carried_on: own.closing_hairs.carried_on,
             ..ClosingHairs::default()
         };
+        // (nor is it asked by the rules of a cut's last try, #38726: the kept answer has no note of
+        // which try asked)
+        view.caches.crossing_cylinders_at_edge.set(false);
         // (what a view for a worker leaves at its default)
         let shift = own.origin_shift_scale.get();
         view.caches.origin_shift_scale.set(shift);
@@ -4809,8 +4813,9 @@ impl Kernel {
     }
 
     /// Runs `f` with the sector of an edge two cylinders cross in at a small angle read from
-    /// their normals there ([`Caches::crossing_cylinders_at_edge`]), then restores the previous
-    /// mode, whether `f` returns a value or an error (tangency-labs/solidcraft#38726).
+    /// their normals there, and the narrow loop they cross in traced all the way round
+    /// ([`Caches::crossing_cylinders_at_edge`]), then restores the previous mode, whether `f`
+    /// returns a value or an error (tangency-labs/solidcraft#38726).
     pub fn with_crossing_cylinders_read_at_edge<T>(
         &mut self,
         f: impl FnOnce(&mut Kernel) -> T,

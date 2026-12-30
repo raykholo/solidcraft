@@ -244,7 +244,14 @@ read from the walls' normals at the edge, at any angle a between them for which 
 the sum of the point's distances from the two cylinders and `c = 1/r1 + 1/r2`
 (`sector_of_crossing_cylinders`, `query/edge.rs`). In the plane square to the edge the walls part
 by a function with the slope a and a second derivative of at most c, so past `a² = 2 c e` their
-crossing is within `2e/a` of the point and they leave it in the order the normals give. The caller
+crossing is within `2e/a` of the point and they leave it in the order the normals give. In this try,
+too, the loop is traced all the way round. A trace closes where a span passes its start within a
+tolerance widened by one over the tangent of half the angle a, at most a thousand times. For a rod
+of 0.18 and a hole of 0.39 that overlap by 1.5e-5 that is 0.0187, and the loop is 0.0039 wide: a
+trace that starts beside one of its ends was closed across it, with a part of the loop left out.
+Two surfaces change sides across a loop, so the trace runs the other way there, and a span that
+does so past the start does not close it (`is_point_across_tsect_loop`,
+`intersect/surface_intersector/p1.rs`). The caller
 asks for the try (`session::settling_hair_crossings`) round every other way it makes the cut, so
 what one of those builds comes out as before. Only a proved body with every piece of the operands
 is taken; else the first answer stands. `boolean` alone does not make it: the application's cuts do

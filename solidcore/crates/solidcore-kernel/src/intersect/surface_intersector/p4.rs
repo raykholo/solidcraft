@@ -3261,6 +3261,95 @@ mod tests {
         assert_eq!(si.curve_trace_direction, -1.0);
     }
 
+    /// #38726: a cylinder of radius r = 0.25 along x and one of radius q = 0.5 above it, its axis
+    /// turned by a 7-24-25 triangle and h = 1.5e-5 nearer than r + q. They cross in one loop, its
+    /// points at y = b sin t off the first axis' plane and v = +-sqrt(q^2 - (r + q - h - z)^2) off
+    /// the second's, with b^2 = h (2 r - h) and z^2 = r^2 - y^2. It is 0.034 long and 0.004 wide,
+    /// and the walls make under 0.02 rad all round it. In a cut's last try a trace from any point
+    /// of it, either way, goes once round: its chords add up to the loop's length, less the 0.5 %
+    /// spans of up to 20 degrees leave, and it is not closed across the loop.
+    #[test]
+    fn a_trace_round_a_narrow_loop_closes_where_it_began() {
+        use crate::math::det;
+        use crate::surface::cone::Cone;
+        use crate::surface::surface::p4::NoObject;
+        use crate::surface::surface::p5::DropPointOptions;
+
+        let k = &Kernel::default();
+        k.caches.crossing_cylinders_at_edge.set(true);
+        let (r, q, h) = (0.25_f64, 0.5_f64, 1.5e-5_f64);
+        let (sin, cos) = (7.0 / 25.0, 24.0 / 25.0);
+        let height = r + q - h;
+        // each seam on the side away from the other
+        let wall = |origin: Vec3, x: Vec3, y: Vec3, radius: f64| {
+            let turn = 360.0;
+            let mut c =
+                Cone::new_cylinder_bounded(origin, x, y, radius, 0.0, turn, 4.0, false, false, true);
+            c.make_nurb(k).unwrap();
+            let surface = Surface::from(c);
+            let domain = surface.natural_uv_domain_with_nurb(k).unwrap();
+            (surface, domain)
+        };
+        let (a, da) = wall(Vec3::new(-2.0, 0.0, 0.0), -Vec3::Z, Vec3::Y, r);
+        let along = Vec3::new(cos, sin, 0.0);
+        let (b, db) = wall(
+            Vec3::new(0.0, 0.0, height) - 2.0 * along,
+            Vec3::Z,
+            Vec3::new(sin, -cos, 0.0),
+            q,
+        );
+        let widest = (h * (2.0 * r - h)).sqrt();
+        let on_loop = |t: f64| {
+            let y = widest * det::sin(t);
+            let z = (r * r - y * y).sqrt();
+            let under = height - z;
+            let v = ((q - under) * (q + under)).max(0.0).sqrt();
+            let v = if det::cos(t) < 0.0 { -v } else { v };
+            // v = -sin x + cos y
+            Vec3::new((cos * y - v) / sin, y, z)
+        };
+        let turn = |i: u32, n: u32| 2.0 * PI * (f64::from(i) + 0.37) / f64::from(n);
+        let length: f64 = (0..3600)
+            .map(|i| on_loop(turn(i, 3600)).distance(on_loop(turn(i + 1, 3600))))
+            .sum();
+        let mut failed = Vec::new();
+        for i in 0..36 {
+            for direction in [1.0, -1.0] {
+                let at = on_loop(turn(i, 36));
+                let mut si = SurfaceIntersector::new(k, &a, &da, &b, &db, false).unwrap();
+                si.this_approx_tol_3d = 2.0e-5;
+                si.curve_trace_direction = direction;
+                let uv = |s: &Surface, d: &Extent2d| {
+                    let drop = s
+                        .drop_point::<NoObject>(k, at, d, &DropPointOptions::default())
+                        .unwrap();
+                    assert!(drop.success && drop.gap < 1e-9, "{at:?}");
+                    drop.result_uv
+                };
+                let mut p = TsectPnt::zeroed();
+                si.compute_point_values(k, [uv(&a, &da), uv(&b, &db)], &mut p, None, None)
+                    .unwrap();
+                assert_eq!(p.point_type, IntersectionPointType::Crossing);
+                let start = si.alloc_point(p);
+                si.start_point = Some(start);
+                si.trace_curve(k, start, &[]).unwrap();
+                let points: Vec<Vec3> = si
+                    .curve_points()
+                    .iter()
+                    .map(|&id| si.point(id).unwrap().crv_pos())
+                    .collect();
+                let round: f64 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
+                if !(si.curve_is_closed && round > 0.98 * length && round < 1.001 * length) {
+                    failed.push(format!(
+                        "start {i}, way {direction}: closed {}, {round} of {length}",
+                        si.curve_is_closed
+                    ));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
     #[test]
     fn unknown_start_point_traces_nothing_more() {
         let k = &Kernel::default();
