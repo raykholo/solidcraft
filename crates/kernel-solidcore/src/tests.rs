@@ -308,6 +308,40 @@ fn chamfer_and_step() {
     assert!(s.contains("MANIFOLD_SOLID_BREP") || s.contains("CLOSED_SHELL"));
 }
 
+/// #44916: an 80 x 30 x 12 plate with a pocket from its front edge to `y = 20`, 4 deep, whose sides
+/// round off outward in arcs of radius 4 about (+-14, 8), tangent to the top. A chamfer of 1 along the
+/// top of the pocket's end wall leaves both sides cylinders, 9 planes and 2 cylinders in all; they
+/// came out as two spline faces.
+///
+/// The chamfer is `1 - q` wide at the depth `q` and `2 (14 - sqrt(8 q - q^2))` long there, between the
+/// sides' cylinders carried on past the wall: `14 - 2 (7 sqrt 7 / 3 - 24 acos(3/4) + 9 sqrt 7 / 2)`.
+#[test]
+fn a_chamfer_beside_a_pocket_s_round_sides_leaves_them_cylinders() {
+    let block = box_solid(Vec3::new(-40.0, 0.0, 0.0), Vec3::new(40.0, 30.0, 12.0)).unwrap();
+    let section = Loop2 {
+        segs: vec![
+            Seg2::Line { a: Vec2::new(-10.0, 8.0), b: Vec2::new(10.0, 8.0) },
+            Seg2::Arc { center: Vec2::new(14.0, 8.0), radius: 4.0, start: PI, sweep: -PI / 2.0 },
+            Seg2::Line { a: Vec2::new(14.0, 12.0), b: Vec2::new(-14.0, 12.0) },
+            Seg2::Arc { center: Vec2::new(-14.0, 8.0), radius: 4.0, start: PI / 2.0, sweep: -PI / 2.0 },
+        ],
+    };
+    // x and z of the section: the plane's normal is -y
+    let front = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+    let tool = extrude(&front, &[Region2 { outer: section, holes: vec![] }], -20.0, 0.0).unwrap().pop().unwrap();
+    let plate = boolean(&block, &tool, BoolOp::Cut).unwrap().unwrap();
+    let before = measure(&plate).unwrap();
+    assert_eq!((before.merged.face_types.get("plane"), before.merged.face_types.get("cylinder")), (Some(&8), Some(&2)));
+    let made = chamfer(&plate, &[Vec3::new(0.0, 20.0, 12.0)], 1.0).unwrap();
+    assert!(made.validity().is_empty(), "{:?}", made.validity());
+    let after = measure(&made).unwrap();
+    assert_eq!(after.faces, 11);
+    assert_eq!((after.merged.face_types.get("plane"), after.merged.face_types.get("cylinder")), (Some(&9), Some(&2)), "{:?}", after.merged);
+    let want = 14.0 - 2.0 * (7.0 * 7f64.sqrt() / 3.0 - 24.0 * 0.75f64.det_acos() + 4.5 * 7f64.sqrt());
+    let taken = before.volume - after.volume;
+    assert!((taken - want).abs() < 1e-4, "{taken} vs {want}");
+}
+
 /// A round of a cylinder's rim is the exact torus it lies on, and STEP says so: a
 /// TOROIDAL_SURFACE, not a rational B-spline net, whose bounding box and volume other readers
 /// get wrong. Pappus: the round takes off 2 pi (R - r (10 - 3 pi) / (3 (4 - pi))) (1 - pi / 4) r^2.
