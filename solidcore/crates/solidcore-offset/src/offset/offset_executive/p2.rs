@@ -6418,10 +6418,12 @@ pub struct SimpleShell {
 /// (not upstream, solidcraft#43318) An inward shell refused because an edge vanishes, after an edge
 /// of its inset ended at the touch between the two points of a dip within the tolerance, is made
 /// again with no edge ended so ([`crate::kernel::DipTouches`]), and kept on the same two terms. One
-/// still refused so, or that had no edge ended at such a touch, is made of a copy of the body whose
-/// corners beside such a dip stand at the touch (`dip_corners`), where the body has one that doesn't:
-/// the same faces, kept only where it lost no hollow. An edge that vanishes elsewhere vanishes in all
-/// of them, and the first refusal stands.
+/// still refused so, one that had no edge ended at such a touch, and one refused because it came
+/// out as no manifold solid, is made of a copy of the body whose corners beside such a dip stand at
+/// the touch (`dip_corners`), where the body has one that doesn't: the same faces. It is kept only
+/// where it lost no hollow and its wall is nowhere thinner than asked beside any face but the
+/// post's. A post's seam that ended at such a corner is on the post's far side in that shell. A
+/// fault elsewhere on the body is in all of them, and the first refusal stands.
 ///
 /// (not upstream, solidcraft#13704) An inward shell refused in all of these ways is made of the
 /// body completed past the open faces its hollow is proved not to reach
@@ -6503,10 +6505,10 @@ fn shell_as_it_stands(
     let first = shell_leaving_out_ledges(kernel, original, options, faces);
     let met = kernel.dip_touches.pass_over(false);
     let mut refused = match first {
-        Err(e) if e.is_offset_edge_vanishes() => e,
+        Err(e) if e.is_offset_edge_vanishes() || came_out_unsound(&e) => e,
         r => return r,
     };
-    if met {
+    if met && refused.is_offset_edge_vanishes() {
         kernel.dip_touches.pass_over(true);
         let again = shell_leaving_out_ledges(kernel, original, options, faces);
         kernel.dip_touches.pass_over(false);
@@ -6515,31 +6517,41 @@ fn shell_as_it_stands(
             r => return r,
         };
     }
-    let flush = match super::dip_corners::at_touches(kernel, original) {
-        Ok(Some(flush)) => flush,
+    let (flush, posts) = match super::dip_corners::at_touches(kernel, original) {
+        Ok(Some(flush)) => (flush.body, flush.posts),
         Err(e) if e.is_cancelled() => return Err(e),
         _ => return Err(refused),
     };
-    // Not `wall_kept`: this is the ordinary shell of the same part within the tolerance. Under a
-    // sloping open face it rightly runs nearer than the wall to the post beside its ring, as the
-    // flush post's shell does.
+    // The wall is asked of every face but the open ones and the post's. This is the ordinary shell
+    // of the same part within the tolerance: under a sloping open face its hollow rightly runs
+    // nearer than the wall to the post beside its ring, as the flush post's does. It is measured on
+    // the copy, which has no short edge at the corner; the copy is the part within the tolerance.
+    let mut unasked = faces.to_vec();
+    unasked.extend(posts);
     let kept = shell_leaving_out_ledges(kernel, &flush, options, faces).and_then(|made| {
+        use crate::offset::wall_room;
         let wall = -options.offset.distance;
-        let lost = crate::offset::wall_room::opening_lost(
-            kernel,
-            original,
-            &made.shell,
-            faces,
-            &[],
-            wall,
-        )?;
-        Ok((!lost).then_some(made))
+        let shell = &made.shell;
+        let whole = !wall_room::opening_lost(kernel, original, shell, faces, &[], wall)?
+            && wall_room::wall_kept(kernel, &flush, shell, &unasked, wall)?;
+        Ok(whole.then_some(made))
     });
     match kept {
         Ok(Some(made)) => Ok(made),
         Err(e) if e.is_cancelled() => Err(e),
         _ => Err(refused),
     }
+}
+
+/// Whether `e` refuses an offset or a shell that was built and came out as no manifold solid.
+fn came_out_unsound(e: &SolidError) -> bool {
+    use crate::error::{offset::Unsoundness, Reason};
+    matches!(
+        e.failure().map(|f| &f.reason),
+        Some(Reason::Offset(OffsetFailure::Unsound {
+            what: Unsoundness::NotManifoldSolid
+        }))
+    )
 }
 
 /// [`shell_brep_simple_reporting`]'s inward shell, with the edges beside a dip within the tolerance

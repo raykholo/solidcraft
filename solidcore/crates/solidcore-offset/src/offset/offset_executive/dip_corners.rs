@@ -10,20 +10,27 @@
 //! radius of 60 and 1e-6).
 //!
 //! An inward offset shrinks the cylinder's radius and so moves its two crossings towards the touch,
-//! while the plane's own edges keep theirs. The edges of such a corner end apart in the inset, and
-//! with a sloping third plane the short edge's two ends can come out at one point: the shell is
-//! refused as an edge vanishes. A corner at the touch has neither fault, as the touch is the one
-//! point that stays put in every offset; the flush post's corner is there.
+//! while the plane's own edges keep theirs. The edges of such a corner end apart in the inset. With
+//! a sloping third plane the short edge's two ends can come out at one point, and the shell is
+//! refused as an edge vanishes; or it comes out as no manifold solid and is refused as that. How far
+//! apart the inset's crossings are hangs on the wall, as the inset's radius is `r` less the wall. A
+//! corner at the touch has neither fault: the touch is the one point that stays put in every offset,
+//! and the flush post's corner is there.
 //!
 //! So [`at_touches`] makes a copy of the body with each such corner at its touch. The short edge goes,
 //! and the edges at the corner are drawn again: they are pieces of the line and the conic in which
 //! the third plane cuts the side and the cylinder, so they run on along the curve they were on and
 //! no surface moves. A corner is one only by the geometry above: nothing here is a width of its own.
-//! It is for a shell that is refused as an edge vanishes, and for no other.
-//! A body with such a corner where another edge ends too, such as the post's own seam, is left alone:
-//! a seam is a line of the cylinder, and with one end moved it would be none.
+//! It is for a shell refused in one of those two ways, and for no other.
 //!
-//! Bounds: no recursion; each vertex is looked at once, each pair of such corners once.
+//! The post's own seam can end at such a corner, or between the two crossings. It is a line of the
+//! cylinder, and with one end moved it would be none. So it is turned to the far side of the post
+//! first ([`turn_seam_away`]), which moves no point of the body. It stays there: put back, it would
+//! meet the post's edge beside the corner and leave a piece of that edge as short as the one taken
+//! out. A body where any other edge ends at such a corner is left alone.
+//!
+//! Bounds: no recursion; each vertex is looked at once before a seam is turned and once after, each
+//! pair of such corners once.
 
 use core::f64::consts::PI;
 
@@ -39,6 +46,8 @@ use crate::math::{det, Point3, Vec3, EFF_ZERO, EFF_ZERO_SQRT};
 use crate::topology::brep::p1 as bp1;
 use crate::topology::brep::p2::brep_ref;
 use crate::topology::brep::p3::{edit_brep, squeeze_edge};
+use crate::topology::brep::seam_turn::turn_seam_away;
+use crate::topology::face::p4 as face4;
 use crate::topology::trimming_tools::check_face;
 use crate::topology::{edge, vertex, Brep, EdgeId, FaceId, VertexId};
 
@@ -70,34 +79,119 @@ struct Corner {
     touch: Point3,
 }
 
+/// A body with its corners at their touches ([`at_touches`]).
+#[derive(Debug)]
+pub(super) struct AtTouches {
+    /// The body, its face ids those of the body it was made of.
+    pub(super) body: Brep,
+    /// The faces of the posts at the corners that were moved.
+    pub(super) posts: Vec<FaceId>,
+}
+
 /// A copy of `source` with each corner beside a post that stands proud of a flat side by no more
-/// than the tolerance put at the touch (module docs), its face ids those of `source`. `None` where
-/// there is no such corner off its touch, or one that can't be moved so.
+/// than the tolerance put at the touch (module docs). `None` where there is no such corner off its
+/// touch, or one that can't be moved so.
 ///
 /// # Errors
 ///
-/// Those of listing `source`'s topology, of copying and editing it, and of the trimming check of the
-/// faces at the moved corners.
-pub(super) fn at_touches(k: &mut Kernel, source: &Brep) -> Result<Option<Brep>> {
-    let mut corners = Vec::new();
-    for v in bp1::vertices(source, None)? {
-        k.check_cancelled(OP)?;
-        corners.extend(corner_at(source, v)?);
+/// Those of listing `source`'s topology, of copying and editing it, of turning a post's seam, and
+/// of the trimming check of the faces at the moved corners.
+pub(super) fn at_touches(k: &mut Kernel, source: &Brep) -> Result<Option<AtTouches>> {
+    let mut corners = corners_of(k, source)?;
+    if corners.is_empty() {
+        return Ok(None);
     }
-    let Some(moves) = moves(source, &corners)? else {
+    let mut body = source.clone_standing_for_self_keeping_definitions()?;
+    let mut turned: Vec<FaceId> = Vec::new();
+    for corner in &corners {
+        let post = corner.faces[1];
+        if turned.contains(&post) || !seam_ends_beside(&body, corner)? {
+            continue;
+        }
+        if !turn_seam_away(k, &mut body, post, corner.touch)? {
+            return Ok(None);
+        }
+        turned.push(post);
+    }
+    if !turned.is_empty() {
+        // the turn takes the old seam's ends out where they only cut an edge in two
+        body.refresh_cached_topology();
+        corners = corners_of(k, &body)?;
+        for corner in &corners {
+            // it was turned from one such corner to another, on the far side of the post
+            if seam_ends_beside(&body, corner)? {
+                return Ok(None);
+            }
+        }
+    }
+    let Some(moves) = moves(&body, &corners)? else {
         return Ok(None);
     };
     if moves.is_empty() {
         return Ok(None);
     }
-    let mut b = source.clone_standing_for_self_keeping_definitions()?;
+    let mut posts = Vec::new();
+    for f in bp1::faces(&body, None)? {
+        let Some(round) = body.face(f)?.surface.as_ref().and_then(cylinder) else {
+            continue;
+        };
+        if moves
+            .iter()
+            .any(|(corner, _)| same_round(corner.post, round, body.tolerance()))
+        {
+            posts.push(f);
+        }
+    }
     for (corner, short) in moves {
         k.check_cancelled(OP)?;
-        if !move_corner(k, &mut b, &corner, short)? {
+        if !move_corner(k, &mut body, &corner, short)? {
             return Ok(None);
         }
     }
-    Ok(Some(b))
+    Ok(Some(AtTouches { body, posts }))
+}
+
+/// The corners of `b` beside a post that stands a hair proud of a flat side ([`corner_at`]).
+fn corners_of(k: &Kernel, b: &Brep) -> Result<Vec<Corner>> {
+    let mut found = Vec::new();
+    for v in bp1::vertices(b, None)? {
+        k.check_cancelled(OP)?;
+        found.extend(corner_at(b, v)?);
+    }
+    Ok(found)
+}
+
+/// Whether a seam of `corner`'s post ends at the corner or elsewhere between the two crossings: an
+/// edge with the post's face on both sides, one of its ends as near to the same touch as a corner.
+fn seam_ends_beside(b: &Brep, corner: &Corner) -> Result<bool> {
+    let [side, post, _] = corner.faces;
+    let Some(flat) = b.face(side)?.surface.as_ref().and_then(plane_equation) else {
+        return Ok(false);
+    };
+    for e in face4::edges(b, post, None, false, None)? {
+        if edge::faces(b, e, None)?.as_slice() != [post] {
+            continue;
+        }
+        let (from, to) = edge::start_end_vertices(b, e)?;
+        for v in [from, to].into_iter().flatten() {
+            if v == corner.vertex {
+                return Ok(true);
+            }
+            let at = vertex::point(b, v)?;
+            let beside = touch_beside(at, flat, corner.post, corner.across, b.tolerance());
+            if beside.is_some_and(|touch| touch.distance(corner.touch) <= b.tolerance()) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `a` and `b` are one cylinder within `tolerance`.
+fn same_round(a: Round, b: Round, tolerance: f64) -> bool {
+    a.axis.cross(b.axis).length() <= EFF_ZERO_SQRT
+        && (b.origin - a.origin).cross(a.axis).length() <= tolerance
+        && (a.radius - b.radius).abs() <= tolerance
 }
 
 /// The corner of `b` at `v`, where its three faces are a plane, a cylinder that dips through it by no
