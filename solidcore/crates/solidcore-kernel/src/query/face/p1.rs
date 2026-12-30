@@ -260,8 +260,9 @@ const WITNESS_HEIGHTS: [f64; 5] = [0.05, 0.25, 0.5, 0.75, 0.95];
 /// `d - s z = K y² / 2`, `z` along the axes and `y` across them, with `K = 1/r + 1/q` for walls side
 /// by side and `|1/r - 1/q|` for one inside the other. That is a parabola of length `d / s` that
 /// turns at its tip on a radius of `s / K`. `SmBSplineCurve` tests 13 and 14 refuse a radius below
-/// a ten-thousandth of the curve's size, which the size of the walls' common box bounds, so `s / K`
-/// is compared with that, by the greater `K`: a pair too many costs its caller a look at a result.
+/// a ten-thousandth of the curve's size over its parameter's span, or of its size where the span is
+/// below 1. The size of the walls' common box bounds both, so `s / K` is compared with a
+/// ten-thousandth of that, by the greater `K`: a pair too many costs its caller a look at a result.
 /// The walls can cross so only where the distance of their axes comes as near `r + q` or `|r - q|` as
 /// the lean moves it over that box.
 ///

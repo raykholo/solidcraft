@@ -1094,10 +1094,10 @@ fn holding_hairpins<T>(hairpins: Hairpins, f: impl FnOnce() -> T) -> (T, bool) {
 /// apart by a hair cross in a hairpin
 /// ([`solidcore::query::face::p1::hairpin_witnesses`], tangency-labs/solidcraft#38747). Where its
 /// answer does not stand (`stands`) and the operands have such walls, it runs once more, as a later
-/// try ([`trying_again`]), with two differences. A face's side at an edge is the one its first point
-/// shows, as every boolean read it before tangency-labs/solidcraft#38196: along the narrow part of
-/// the hairpin the reading since can take the side beyond the second branch. And the bend is made an
-/// edge of its own where the check refuses the curve for its radius
+/// try ([`trying_again`]), with two differences. Which faces are kept is read first at the common
+/// edges that show it clearly ([`Kernel::with_clear_edges_first`]): along the hairpin the walls part
+/// by less than a degree, and a side read there can be the one beyond its second branch. And the
+/// bend is made an edge of its own where the check refuses the curve for its radius
 /// ([`solidcore::heal::curve_cusps`]). The second answer is held against the operands' boundaries
 /// and against points between the two walls, and is returned only where it stands; else the first
 /// is, with its failure's words and code for [`take_failure_detail`] and [`take_failure_code`].

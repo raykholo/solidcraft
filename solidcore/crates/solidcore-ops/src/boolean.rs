@@ -559,7 +559,7 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
         let done = match &hairpin {
             // (a later try: the walls are not taken apart, nor the planes' gap, inside it)
             Some(hairpin) => {
-                let done = k.with_first_sector_reading(|k| run(k, ca, cb));
+                let done = k.with_clear_edges_first(|k| run(k, ca, cb));
                 done.and_then(|done| hairpin.mended(k, done, op, expect, contract))
             }
             None => pair_past_leaning_walls(k, ca, cb, run),

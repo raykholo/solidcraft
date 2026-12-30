@@ -1090,8 +1090,10 @@ fn try_cut_out_bend(
 ///
 /// Two walls that lean apart by an angle of sine `s` cross in a hairpin that turns on a radius
 /// `s / K` ([`crate::query::face::p1::hairpin_witnesses`]): 2.1e-5 for cylinders of 10.4 and 2.9
-/// that lean by 9.2e-6, on a curve 17 long. The test asks a ten-thousandth of the curve's size. Cut
-/// at the tip, each half still ends in the bend and is as long. A length `l` from the tip the radius
+/// that lean by 9.2e-6, on a curve 17 long. The test asks a ten-thousandth of the curve's size over
+/// its parameter's span, or of its size where the span is below 1: 5.2e-5 for a hairpin 15 long
+/// whose parameter runs over 30. Cut at the tip, each half still ends in the bend and has half the
+/// span too. A length `l` from the tip the radius
 /// has grown to about `(s / K) (2 l K / s)^1.5`, 19 at 0.1, so three pieces do where two do not.
 fn bend_window(
     k: &Kernel,
@@ -3145,7 +3147,7 @@ mod tests {
 
     /// The parabola `(a (2t - 1), c (2t - 1)², 0)`, `c = 10`, turns at `t = 1/2` on the radius
     /// `(2a)² / (8c) = a² / (2c)`. For `a = 0.02` that is 2e-5, and the check asks a ten-thousandth of
-    /// the curve's size: 1e-3 of the whole curve and of each half. The piece `1/2 ± w` is `4 c w²`
+    /// the size of a curve whose parameter spans 1 or less: 1e-3 of the whole curve and of each half. The piece `1/2 ± w` is `4 c w²`
     /// high, `4 a w` wide: at `w = 1/8` that is 0.625 and asks 6.3e-5, at `1/16` 0.1563 and asks 1.6e-5.
     /// So the window reaches `1/16` either way, and the next one within it `1/32`. Beside the first
     /// the radius is `|v|³ / |v × a|`, with `v = (0.04, 5)` there and `v × a = 0.04 · 80`: 39, and

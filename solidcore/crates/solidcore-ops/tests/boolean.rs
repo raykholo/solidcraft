@@ -22940,8 +22940,8 @@ impl HairRow {
 /// 6763.58855 and its intersection 7.1e-5 of 261.56490; losses that small are held to 4e-5, and the
 /// points between the walls show that they were taken at all.
 ///
-/// **The limit.** The hairpin turns on a radius of about `|s| / K`, and the check of a curve asks a
-/// ten-thousandth of its size; `solidcore::query::face::p1::hairpin_witnesses` compares the two over
+/// **The limit.** The hairpin turns on a radius of about `|s| / K`, and the check of a curve asks at
+/// most a ten-thousandth of its size; `solidcore::query::face::p1::hairpin_witnesses` compares the two over
 /// the walls' common box. For 10 and 3 side by side over 20, `K = 0.433` and the box is 20.9 across:
 /// the limit is a lean of 9.1e-4, with rows at half of it and at twice.
 #[test]
