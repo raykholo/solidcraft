@@ -22,9 +22,9 @@ use solidcore::Brep;
 use solidcore_ops::session;
 use solidcore_ops::sweep::{extrude, loft_to_point, revolve, Curve, DraftCorner};
 use solidcore_ops::{
-    blend, blend_ordered, blend_with, chamfer_sides_facing, fill_past_rim_ordered, make_box,
-    make_cylinder, shell, Blend, BlendOptions, Body, ChamferCorner, ChamferSecond, CheckLevel,
-    Corners, Error, FitKind, Order, RimBound,
+    blend, blend_ordered, blend_with, chamfer_sides_facing, fill_past_rim_ordered, make_box, shell,
+    Blend, BlendOptions, Body, ChamferCorner, ChamferSecond, CheckLevel, Corners, Error, FitKind,
+    Order, RimBound,
 };
 
 /// The record's edge indices (the order `blend_ordered` reads) of the edges from `a` to `b`, each
@@ -5681,7 +5681,7 @@ fn round_ended_pocket() -> Body {
     let block = make_box([-40.0, 0.0, 0.0], [80.0, 30.0, 12.0]).unwrap();
     let (along, corner) = ([0.0, 1.0, 0.0], DraftCorner::Curvature);
     let long = extrude(&round_sided_section(8.0), along, 20.0, 0.0, corner, true).unwrap();
-    let round = make_cylinder([0.0, 55.0, -1.0], 50.0, 14.0).unwrap();
+    let round = solidcore_ops::make_cylinder([0.0, 55.0, -1.0], 50.0, 14.0).unwrap();
     let tool = solidcore_ops::boolean::boolean(long, round, solidcore_ops::BooleanOp::Intersect)
         .unwrap()
         .unwrap();

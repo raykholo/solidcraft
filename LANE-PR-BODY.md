@@ -1,6 +1,6 @@
 ## What you notice
 
-Chamfer or fillet the end edge of a pocket whose sides round off smoothly into the top face. The two round sides used to come out as spline faces. They now stay cylinders, so you can still measure their radius, pick their axis, and export them as cylinders. Drafted sides stay cones in the same way. The shape and the number of faces are meant to be the same as before.
+Chamfer or fillet the end edge of a pocket whose sides round off smoothly into the top face. The two round sides used to come out as spline faces. They now stay cylinders, so you can still measure their radius, pick their axis, and export them as cylinders. Drafted sides stay cones in the same way, and the pocket's end wall may be flat or rounded. The shape and the number of faces are meant to be the same as before.
 
 ## The cause
 
