@@ -18504,7 +18504,7 @@ mod tests {
         run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "Arc"}));
         run(&mut s, "sketch.arc.three_point", json!({"start": [-60, -9], "through": [0, 0], "end": [60, -9]}));
         run(&mut s, "sketch.finish", json!({}));
-        run(&mut s, "surface.extrude", json!({"sketch": "Arc", "distance": 120, "direction": "symmetric", "body_name": "Sheet"}));
+        run(&mut s, "surface.extrude", json!({"sketch": "Arc", "curves": ["a1"], "distance": 120, "direction": "symmetric", "body_name": "Sheet"}));
         run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Hole"}));
         run(&mut s, "sketch.circle.center", json!({"center": [cx, cy], "radius": hole}));
         run(&mut s, "sketch.finish", json!({}));
