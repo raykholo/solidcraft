@@ -145,7 +145,7 @@ impl Band {
 ///
 /// # Errors
 /// Only a cancelled or unported step: without the label the End is built as before.
-fn on_own_label(k: &Kernel, own: &Surface, grown: Surface) -> Result<Surface> {
+pub(super) fn on_own_label(k: &Kernel, own: &Surface, grown: Surface) -> Result<Surface> {
     let Some(label) = AnalyticSupport::of(own) else {
         return Ok(grown);
     };
