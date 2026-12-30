@@ -5509,8 +5509,8 @@ fn a_chamfer_wider_than_the_side_beside_it_still_needs_valid_arguments() {
 
 /// The plates of #44916 are 12 thick, the pockets in them 4 deep with sides that round off
 /// outward in an arc of radius 4 about `(+-14, axis)` in the section (x, z). With `axis` at 8 the
-/// arcs run tangent into the top face at `x = +-14`; at 9 they meet it at an angle, at
-/// `x = +-(14 - sqrt 7)`.
+/// arcs run tangent into the top face at `x = +-14`; at 8.5 and 9 they meet it at an angle, at
+/// `x = +-(14 - sqrt(15) / 2)` and `x = +-(14 - sqrt 7)`.
 fn round_sided_section(axis: f64) -> Vec<Curve> {
     use std::f64::consts::PI;
     let at = |x: f64, z: f64| [x, 0.0, z];
@@ -5575,8 +5575,11 @@ fn along_the_end_wall_takes(axis: f64, d: f64, wide: impl Fn(f64) -> f64) -> f64
 }
 
 /// How many faces of `b` are planes, cylinders of radius 4, other cylinders, cones and anything
-/// else.
+/// else, by the record's label. A cylinder of radius 4 or a cone the kernel holds as one counts
+/// as that also where the record writes the face as its net: the record proves each label again
+/// on the face's net, and of two cones that mirror each other one may pass and the other not.
 fn face_kinds(b: &Body) -> [usize; 5] {
+    use solidcore::surface::surface::SurfaceKind;
     use solidcore_record::brep::Surface;
     let mut kinds = [0; 5];
     for face in &b.to_record().unwrap().0.faces {
@@ -5589,14 +5592,30 @@ fn face_kinds(b: &Body) -> [usize; 5] {
         };
         kinds[kind] += 1;
     }
+    let (_, brep) = kernel_copy(b);
+    let (mut walls, mut cones) = (0, 0);
+    for &face in brep.face_list() {
+        if let SurfaceKind::Cone(c) = brep.face(face).unwrap().surface.as_ref().unwrap().kind() {
+            if !c.is_cylinder() {
+                cones += 1;
+            } else if (c.base_radius() - 4.0).abs() < 1e-9 {
+                walls += 1;
+            }
+        }
+    }
+    for (kind, held) in [(1, walls), (3, cones)] {
+        let as_nets = held.saturating_sub(kinds[kind]);
+        kinds[kind] += as_nets;
+        kinds[4] -= as_nets;
+    }
     kinds
 }
 
 /// #44916: the top edge of a pocket's end wall, chamfered or rounded 1, between two round sides.
-/// Where the sides ran tangent into the top they came out as two spline faces. They are the
-/// cylinders they were, a little longer: 8 planes and 2 cylinders become 9 and 2 with a chamfer,
-/// 8 and 2 and the round's own with a round, as beside sides that meet the top at an angle, and
-/// on the part mirrored or turned.
+/// The sides came out as two spline faces, whether they run tangent into the top or meet it at an
+/// angle. They are the cylinders they were, a little longer: 8 planes and 2 cylinders become 9
+/// and 2 with a chamfer, 8 and 2 and the round's own with a round, and so on the part mirrored or
+/// turned.
 ///
 /// The chamfer is `1 - q` wide at the depth `q`. Beside tangent sides it takes
 /// `14 - 2 (7 sqrt 7 / 3 - 3 (8 acos(3/4) - 3 sqrt 7 / 2)) = 12.53264`: the wedge `1 / 2` over 28,
@@ -5618,7 +5637,7 @@ fn a_pocket_s_round_sides_stay_cylinders_beside_a_blend_of_its_end_edge() {
         14.0 - 2.0 * (7.0 * 7.0_f64.sqrt() / 3.0 - 24.0 * det::acos(0.75) + 4.5 * 7.0_f64.sqrt());
     let by_slices = along_the_end_wall_takes(8.0, 1.0, flat);
     assert!((by_slices - closed).abs() < 1e-9, "{by_slices} {closed}");
-    for axis in [8.0, 9.0] {
+    for axis in [8.0, 8.5, 9.0] {
         for kind in [Blend::Chamfer, Blend::Round] {
             for (moved, name) in [
                 (None, "as made"),
@@ -5650,6 +5669,64 @@ fn a_pocket_s_round_sides_stay_cylinders_beside_a_blend_of_its_end_edge() {
                 assert!(report.is_valid(), "{what}: {report}");
             }
         }
+    }
+}
+
+/// A groove with a round bottom, of radius 4 about the line x = 0, z = 9 in the same block, from
+/// its front to `y = 20`. The wall starts and ends on the top, so the band's rail on the top lies
+/// at the height of the wall's far ruling: that wall is continued past every side, as ever, and
+/// the blend of the end wall's top edge takes what it did.
+///
+/// At the depth `q` the groove is `2 sqrt(16 - (3 - q)^2) = 2 sqrt(7 + 6 q - q^2)` wide, and so is
+/// the band, between the groove's cylinder carried on past the end wall.
+#[test]
+fn a_blend_of_a_round_groove_s_end_edge_ends_on_the_groove() {
+    use std::f64::consts::FRAC_PI_2;
+    all_fixes();
+    let half = 7.0_f64.sqrt();
+    let reach = FRAC_PI_2 + det::asin(0.75);
+    let section = [
+        // from the left top round the bottom to the right top
+        Curve::Arc {
+            center: [0.0, 0.0, 9.0],
+            axis: [0.0, -1.0, 0.0],
+            reference: [0.0, 0.0, -1.0],
+            radius: 4.0,
+            start: -reach,
+            end: reach,
+        },
+        Curve::Line {
+            start: [half, 0.0, 12.0],
+            end: [-half, 0.0, 12.0],
+        },
+    ];
+    let flat = |q: f64| 1.0 - q;
+    let round = |q: f64| 1.0 - (q * (2.0 - q)).max(0.0).sqrt();
+    let takes = |wide: &dyn Fn(f64) -> f64| {
+        let slice = |u: f64| {
+            let q = u * u;
+            2.0 * u * wide(q) * 2.0 * (7.0 + q * (6.0 - q)).sqrt()
+        };
+        simpson(slice, 0.0, 1.0)
+    };
+    for (kind, want) in [
+        (Blend::Chamfer, takes(&flat)),
+        (Blend::Round, takes(&round)),
+    ] {
+        let block = make_box([-40.0, 0.0, 0.0], [80.0, 30.0, 12.0]).unwrap();
+        let along = [0.0, 1.0, 0.0];
+        let tool = extrude(&section, along, 20.0, 0.0, DraftCorner::Curvature, true).unwrap();
+        let b = solidcore_ops::boolean::boolean(block, tool, solidcore_ops::BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        let before = b.volume(1e-12).unwrap();
+        let e = edge_at(&b, [0.0, 20.0, 12.0]);
+        blend(&b, kind, &[e], &[1.0], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+        let taken = before - b.volume(1e-12).unwrap();
+        assert!((taken - want).abs() < 1e-4, "{kind:?}: {taken} vs {want}");
+        let report = b.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{kind:?}: {report}");
     }
 }
 

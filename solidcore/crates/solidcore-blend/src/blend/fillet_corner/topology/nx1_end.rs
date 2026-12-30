@@ -171,8 +171,10 @@ fn angled_side_edges(
         return Ok(None);
     };
     let bounds = |e| Ok::<_, SolidError>(edge::edgeuse_of_face(target, e, Some(face))?.is_some());
-    Ok((extend_edge == Some(seam) && seam != other && bounds(seam)? && bounds(other)?)
-        .then_some([seam, other]))
+    Ok(
+        (extend_edge == Some(seam) && seam != other && bounds(seam)? && bounds(other)?)
+            .then_some([seam, other]),
+    )
 }
 
 /// A tangent end's rail can cross a natural boundary beyond the seam's trim.
