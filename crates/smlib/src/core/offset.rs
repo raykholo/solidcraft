@@ -197,6 +197,34 @@ pub(crate) fn offset_faces_by_index(body: &Body, faces: &[usize], distance: f64)
     Ok((w, rounds_kept))
 }
 
+/// Move the chosen faces with the named edge-supported rounds on a private copy. Each round
+/// carries the surviving faces named as its original supports; solidcore selects the ledge
+/// among those candidates by geometry. A motion takes precedence over the normal offset distance.
+pub(crate) fn move_faces_with_edge_rounds(
+    body: &Body,
+    faces: &[usize],
+    distance: f64,
+    motion: Option<([f64; 3], [f64; 3], [f64; 3], f64)>,
+    rounds: &[(usize, Vec<usize>)],
+) -> Result<Body> {
+    if faces.is_empty() || faces.len() > crate::MAX_POINTS || rounds.is_empty() || rounds.len() > crate::MAX_POINTS {
+        return Err(Error::Argument);
+    }
+    if rounds.iter().any(|(_, candidates)| candidates.len() > crate::MAX_POINTS) {
+        return Err(Error::Argument);
+    }
+    if motion.is_none() && !distance_ok(distance) {
+        return Err(Error::Argument);
+    }
+    const CALL: &str = "smlib_move_faces_with_edge_rounds";
+    let (w, order) = ordered_copy(CALL, body)?;
+    ops_as(CALL, &[("brep", body)], offset_error, || {
+        let motion = motion.map(|(translate, origin, axis, angle)| solidcore_ops::offset::Motion { translate, origin, axis, angle });
+        solidcore_ops::offset::move_faces_with_edge_rounds(&w, &order, faces, distance, motion, rounds, solidcore_ops::Contract::Closed)
+    })?;
+    Ok(w)
+}
+
 /// Retrim the face numbered `face` in the tagged operand, carrying that order through the copy.
 pub(crate) fn transform_face(body: &Body, face: usize, translate: [f64; 3], origin: [f64; 3], axis: [f64; 3], angle: f64) -> Result<(Body, bool)> {
     const CALL: &str = "smlib_transform_face";
@@ -207,6 +235,22 @@ pub(crate) fn transform_face(body: &Body, face: usize, translate: [f64; 3], orig
         let motion = solidcore_ops::offset::Motion { translate, origin, axis, angle };
         let changed = solidcore_ops::offset::transform_face_with(&w, &order, face, motion, solidcore_ops::Contract::Closed)?;
         Ok((w, changed))
+    })
+}
+
+/// The faces that look like a round resting on a sharp edge which a move of `faces` leaves behind
+/// ([`solidcore_ops::offset::rounds_left_on_edges`]), in the body's own order; `motion` is a
+/// transform's translation, origin, axis and angle, none for a move along the normals.
+pub(crate) fn rounds_left_on_edges(
+    body: &Body,
+    faces: &[usize],
+    motion: Option<([f64; 3], [f64; 3], [f64; 3], f64)>,
+) -> Result<Vec<solidcore_ops::offset::LeftOnEdge>> {
+    const CALL: &str = "smlib_rounds_left_on_edges";
+    require_finished(CALL, body)?;
+    ops_as(CALL, &[("brep", body)], offset_error, || {
+        let motion = motion.map(|(translate, origin, axis, angle)| solidcore_ops::offset::Motion { translate, origin, axis, angle });
+        solidcore_ops::offset::rounds_left_on_edges(body, &body.own_order(), faces, motion)
     })
 }
 

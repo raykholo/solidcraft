@@ -170,6 +170,11 @@
 //!   (the fork's tangency-labs/smlib@23c5b0a); any other failure of `ExtendTrimEdges` is
 //!   only reported, as upstream's (the fork's passed every failure on, refusing a lone
 //!   disc's lamina edge).
+//! - **The rail of a round made again (solidcraft#42589, not upstream).** In a local operation
+//!   `ExtendTrimEdges` lifts a tangent edge from the other edge use where the use its own rule
+//!   takes is off the other face's new surface and that other use's is on both
+//!   (`moved_tangent_rail`): a wall moved beside a round resting on an edge is touched along
+//!   another line than before.
 //! - **UV curve off the extended domain (#21743, not upstream).** `ExtendTrimEdges`
 //!   lifts the piece of the extended UV curve that `FindUVCurveIvlInDomain` keeps (the
 //!   one holding the original curve's midpoint) only when that midpoint is inside the
@@ -266,6 +271,7 @@
 //!
 
 mod contact_branches;
+mod moved_tangent_rail;
 mod net_cells;
 mod thread_cap_rail;
 mod thread_corner;
@@ -1014,6 +1020,13 @@ pub trait OffsetExecutive<O> {
     /// offset bounds it there; nothing unless the adapter keeps it.
     fn note_dropped_end(&mut self, original: O, vertex: O) {
         let _ = (original, vertex);
+    }
+    /// Not upstream (solidcraft#33240): the point where the offsets of the edges at original
+    /// vertex `vertex` end, worked out ahead, where a face there is taken out and the offsets
+    /// that would cut them only touch them; `None` unless the adapter says so.
+    fn known_end(&self, vertex: O) -> Option<Point3> {
+        let _ = vertex;
+        None
     }
     /// Not upstream: whether original face `face` is a face of two edges whose offset is
     /// empty, its neighbours' offsets mated across it (`empty_lens`); `false` unless the
@@ -4128,8 +4141,8 @@ fn move_within(distance: f64, allowed: f64) -> bool {
 ///   over the remaining ones;
 /// * an edge whose exact curve cannot be found or checked keeps its marched curve rather
 ///   than fail the shell: a grown copy refused, the intersection failing, the edge's
-///   trimmed curve not built, no line or conic through its three points, or the piece
-///   failing its validity check ([`exact_edge`]).
+///   trimmed curve not built, no line or conic through its three points, a conic that cannot
+///   be cut to the edge, or the piece failing its validity check ([`exact_edge`]).
 ///
 /// # Errors
 ///
@@ -4216,7 +4229,8 @@ pub fn make_edges_on_analytics_exact(
 /// The exact curve [`make_edges_on_analytics_exact`] gives the edge `e`, or `None` where it
 /// keeps its marched curve: the edge is outside the pass, or its exact curve cannot be
 /// found or checked (a grown copy refused, the intersection or the trimmed curve failing,
-/// no line or conic through its three points, the piece failing its validity check).
+/// no line or conic through its three points, a conic that cannot be cut to the edge, the
+/// piece failing its validity check).
 ///
 /// # Errors
 ///
@@ -4306,8 +4320,18 @@ fn exact_edge(
         ) => return Err(err),
         Ok(None) | Err(_) => return Ok(None),
     };
-    let Some(mut found) = exact_piece(k, &trimmed, &exact.curves_3d, tol, None)? else {
-        return Ok(None);
+    let mut found = match exact_piece(k, &trimmed, &exact.curves_3d, tol, None) {
+        Ok(Some(found)) => found,
+        Err(
+            err @ (SolidError::Unported { .. }
+            | SolidError::Cancelled { .. }
+            | SolidError::OutOfFuel { .. }
+            | SolidError::NotConverged { .. }),
+        ) => return Err(err),
+        // (solidcraft#42394) also where the conic cannot be cut to the edge: a plane that all but
+        // runs along a cylinder's axis meets it in an ellipse hundreds of metres long, whose angles
+        // don't resolve the ends of a short edge
+        Ok(None) | Err(_) => return Ok(None),
     };
     // The piece runs as the edge does (exact_piece may give it end to start).
     run_as(k, &mut found, &trimmed, OP_ANALYTICS_EXACT)?;
@@ -7837,6 +7861,26 @@ impl OffsetGeometryCreation {
             let mut found_dist = BIG_DOUBLE;
             let mut found_param = 0.0;
 
+            // Not upstream (solidcraft#33240): an end worked out ahead, where it is on the curve
+            if let Some(point) = executive.known_end(base_vertex) {
+                let tol_3d = self.this_approx_tol_3d * 10.0;
+                let known = Self::point_solve(
+                    k,
+                    brep,
+                    curve_3d,
+                    SolverOperation::Minimize,
+                    point,
+                    tol_3d,
+                    Some(tol_3d),
+                    SolutionRequested::All,
+                )?;
+                if !known.is_empty() {
+                    solutions = known;
+                    face_solutions.clear();
+                    crossing_surfaces.clear();
+                }
+            }
+
             // If we have no candidate TrimPoints found by intersecting the 3DCurve with other
             // geometry, get a candidate TrimPoint by dropping the Vertex->Point onto the 3DCurve
             if solutions.is_empty() {
@@ -9877,6 +9921,18 @@ impl OffsetGeometryCreation {
                 None
             };
             let default_radial = min_rad_uv < min_uv - EFF_ZERO && other_offset_edgeuse.is_some();
+            // (not upstream, solidcraft#42589: a round made again beside its moved wall touches it
+            // along another line of the wall)
+            let moved_rail = shifted_rail.is_none()
+                && self.moved_rail_is_the_other_uses(
+                    k,
+                    brep,
+                    executive,
+                    [uv_curve, uv_rad],
+                    [offset_edgeuse, other_offset_edgeuse],
+                    default_radial,
+                )?;
+            let default_radial = default_radial != moved_rail;
             if shifted_rail.is_some() {
                 shifted_rail_tolerance = Some(brep.brep_tolerance(edge)?);
             }
