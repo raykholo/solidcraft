@@ -1,0 +1,6 @@
+solidcore-kernel geodesic
+solidcore-kernel unrolled
+solidcore-kernel slanted
+solidcore-kernel trim_extend
+solidcraft-kernel-solidcore surface_trim
+solidcraft-engine surface_trim
