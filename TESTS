@@ -1,0 +1,4 @@
+solidcore-kernel offset::construction::sheets
+solidcore-kernel a_joint_whose_offsets_meet
+solidcore-kernel two_joints_that_cross
+solidcraft-engine a_curvature_continuous_patch_over
