@@ -21,7 +21,9 @@
 //! has the seam in common with the wall, and at most one more ruling. So the rib leaves the seam to
 //! the side the band lies on and does not come back to the plane: if the wall rises to that side
 //! from the seam into its own sweep, the rib can only leave the sweep over the ruling on the far
-//! side. Nothing of this is taken for granted ([`AngledSeam`]): where a part is not proved, the
+//! side. Where that ruling is the other one on the plane (a groove with a round bottom, which
+//! starts and ends on the top), it is on the plane as the seam is, and the rib does not come back
+//! to it. Nothing of this is taken for granted ([`AngledSeam`]): where a part is not proved, the
 //! wall is continued past every side as before.
 //!
 //! Whether the cap lies there is decided here, before the trace, for a chamfer of constant
@@ -571,6 +573,14 @@ impl<'a> AngledSeam<'a> {
         }))
     }
 
+    /// Whether the line through the two points `line` lies on the plane, within `tol`. A value
+    /// not finite does not.
+    fn plane_holds(&self, line: [Point3; 2], tol: f64) -> bool {
+        let [on_plane, _] = self.ruling;
+        line.iter()
+            .all(|&p| (p - on_plane).dot(self.normal).abs() <= tol)
+    }
+
     /// Whether the wall `own` rises from the plane at an angle, to the side `to` lies on, where it
     /// goes into its sweep from the ruling on the side `side` of its box (0 the low one, 1 the
     /// high one), which the seam is on. `to` is a point of the band off the plane by more than
@@ -848,6 +858,10 @@ fn between_rulings(
             }
             continue;
         }
+        // the wall's other ruling on the blended plane, which the rib does not come back to
+        if seam.is_some_and(|seam| seam.plane_holds([low, high], tol)) {
+            continue;
+        }
         if band.may_meet([low, high], tol) {
             return Ok(None);
         }
@@ -1064,6 +1078,22 @@ mod tests {
         let down = 180.0 + det::asin(0.625).to_degrees();
         for flat in [true, false] {
             assert!(beside_the_end_wall(down, flat, 12.0).is_none());
+        }
+    }
+
+    /// A wall that goes on round the bottom and up the other side to the plane itself, at z = 12,
+    /// 277 degrees in all: its far ruling is level with the plane's rail, but on the plane, which
+    /// the band leaves at that rail and does not come back to. The wall stays its own cylinder.
+    #[test]
+    fn a_wall_that_ends_on_the_plane_again_keeps_its_cylinder() {
+        let down = 180.0 + det::asin(0.75).to_degrees();
+        for flat in [true, false] {
+            let held = beside_the_end_wall(down, flat, 12.0).unwrap();
+            let SurfaceKind::Cone(wall) = held.kind() else {
+                panic!("flat {flat}: no cylinder");
+            };
+            assert!(wall.is_cylinder());
+            assert!((wall.base_radius() - 4.0).abs() < 1e-9);
         }
     }
 
