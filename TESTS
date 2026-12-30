@@ -1,0 +1,6 @@
+solidcraft-kernel-solidcore surface_extend
+solidcore-kernel trim_extend
+solidcore-ops extend
+solidcraft-engine surface_extend
+solidcraft-engine extend
+solidcore-ops kernel_cases
