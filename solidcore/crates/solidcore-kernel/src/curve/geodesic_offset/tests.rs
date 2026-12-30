@@ -1071,7 +1071,12 @@ fn an_unrolled_geodesic_is_the_marched_one() {
                 if let (Some(x), Some(y)) = (ran, marched.2) {
                     assert!((x - y).abs() <= 1e-6, "{i}: {x} vs {y}");
                 }
-                assert!(end.p.distance(there.p) <= 1e-6, "{i} {length}: {end:?}");
+                assert!(
+                    end.p.distance(there.p) <= 1e-6,
+                    "{i} {length}: {end:?} vs {:?}, {:?} from {mid:?}",
+                    there.p,
+                    marched.0
+                );
                 assert!(end.along.distance(along) <= 1e-6, "{i} {length}: {end:?}");
                 let n = there.su.cross(there.sv).unitize().unwrap();
                 assert!(end.normal.distance(n) <= 1e-6, "{i} {length}: {end:?}");

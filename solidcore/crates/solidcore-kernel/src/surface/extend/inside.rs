@@ -50,6 +50,19 @@ fn answered<T>(answer: Result<T>) -> Result<Option<T>> {
 }
 
 impl Surface {
+    /// The part of `trims` on the surface's own box ([`Self::natural_uv_domain_with_nurb`]);
+    /// `None` where they are apart.
+    ///
+    /// # Errors
+    /// Those of reading the surface's box.
+    pub fn trims_on_own_box(&self, k: &Kernel, trims: &Extent2d) -> Result<Option<Extent2d>> {
+        let own = self.natural_uv_domain_with_nurb(k)?;
+        if trims.are_disjoint(&own, 0.0) {
+            return Ok(None);
+        }
+        trims.intersect(&own).map(Some)
+    }
+
     /// Whether [`Surface::grown_from_inside`] can hold for some rectangle, told from the surface
     /// alone: a drawn wall, or a surface square one way to the other exactly.
     ///

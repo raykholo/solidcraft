@@ -3203,6 +3203,7 @@ mod tests {
                     };
                     let mut k = Kernel::default();
                     let (b, f, top) = sheet.face(&mut k, spline);
+                    k.work_counters.reset();
                     let mut out =
                         extend_trim_on_surface(&mut k, &b, f, top, 4.0, Continuity::Natural)
                             .unwrap_or_else(|e| panic!("{t} {lean} {spline}: {e:?}"));

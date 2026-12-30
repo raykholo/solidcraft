@@ -951,11 +951,10 @@ fn trimmed_rectangle(
         // no box, no rectangle: the face is grown as a trimmed one, as it was before
         Ok(None) | Err(_) => return Ok(None),
     };
-    let natural = surf.natural_uv_domain_with_nurb(k)?;
-    if trims.are_disjoint(&natural, 0.0) {
+    let Some(mut rect) = surf.trims_on_own_box(k, &trims)? else {
         return Ok(None);
-    }
-    let mut rect = trims.intersect(&natural)?;
+    };
+    let natural = surf.natural_uv_domain_with_nurb(k)?;
     for side in BoxSide::ALL {
         let out = side.extended_box(&rect, &natural);
         if on_edges(k, b, surf, &out, side, edges, b.tolerance())? {
