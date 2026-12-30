@@ -3183,7 +3183,7 @@ impl Surface {
                                 &mut fix_bc_change,
                                 lead_policy,
                             ))?;
-                            last_span = Some(Span::new(sliver_start, sliver_end));
+                            last_span = Some(Span::new(&sliver_start, &sliver_end));
                         }
 
                         // walked off the edge of the surface close to the curve end
@@ -3728,7 +3728,7 @@ impl Surface {
                                 // stretched back over it where it is proved within the
                                 // tolerance of the curve, else the first span is added back
                                 // ahead of it
-                                let mut this_span = Span::new(start, end);
+                                let mut this_span = Span::new(&start, &end);
                                 this_span.pole_polygon = pole_polygon;
                                 let spans = match lead.take() {
                                     Some((from, to)) => {
@@ -3748,7 +3748,7 @@ impl Surface {
                                         };
                                         match stretch {
                                             Some(s2) => vec![s2],
-                                            None => vec![Span::new(from, to), this_span],
+                                            None => vec![Span::new(&from, &to), this_span],
                                         }
                                     }
                                     None => vec![this_span],
