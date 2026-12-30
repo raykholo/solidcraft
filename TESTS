@@ -1,0 +1,4 @@
+solidcore-kernel geodesic
+solidcore-kernel surface::extend
+solidcore-kernel trim_extend::curved
+solidcore-ops extend
