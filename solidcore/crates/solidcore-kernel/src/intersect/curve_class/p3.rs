@@ -2706,11 +2706,31 @@ impl<O: ClassObject> CurveClassification<O> {
                     continue;
                 }
             }
+            let curve = cc_curve(self, geometry, OP_EDGE_INTERVAL)?;
+            // Not upstream (#39486): nor along the rim of a cylinder that the curve's end is proved
+            // clear of, where the operation reads it so. A curve that crosses the rim at less than
+            // the angle tolerance and stops a hair past it is otherwise taken for one.
+            if k.contact_readings()
+                .cylinder_boundaries()
+                .are_apart_from_rims()
+            {
+                let ends = [ivl.interval.min(), ivl.interval.max()];
+                let mut stops = Vec::new();
+                for (found, t) in unclassified.iter().zip(ends) {
+                    if found.is_some() {
+                        stops.push(curve.evaluate_point(k, t)?);
+                    }
+                }
+                let owner = curve.owner_zone_tol_3d().unwrap_or(source_zone);
+                let zone = source_zone.max(owner);
+                if Self::clear_of_a_rim(k, geometry, (edge, edge_zone), (&stops, zone))? {
+                    continue;
+                }
+            }
 
             // Not upstream (#15718): both curves straight. The interval runs along the edge
             // when both its ends lie within the intersection tolerance of the edge's line
             // ([`straight_run_on_line`], a certificate, not a sample).
-            let curve = cc_curve(self, geometry, OP_EDGE_INTERVAL)?;
             let straight = matches!(curve.kind(), CurveKind::Line(_))
                 && matches!(target.kind(), CurveKind::Line(_));
             let on_edge = if straight {
@@ -6493,6 +6513,81 @@ mod tests {
         let ivl = cc.at(0).expect("interval");
         assert_eq!(ivl.mid.point_class(), PointClassType::Unknown);
         assert_eq!(ivl.start.point_class(), PointClassType::Unknown);
+    }
+
+    /// #39486: a line in the end plane of a cylinder of radius 431 crosses its rim at a sine of
+    /// 0.005, 0.29 degrees and so under the angle tolerance, and stops L on. By hand it is there
+    /// 0.005 L + L^2 / 862 outside the rim: 1.501e-5 for L = 0.003, past the 1e-5 the two coincide
+    /// within and inside the 2e-5 of both tolerances. The piece from the crossing on is a run along
+    /// the rim for every reading but the one that reads the edges beside a cylinder apart from its
+    /// rims. For L = 0.001 it stops 5.0e-6 outside, on the rim, and is such a run for all of them.
+    #[test]
+    fn a_flat_piece_that_stops_clear_of_a_rim_does_not_run_along_it() {
+        use crate::kernel::{ContactReadings, CylinderBoundaries};
+
+        let (radius, height, sine) = (431.0, 7.3, 0.005_f64);
+        let mut k = Kernel::default();
+        let mut brep =
+            crate::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, radius, height)
+                .expect("cylinder");
+        let rim = crate::topology::brep::p1::edges(&brep, None)
+            .expect("edges")
+            .into_iter()
+            .find(|&e| {
+                let interval = topo_edge::interval(&brep, e).expect("interval");
+                let curve = topo_edge::curve(&brep, e).expect("edge").expect("curve");
+                let middle = curve
+                    .evaluate_point(&k, interval.evaluate(0.5))
+                    .expect("point");
+                matches!(curve.kind(), CurveKind::Ellipse(_)) && (middle.z - height).abs() < 1e-9
+            })
+            .expect("the upper rim");
+        topo_edge::set_tolerance(&mut brep, rim, 1e-5, true, true).expect("tolerance");
+        // the crossing, away from the rim's own vertex, and the way over it
+        let crossing = Point3::new(0.6 * radius, 0.8 * radius, height);
+        let cosine = (1.0 - sine * sine).sqrt();
+        let way = Vec3::new(-0.8, 0.6, 0.0) * cosine + Vec3::new(0.6, 0.8, 0.0) * sine;
+        let stops = [(0.003, true), (0.001, false)];
+        let line_to =
+            |past: f64| Curve::from(Line::from_points(crossing, crossing + way * past, 3));
+        // the rim's handle is 0 and those of the lines 1 and 2
+        let geo = BoxGeo {
+            brep,
+            entities: vec![EntityRef::Edge(rim)],
+            curves: stops.map(|(past, _)| line_to(past)).to_vec(),
+        };
+        let edge = geo.handle(EntityRef::Edge(rim));
+        for (i, (past, clear)) in stops.into_iter().enumerate() {
+            for (boundaries, reads) in [
+                (CylinderBoundaries::default(), false),
+                (CylinderBoundaries::apart(), false),
+                (CylinderBoundaries::apart_from_rims(), true),
+            ] {
+                k.set_contact_readings(
+                    ContactReadings::default().with_cylinder_boundaries(&boundaries),
+                );
+                let mut cc = CurveClassification::with_curve_interval(
+                    &k,
+                    H(i + 1, ClassObjectKind::Curve),
+                    Extent1d::from_min_max(0.0, 1.0),
+                    1e-5,
+                );
+                cc.at_mut(0)
+                    .expect("interval")
+                    .start
+                    .set_class_object(PointClassType::Edge, Some(edge));
+                let raise = cc.classify_edge_interval(&k, &geo, 0).expect("classify");
+                assert!(raise.is_none(), "{past} on, {boundaries:?}");
+                let want = if clear && reads {
+                    PointClassType::Unknown
+                } else {
+                    PointClassType::Edge
+                };
+                let ivl = cc.at(0).expect("interval");
+                assert_eq!(ivl.mid.point_class(), want, "{past} on, {boundaries:?}");
+                assert_eq!(ivl.end.point_class(), want, "{past} on, {boundaries:?}");
+            }
+        }
     }
 
     #[test]

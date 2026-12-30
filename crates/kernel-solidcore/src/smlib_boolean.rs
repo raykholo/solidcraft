@@ -160,7 +160,7 @@ mod smlib {
 
     /// `b` cut from `a` by `cut`, and where that is refused once more with the hair between two
     /// edges as one vertex, or with the edges of either that are proved clear of a cylinder of the
-    /// other apart from it
+    /// other apart from it, and at last from its rims too
     /// ([`solidcore_ops::session::settling_cylinder_boundaries`], #39486). For a body the feature
     /// keeps (`kept`), refused also means that the check at the feature's end would refuse it
     /// ([`kept_at_the_end`]): a cut leaves that check to the feature, and an unsound body is no

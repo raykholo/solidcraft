@@ -8960,7 +8960,7 @@ impl NormalPlaneGroove {
         run(
             &mut session,
             "solid.cylinder",
-            json!({"radius": self.ring.unwrap_or(r), "height": self.height, "operation": "new", "body_name": "Part"}),
+            json!({"radius": self.ring.unwrap_or(r), "height": self.height, "operation": "new", "body_name": "Part", "name": "Stock"}),
         );
         if self.ring.is_some() {
             run(
@@ -9055,27 +9055,64 @@ fn coil_grooves_a_rod_whose_mouth_corners_lie_a_hair_off_it() {
     assert!(rel(reopened_volume(&session), got) < 1e-8);
 }
 
-/// Other bores, sizes and pitches, each with its mouth corners 0.00001 to 0.00002 mm off the
-/// cylinder, and one of them mirrored.
+/// Other bores and rods, sizes and pitches, each with its mouth corners 0.00001 to 0.00002 mm off
+/// the cylinder, and one of each mirrored.
 #[test]
-fn coil_grooves_other_bores_with_corners_a_hair_off_them() {
-    for (radius, ring, height, pitch, depth, half_width, hand) in [(40.0, 46.0, 10.0, 5.0, 1.6, 1.9, 1.0), (50.0, 57.0, 12.0, 6.0, 2.0, 2.3, -1.0)] {
+fn coil_grooves_other_bores_and_rods_with_corners_a_hair_off_them() {
+    for (radius, ring, height, pitch, depth, half_width, hand) in [
+        (40.0, Some(46.0), 10.0, 5.0, 1.6, 1.9, 1.0),
+        (50.0, Some(57.0), 12.0, 6.0, 2.0, 2.3, -1.0),
+        (45.0, None, 11.0, 6.0, 1.8, 1.9, 1.0),
+        (27.0, None, 6.5, 3.4, 1.0, 1.2, -1.0),
+    ] {
         let [c, s, _] = NormalPlaneGroove::square_to(radius, pitch);
         let off = radius.det_hypot(s * half_width) - radius;
         assert!((1e-5..2e-5).contains(&off), "r={radius}: the corners are {off} off");
-        let groove = NormalPlaneGroove {
-            radius,
-            ring: Some(ring),
-            height,
-            start: -pitch / 2.0,
-            pitch,
-            turns: 3.0,
-            depth,
-            half_width,
-            beyond: 0.6,
-            frame: [c, s, hand],
-        };
+        let groove =
+            NormalPlaneGroove { radius, ring, height, start: -pitch / 2.0, pitch, turns: 3.0, depth, half_width, beyond: 0.6, frame: [c, s, hand] };
         groove.cut();
+    }
+}
+
+/// A rod whose groove was refused, in both hands, its mouth corners 0.0000159 mm outside the wall. The
+/// groove takes 123.9006 mm³ of 5128.9510 (`NormalPlaneGroove::removed`) and leaves the wall as one
+/// strip: 5 faces with the two ends.
+///
+/// The rod is then made 16.5 in radius with the sketch where it was, so the groove is cut deeper by
+/// the ring between the two. The section runs from -a (1 - |v|/b) to √(r² - s²v²) - R over
+/// -b <= v <= b for r = 16.5 and R = 16.438, its back at 16.672 still outside the rod. With
+/// D = √(r² - s²b²) it takes
+///   height/h [c (r² b - s² b³/3 - b (R² - R a + a²/3)) + s h (a b - 2 R b + b D + r²/s asin(s b/r))],
+/// which is 143.9772 mm³ of π·16.5²·6.042 = 5167.7141.
+/// The mouth corners are 0.062 mm inside the wall now, so the two sides of the sketch's block behind
+/// the V each leave a narrow face up to it: 7 faces.
+#[test]
+fn coil_grooves_a_rod_whose_rim_its_flanks_run_past_and_follows_its_radius() {
+    for hand in [-1.0, 1.0] {
+        let groove = NormalPlaneGroove {
+            radius: 16.438,
+            ring: None,
+            height: 6.042,
+            start: -1.5105,
+            pitch: 3.021,
+            turns: 3.0,
+            depth: 0.779,
+            half_width: 0.782,
+            beyond: 0.234,
+            frame: [0.9995725008990513, 0.029237227064415932, hand],
+        };
+        assert!((groove.removed() - 123.9006).abs() < 1e-3, "{}", groove.removed());
+        let (mut session, got) = groove.cut();
+        assert!((got - 5005.0503).abs() < 0.02, "hand={hand}: {got}");
+        assert_eq!(app_faces(&mut session), 5, "hand={hand}");
+        assert!(rel(reopened_volume(&session), got) < 1e-8, "hand={hand}");
+
+        run(&mut session, "timeline.edit", json!({"feature": "Stock", "set": {"radius": "16.5"}}));
+        let errors: Vec<_> = session.model.results.iter().filter_map(|r| r.error.clone()).collect();
+        assert!(errors.is_empty(), "hand={hand}: {errors:?}");
+        let wider = volume(&mut session);
+        assert!((wider - 5023.7369).abs() < 0.02, "hand={hand}: {wider}");
+        assert_eq!(app_faces(&mut session), 7, "hand={hand}");
     }
 }
 

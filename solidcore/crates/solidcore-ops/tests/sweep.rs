@@ -990,6 +990,105 @@ fn normal_plane_groove_case(radius: f64, c: f64, s: f64, mirror: f64, command: b
     }
 }
 
+/// The same groove round a rod (solidcraft#39486). The sketch is P(u,v) = (R+u, -s v, z0+c v), with
+/// vertices (0,-b), (-a,0), (0,b), (w,b), (w,-b), so the mouth corners are at sqrt(R²+s²b²): a hair
+/// outside the rod, where the two flanks run on past its rim to the corner. In the end faces a
+/// flank's curve crosses the rim 5.46e-4 before the corner at 1.67 degrees (R = 16.438; 8.07e-4 at
+/// 0.99 degrees for R = 32), and it has to be cut there and not at its end. Radius 16.438 is a rod
+/// whose cut was refused, 32 the issue's own groove turned outward; each is made in both hands.
+///
+/// By hand: h=p/(2π), the screw map's Jacobian is c(R+u)+s h, and clipping to the rod's height H
+/// takes an angle interval of H/h for every section point. Integrate that Jacobian over -b<=v<=b
+/// and -a(1-|v|/b)<=u<=sqrt(R²-s²v²)-R. With D=sqrt(R²-s²b²):
+///   H/h [c (R a b - a² b/3 - s² b³/3) + s h (a b - 2 R b + b D + R²/s asin(s b/R))].
+/// The last v before ±b, where the V is outside the rod, count as less than nothing: under
+/// 1e-7 mm³, far inside the bound. Left are 5005.0503 and 24962.2524 mm³.
+#[test]
+fn a_normal_plane_coil_grooves_a_rod_whose_rim_its_flanks_run_past() {
+    common::all_fixes();
+    for (radius, height, pitch, [a, b, w], [c, s], left) in [
+        (
+            16.438_f64,
+            6.042,
+            3.021,
+            [0.779, 0.782, 0.234],
+            [0.9995725008990513, 0.029237227064415932],
+            5005.0503,
+        ),
+        (
+            32.0,
+            8.0,
+            4.0,
+            [1.3, 1.5, 0.5],
+            [0.9998021657862524, 0.01989043209985809],
+            24962.2524,
+        ),
+    ] {
+        let h = pitch / TAU;
+        let d = (radius * radius - s * s * b * b).sqrt();
+        let removed = height / h
+            * (c * (radius * a * b - a * a * b / 3.0 - s * s * b * b * b / 3.0)
+                + s * h
+                    * (a * b - 2.0 * radius * b
+                        + b * d
+                        + radius * radius / s * det::asin(s * b / radius)));
+        let want = PI * radius * radius * height - removed;
+        assert!((want - left).abs() < 1e-3, "R={radius}: {want}");
+        for mirror in [1.0, -1.0] {
+            rod_groove_case(radius, height, pitch, [a, b, w], [c, s, mirror], want);
+        }
+    }
+}
+
+/// The rod above cut as the application cuts it, held to the volume `want`: one sound solid.
+fn rod_groove_case(
+    radius: f64,
+    height: f64,
+    pitch: f64,
+    [a, b, w]: [f64; 3],
+    [c, s, mirror]: [f64; 3],
+    want: f64,
+) {
+    use solidcore_ops::boolean::BooleanOp;
+
+    let points = [[0.0, -b], [-a, 0.0], [0.0, b], [w, b], [w, -b]]
+        .map(|[u, v]| [radius + u, -mirror * s * v, -pitch / 2.0 + c * v]);
+    let axis = [0.0, 0.0, mirror];
+    let coil = screw_sweep(
+        &polygon(&points),
+        [0.0; 3],
+        axis,
+        mirror * pitch,
+        3.0,
+        None,
+        4e-4,
+    )
+    .unwrap();
+    // The volume of the tolerance band of the tool's approximated walls.
+    let bound = coil.area(1e-8).unwrap() * 4e-4;
+    let rod = solidcore_ops::make_cylinder([0.0; 3], radius, height).unwrap();
+    // The coil does not cover the rod, so a cut that leaves nothing is a refusal.
+    let left = |made: &solidcore_ops::Result<Option<Body>>| matches!(made, Ok(Some(_)));
+    let stands = |made: &solidcore_ops::Result<Option<Body>>| match made {
+        Ok(Some(body)) => body.check(CheckLevel::All).is_ok_and(|r| r.is_valid()),
+        _ => false,
+    };
+    let case = format!("R={radius}, mirror={mirror}");
+    let result = solidcore_ops::session::settling_cylinder_boundaries(
+        || settled(&rod, &coil, BooleanOp::Subtract),
+        |made| !left(made),
+        stands,
+        stands,
+    )
+    .unwrap_or_else(|e| panic!("{case}: {e:?}"))
+    .unwrap_or_else(|| panic!("{case}: nothing left"));
+    let got = result.volume(1e-9).unwrap();
+    assert!((got - want).abs() <= bound, "{case}: {got} != {want}");
+    let report = result.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{case}: {}", report.text);
+    assert_eq!(result.solid_count().unwrap(), 1, "{case}");
+}
+
 /// `a` and `b` combined by `op` as the application combines them: a contact read one way is read
 /// the other way where the check refuses the result.
 fn settled(

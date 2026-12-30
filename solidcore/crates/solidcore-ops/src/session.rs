@@ -1024,10 +1024,13 @@ pub fn settling_by<T>(first: T, second: impl FnOnce() -> T, stands: impl Fn(&T) 
 /// of the other and was taken for the curve in which the two meet ([`CylinderBoundaries`],
 /// tangency-labs/solidcraft#39486). It runs as it always has first, every other way of trying it
 /// again included, and what it answers then is returned wherever it stands. Only where the first
-/// answer does not stand does it run once more, in up to two ways: where the hair between two edges
+/// answer does not stand does it run once more, in up to three ways: where the hair between two edges
 /// was made a closed edge on one vertex, with it as that vertex
 /// ([`CylinderBoundaries::one_place`]); then, where such an edge was met, with the edges that are
-/// proved clear of the cylinder apart from it ([`CylinderBoundaries::apart`]). The first of these
+/// proved clear of the cylinder apart from it ([`CylinderBoundaries::apart`]); then, where such an
+/// edge was given a vertex on an edge of the cylinder's face, without that vertex too and with a
+/// curve that crosses such an edge a hair before its end meeting it at the crossing
+/// ([`CylinderBoundaries::apart_from_rims`]). The first of these
 /// answers that `holds` is returned; where none does the first answer is, with its failure's words
 /// and code for [`take_failure_detail`] and [`take_failure_code`].
 ///
@@ -1035,8 +1038,8 @@ pub fn settling_by<T>(first: T, second: impl FnOnce() -> T, stands: impl Fn(&T) 
 /// its tool cannot cover. It is to be `false` for stopped work, which is then passed on and not
 /// tried again. An answer that is none may still not stand: a check left for
 /// later can refuse it. `stands` is asked of it, and only where an edge proved clear was taken as
-/// meeting the curve or a gap was made a closed edge, as making that check can take the time of the
-/// whole part.
+/// meeting the curve or an edge of the cylinder's face, or a gap was made a closed edge, as making
+/// that check can take the time of the whole part.
 ///
 /// This belongs round the whole of an operation someone asked for, not round the booleans inside
 /// one: a fillet that is refused a cut goes on another way, and is to go on so.
@@ -1050,33 +1053,40 @@ pub fn settling_cylinder_boundaries<T>(
     let watched = CylinderBoundaries::watched();
     let first = with_readings(own.clone().with_cylinder_boundaries(&watched), &mut attempt);
     let failed = if refused(&first) {
-        watched.looped() || watched.met()
+        watched.looped() || watched.met() || watched.on_rim()
     } else {
-        (watched.looped() || watched.misread()) && !stands(&first)
+        (watched.looped() || watched.misread() || watched.on_rim()) && !stands(&first)
     };
     if !failed {
         return first;
     }
     let (words, code) = (take_failure_detail(), take_failure_code());
-    let ways = [
+    let apart = CylinderBoundaries::apart();
+    let ways: [(&dyn Fn() -> bool, &CylinderBoundaries, &'static str); 3] = [
         (
-            watched.looped(),
-            CylinderBoundaries::one_place(),
+            &|| watched.looped(),
+            &CylinderBoundaries::one_place(),
             "ops.cut.gap_between_edges_is_one_place",
         ),
         (
-            watched.met(),
-            CylinderBoundaries::apart(),
+            &|| watched.met(),
+            &apart,
             "ops.cut.cylinder_boundaries_apart",
+        ),
+        (
+            // asked after the way above, which sees such a point on a cylinder kept as a spline too
+            &|| watched.on_rim() || apart.on_rim(),
+            &CylinderBoundaries::apart_from_rims(),
+            "ops.cut.cylinder_boundaries_apart_from_rims",
         ),
     ];
     for (asked, boundaries, name) in ways {
-        if !asked {
+        if !asked() {
             continue;
         }
         let entry = crate::attempts::begin(name);
         let answer = with_readings(
-            own.clone().with_cylinder_boundaries(&boundaries),
+            own.clone().with_cylinder_boundaries(boundaries),
             &mut attempt,
         );
         if holds(&answer) {
