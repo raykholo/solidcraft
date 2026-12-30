@@ -43,6 +43,7 @@ use crate::topology::swept::Extent;
 use solidcore::math::det;
 
 mod ahead;
+mod alone;
 mod extend;
 mod exterior_voids;
 mod frames;

@@ -2577,16 +2577,24 @@ fn a_vertex_a_hair_off_its_spheres_pole_classifies_on_its_face() {
     }
 }
 
-/// Build the reported ball, cut and affine scale, and check both sides of its STEP round trip.
-fn scaled_cut_ball_round_trip(case: &str, radius: f64, corner: V, size: V, map: [[f64; 4]; 4], fraction: f64) {
+/// The reported ball about the origin with the box at `corner` cut out, then mapped by `map`.
+fn scaled_cut_ball(case: &str, radius: f64, corner: V, size: V, map: &[[f64; 4]; 4]) -> solidcore_ops::Body {
     use solidcore_ops::boolean::{BooleanOp, boolean};
-    use solidcore_ops::{Body, make_box, make_sphere};
+    use solidcore_ops::{make_box, make_sphere};
 
     let sphere = make_sphere([0.0; 3], radius).unwrap_or_else(|e| panic!("{case}: sphere: {e:?}"));
     let cutter = make_box(corner, size).unwrap_or_else(|e| panic!("{case}: cutter: {e:?}"));
     let cut =
         boolean(sphere, cutter, BooleanOp::Subtract).unwrap_or_else(|e| panic!("{case}: cut: {e:?}")).unwrap_or_else(|| panic!("{case}: empty cut"));
-    cut.transform(&map).unwrap_or_else(|e| panic!("{case}: scale: {e:?}"));
+    cut.transform(map).unwrap_or_else(|e| panic!("{case}: scale: {e:?}"));
+    cut
+}
+
+/// Build the reported ball, cut and affine scale, and check both sides of its STEP round trip.
+fn scaled_cut_ball_round_trip(case: &str, radius: f64, corner: V, size: V, map: [[f64; 4]; 4], fraction: f64) {
+    use solidcore_ops::Body;
+
+    let cut = scaled_cut_ball(case, radius, corner, size, &map);
     let expected = fraction * (4.0 / 3.0) * PI * radius * radius * radius * 1.05;
     let mass = cut.mass_properties(1e-9).unwrap_or_else(|e| panic!("{case}: source mass: {e:?}"));
     assert!((mass.volume - expected).abs() < 1e-7 * expected, "{case}: source {mass:?}; expected {expected}");
@@ -2629,6 +2637,35 @@ fn scaled_balls_with_an_octant_removed_keep_their_step_volume() {
             let case = format!("octant R={radius} {orientation}");
             scaled_cut_ball_round_trip(&case, radius, [-2.0 * radius; 3], [2.0 * radius; 3], map, 7.0 / 8.0);
         }
+    }
+}
+
+/// Closing a scaled ball tries its rim on a copy of that one face, and what the trial adds is
+/// numbered after the part's own edges and vertices, those of the balls closed before it among
+/// them: one body of six such balls (a surface model of their six shells) has all six closed.
+#[test]
+fn every_scaled_ball_of_one_part_is_closed() {
+    let radius = 19.387;
+    for count in [1u32, 6] {
+        let cut: Vec<solidcore_ops::Body> = (0..count)
+            .map(|k| {
+                let map = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.05, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [100.0 * f64::from(k), 0.0, 0.0, 1.0]];
+                scaled_cut_ball(&format!("ball {k} of {count}"), radius, [-2.0 * radius; 3], [2.0 * radius; 3], &map)
+            })
+            .collect();
+        let named: Vec<(&str, &solidcore_ops::Body)> = cut.iter().map(|b| ("ball", b)).collect();
+        let text = crate::write::product::solidcore_bodies(&named, &crate::write::product::Header::default())
+            .unwrap_or_else(|e| panic!("{count} balls: export: {e:?}"));
+        let written = p21::parse(&text).unwrap_or_else(|e| panic!("{count} balls: parse: {e:?}"));
+        let shells: Vec<u64> = written.entities.iter().filter(|(_, e)| e.name() == "CLOSED_SHELL").map(|(id, _)| *id).collect();
+        assert_eq!(shells.len(), count as usize, "{count} balls: one shell each");
+        let model = written.entities.keys().next_back().map_or(1, |last| last + 1);
+        let (data, end) = text.rsplit_once("ENDSEC;").unwrap_or_else(|| panic!("{count} balls: no end of the data"));
+        let text = format!("{data}#{model}=SHELL_BASED_SURFACE_MODEL('balls',({}));\nENDSEC;{end}", list(&shells));
+        let exchange = p21::parse(&text).unwrap_or_else(|e| panic!("{count} balls: parse the model: {e:?}"));
+        let read = read_solid_with(&exchange, model, units::Context::default(), &KernelTrims).unwrap_or_else(|e| panic!("{count} balls: {e}"));
+        let closed = format!("{count} faces on closed spline surfaces given their outside seams");
+        assert!(read.notes.contains(&closed), "{count} balls: {:?}", read.notes);
     }
 }
 
