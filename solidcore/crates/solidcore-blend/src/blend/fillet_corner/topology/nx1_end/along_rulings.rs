@@ -1057,6 +1057,16 @@ mod tests {
         }
     }
 
+    /// A wall that goes on round the bottom and up the other side to z = 9 + 4 * 0.625 = 11.5: the
+    /// end wall's rail ends on it, but its far ruling lies at the band's height.
+    #[test]
+    fn a_wall_whose_far_ruling_may_meet_the_band_is_not_kept_to_its_rulings() {
+        let down = 180.0 + det::asin(0.625).to_degrees();
+        for flat in [true, false] {
+            assert!(beside_the_end_wall(down, flat, 12.0).is_none());
+        }
+    }
+
     /// A plane 0.01 over the edge's vertices does not hold the wall's ruling: not an angled seam.
     #[test]
     fn a_plane_off_the_ruling_is_no_angled_seam() {

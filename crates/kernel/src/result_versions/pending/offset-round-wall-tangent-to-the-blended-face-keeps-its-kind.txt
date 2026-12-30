@@ -1,1 +1,0 @@
-offset: a fillet or chamfer put back after a face is moved, ending on a cylinder or cone the blended face runs tangent into, leaves that wall a cylinder or cone, where it came out as a spline face (#44916)
