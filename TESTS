@@ -1,0 +1,5 @@
+solidcraft-viewport glow
+solidcraft-viewport-gpu capture
+solidcraft-viewport-gpu glow
+solidcraft-ui-egui exporting_a_library
+solidcraft-ui-egui dialogs_library
