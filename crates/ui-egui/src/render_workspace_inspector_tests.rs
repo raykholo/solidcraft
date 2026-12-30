@@ -2468,8 +2468,9 @@ fn appearance_inspector_glow_edits_preserve_the_surface_and_undo() {
         let selection = super::super::object_selection(&h.app);
         super::super::selection_editor(&mut h.app, &selection);
     }
-    h.app.run("view.render_stage", json!({"stage":"look"})).unwrap();
-    h.frames(3);
+    h.frames(2);
+    h.step(&json!({"click":{"handle":"render:stage:look"}})).unwrap();
+    assert_eq!(selected_editor(&h.app), Editor::Appearance);
     let undo = h.app.session.undo.len();
     reveal_inspector_target(&mut h, "render:appearance:glow");
     h.step(&json!({"click":{"handle":"render:appearance:glow"}})).unwrap();
@@ -2534,8 +2535,10 @@ fn mixed_glows_are_inert_until_edited_in_a_small_inspector() {
         let selection = super::super::object_selection(&h.app);
         super::super::selection_editor(&mut h.app, &selection);
     }
+    h.frames(2);
     h.app.run("view.render_stage", json!({"stage":"look"})).unwrap();
-    h.frames(3);
+    h.frames(20);
+    assert_eq!(selected_editor(&h.app), Editor::Appearance);
     let before = h.app.session.doc.to_json();
     let undo = h.app.session.undo.len();
     let strength = format!("dialog:scalar:{}", h.app.tr_by_id("appearance.glow_strength"));
