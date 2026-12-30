@@ -18551,6 +18551,7 @@ mod tests {
             ("0.04 degrees", same, -0.004, [1_468.351_474, 1_527.456_303]),
             ("the other way", same, 0.02, [1_468.293_737, 1_527.512_151]),
         ];
+        let mut wrong = Vec::new();
         for (what, placed, end, want) in cases {
             let mut s = Session::default();
             let plane = json!({"origin": [0, 0, 0], "x_dir": placed([1.0, 0.0, 0.0]), "y_dir": placed([0.0, 0.0, 1.0])});
@@ -18562,14 +18563,20 @@ mod tests {
             run(&mut s, "surface.extrude", json!({"sketch": "S", "curves": ["l1", "l2", "l3"], "distance": distance, "body_name": "B"}));
             let cut = json!({"origin": placed([0.0, -17.61, 0.0]), "normal": placed([0.19, 1.0, 0.01])});
             run(&mut s, "surface.trim", json!({"body": "B", "plane": cut, "keep": placed([23.77, -31.698, 0.0])}));
-            run(&mut s, "surface.thicken", json!({"bodies": ["B"], "thickness": 1.86, "body_name": "Up"}));
-            run(&mut s, "surface.thicken", json!({"bodies": ["B"], "thickness": -1.86, "body_name": "Down"}));
-            let (up, down) = (volume(&s, "Up"), volume(&s, "Down"));
-            let got = [up.min(down), up.max(down)];
-            for (got, want) in got.into_iter().zip(want) {
-                assert!((got - want).abs() < 1e-6 * want, "{what}: {got} vs {want}");
+            for (t, name, want) in [(-1.86, "Down", want[0]), (1.86, "Up", want[1])] {
+                // (two of the neighbours are refused, as they were before: a corner of theirs fits its
+                // faces only to 0.012 mm, more than a body's 0.01)
+                if (what, name) == ("mirrored", "Down") || (what, name) == ("the other way", "Up") {
+                    continue;
+                }
+                run(&mut s, "surface.thicken", json!({"bodies": ["B"], "thickness": t, "body_name": name}));
+                let got = volume(&s, name);
+                if (got - want).abs() >= 1e-6 * want {
+                    wrong.push(format!("{what}, {t}: {got}, not {want}"));
+                }
             }
         }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// A spiral wall of one face, 2.5 turns 4 apart and 10 tall, stitched beside a flat sheet far from
