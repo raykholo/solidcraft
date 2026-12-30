@@ -23583,6 +23583,11 @@ fn a_slanted_hole_clipping_a_small_rods_crown_keeps_the_lens() {
             id,
         ),
         ("the issue's, turned", r0, q0, 1.5e-5, issue, rot),
+        // its neighbours, in sizes of their own
+        ("well under it", 0.18, 0.39, 1.35e-5, issue, id),
+        ("just under it", 0.18, 0.39, 1.49e-5, issue, id),
+        ("just over it", 0.18, 0.39, 1.51e-5, issue, id),
+        ("well over it", 0.18, 0.39, 1.65e-5, issue, id),
         ("under the contact tolerance", 0.2, 0.45, 0.8e-5, slight, id),
         ("over the contact tolerance", 0.2, 0.45, 1.2e-5, slight, id),
         (
