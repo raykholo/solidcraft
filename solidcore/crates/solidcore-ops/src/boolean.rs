@@ -3363,36 +3363,39 @@ mod tests {
         }
     }
 
+    /// A cylinder of `radius` and `height` that starts at `base`, its axis leaning by `lean` in the
+    /// plane y = 0, its seam away from that plane.
+    #[allow(clippy::disallowed_methods)] // the test's operands, not ops computing geometry
+    fn leaning_cylinder(base: [f64; 3], lean: f64, radius: f64, height: f64) -> Body {
+        use crate::sweep::{extrude, Curve, DraftCorner};
+        let axis = [lean, 0.0, (1.0 - lean * lean).sqrt()];
+        let circle = Curve::Arc {
+            center: base,
+            axis,
+            reference: [axis[2], 0.0, -axis[0]],
+            radius,
+            start: 0.6,
+            end: 0.6 + std::f64::consts::TAU,
+        };
+        extrude(&[circle], axis, height, 0.0, DraftCorner::Curvature, true).unwrap()
+    }
+
     /// #38747: which pairs of cylinders [`hairpin_witnesses`] finds, for walls of 10 about z and 3
     /// beside it, 20 high. Leaning by 1e-5 they cross in a hairpin of radius 1e-5 / 0.433 = 2.3e-5,
     /// under the 2.1e-3 the check asks of a curve as large as their common box. Not without a lean, nor
     /// with one of 0.01 (2.3e-2), nor 0.1 apart. A point halfway up is halfway between the walls,
     /// which are 2e-4 less 1.1e-4 past each other there.
     #[test]
-    #[allow(clippy::disallowed_methods)] // the test's operands, not ops computing geometry
     fn only_walls_that_cross_in_a_tight_hairpin_have_witnesses() {
-        use crate::sweep::{extrude, Curve, DraftCorner};
         all_fixes();
-        let round = |base: [f64; 3], lean: f64, radius: f64, height: f64| {
-            let axis = [lean, 0.0, (1.0 - lean * lean).sqrt()];
-            let circle = Curve::Arc {
-                center: base,
-                axis,
-                reference: [axis[2], 0.0, -axis[0]],
-                radius,
-                start: 0.6,
-                end: 0.6 + std::f64::consts::TAU,
-            };
-            extrude(&[circle], axis, height, 0.0, DraftCorner::Curvature, true).unwrap()
-        };
         for (name, lean, past, some) in [
             ("a hair", 1e-5, 2e-4, true),
             ("no lean", 0.0, 2e-4, false),
             ("a steep lean", 0.01, 2e-4, false),
             ("apart", 1e-5, -0.1, false),
         ] {
-            let a = round([0.0; 3], 0.0, 10.0, 20.0);
-            let b = round([13.0 - past, 0.0, -1.0], lean, 3.0, 22.0);
+            let a = leaning_cylinder([0.0; 3], 0.0, 10.0, 20.0);
+            let b = leaning_cylinder([13.0 - past, 0.0, -1.0], lean, 3.0, 22.0);
             let found = session::run("hairpin", |k| {
                 let (a, b) = (a.lock(), b.lock());
                 Ok(Some(hairpin_witnesses(k, &a, &b)?))
@@ -3409,6 +3412,37 @@ mod tests {
                     "{name}: {p:?}"
                 );
             }
+        }
+    }
+
+    /// #38747: an answer that left out the hair two walls pass each other by is told from one that
+    /// took it, though both are valid bodies. The walls of 10 and 3 pass each other by 2e-4 at
+    /// z = -1 and by 1e-5 less for each unit up, so the point halfway between them at z = 1 lies
+    /// 9e-5 inside both cylinders, clear of their tolerance. There a cut has no material and an
+    /// intersection or a union has some: the first cylinder whole is wrong as the cut, and right
+    /// there as the others; the second one, which has the hair as well, reads the same.
+    #[test]
+    fn an_answer_without_the_hair_between_two_walls_is_refused() {
+        all_fixes();
+        let a = leaning_cylinder([0.0; 3], 0.0, 10.0, 20.0);
+        let b = leaning_cylinder([13.0 - 2e-4, 0.0, -1.0], 1e-5, 3.0, 22.0);
+        for (op, right) in [
+            (BooleanOp::Subtract, false),
+            (BooleanOp::Intersect, true),
+            (BooleanOp::Union, true),
+        ] {
+            let found = session::run("right_between", |k| {
+                let (a, b) = (a.lock(), b.lock());
+                let hairpin = Hairpin {
+                    a: a.clone_for_trial_keeping_definitions()?,
+                    b: b.clone_for_trial_keeping_definitions()?,
+                    between: hairpin_witnesses(k, &a, &b)?,
+                };
+                Ok(Some([&*a, &*b].map(|r| hairpin.right_between(k, r, op))))
+            })
+            .unwrap()
+            .unwrap();
+            assert_eq!(found, [right; 2], "{op:?}");
         }
     }
 }
