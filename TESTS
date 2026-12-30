@@ -1,0 +1,6 @@
+solidcraft-kernel-solidcore a_turned_wall_cut_square
+solidcraft-kernel-solidcore surface_extend
+solidcore-kernel trim_extend::curved
+solidcore-kernel geodesic_offset
+solidcore-kernel surface::extend
+solidcore-ops extend
