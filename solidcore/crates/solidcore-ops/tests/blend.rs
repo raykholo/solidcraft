@@ -49790,6 +49790,39 @@ fn an_equal_chamfer_beside_a_flat_on_a_long_cone_stays_as_it_was() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// PROBE for #42377 and #43332: the reported parts, every try of each printed.
+#[test]
+fn probe_reported_chamfers_beside_a_flat_on_a_cone() {
+    for (name, [foot, top, height, flat], [side, first, second]) in [
+        ("29", [9.171, 5.979, 23.445, 5.724201], [1.0, 0.87, 0.523]),
+        ("34", [5.715, 4.268, 8.685, 3.942751], [-1.0, 0.69, 0.478]),
+        ("44", [4.798, 2.919, 10.34, 2.628185], [-1.0, 0.495, 0.697]),
+        ("50", [6.991, 6.346, 13.81, 5.812754], [1.0, 1.109, 1.513]),
+        ("53", [4.921, 4.357, 10.132, 4.074842], [1.0, 0.538, 0.487]),
+        ("77", [9.111, 6.468, 11.792, 6.085171], [1.0, 0.568, 0.842]),
+        ("83", [12.258, 10.758, 11.841, 10.184857], [1.0, 1.719, 2.427]),
+        ("112", [7.43, 6.14, 34.852, 5.878167], [-1.0, 0.749, 0.523]),
+        ("154", [13.956, 9.844, 16.133, 9.387106], [-1.0, 1.252, 1.418]),
+        ("172", [11.829, 7.33, 25.721, 6.29279], [1.0, 1.249, 1.337]),
+        ("built", [10.85, 7.703, 15.62, 6.702045], [-1.0, 1.42, 1.15]),
+        ("mirrored", [10.85, 7.703, 15.62, 6.702045], [1.0, 1.42, 1.15]),
+    ] {
+        let part = FlattedCone {
+            name,
+            foot,
+            top,
+            height,
+            flat,
+            sizes: [first, second],
+            left: [0.0; 2],
+        };
+        eprintln!("PROBE ---- {name}");
+        let got = part.chamfered(side, part.sizes, 0);
+        let want = part.left_by_hand(part.sizes, 128, 64);
+        eprintln!("PROBE {name}: {got:?}, by hand {want}");
+    }
+}
+
 /// T-7073: the block of [`an_open_edge_whose_wedge_varies_keeps_its_chamfer_setback_everywhere`],
 /// its hole's axis through (0, `middle`, 0) (20: on the side face, the rim open; 0: inside the
 /// block, the rim one closed edge), its rim chamfered by `chamfer`, and the setbacks measured

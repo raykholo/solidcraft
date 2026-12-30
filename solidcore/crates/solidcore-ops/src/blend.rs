@@ -16574,6 +16574,7 @@ fn held_or_one_offset<T>(
         crate::session::note_back(note);
         crate::session::code_back(code);
     };
+    eprintln!("PROBE refused so far: {refused:?}, a corner to use: {}", chip.is_some());
     let twin = match other_side::has_a_twin(body, asked) {
         Err(e) if stops_the_work(&e) => return Err(e),
         Err(_) => {
@@ -16691,8 +16692,11 @@ fn tried_with_one_offset<T>(
     // result only on the body still so (another call may change it between the two, and the
     // picks are indices into its lists)
     let edits = body.edits_now();
-    let again =
-        || crate::body::expecting_unchanged(body, edits, || with_open_chains_one_offset(attempt));
+    let again = || {
+        let made = crate::body::expecting_unchanged(body, edits, || with_open_chains_one_offset(attempt));
+        eprintln!("PROBE one pair of offsets: {:?}", made.as_ref().err());
+        made
+    };
     let rim_chamfers = rim_chamfers();
     if matches!(rim_chamfers, RimChamfers::Only | RimChamfers::Asked) {
         return round_the_rim()?.ok_or(Error::Unsupported("no chamfer round the whole rim"));
@@ -16765,6 +16769,7 @@ fn tried_with_one_offset<T>(
     };
     let ((first, seam_to_clear), mut past_the_edge) =
         watching_traces_past_the_edge(|| watching_seams_to_clear(|| own_ends_first(&attempt)));
+    eprintln!("PROBE held at every station: {:?}, seam to clear {seam_to_clear}, trace past the edge {past_the_edge}, wrong side {}", first.as_ref().err(), other_side::seen_a_wrong_side());
     let refused = match first {
         Ok(built) => return Ok(built),
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
@@ -16778,6 +16783,7 @@ fn tried_with_one_offset<T>(
             crate::body::expecting_unchanged(body, edits, || own_ends_first(&cleared))
         });
         past_the_edge |= past;
+        eprintln!("PROBE so with the seams cleared: {:?}", cleared.as_ref().err());
         match cleared {
             Ok(built) => return Ok(built),
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {

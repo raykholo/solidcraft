@@ -334,7 +334,13 @@ pub(super) fn other_side(
     asked: Asked<'_>,
     chip: Option<Chip>,
 ) -> Result<Option<Vec<usize>>> {
-    let Some(planned) = plan(body, asked)? else {
+    let planned = plan(body, asked);
+    match &planned {
+        Ok(Some(p)) => eprintln!("PROBE planned: cut between the edges {}, own lines {:?}", p.between.is_some(), p.lines.as_ref().map(|l| (l.tool.len(), l.between.len()))),
+        Ok(None) => eprintln!("PROBE not planned: no reach, no far points or no such edge"),
+        Err(e) => eprintln!("PROBE not planned: {e:?}"),
+    }
+    let Some(planned) = planned? else {
         return Ok(None);
     };
     let (chip, one_pair) = match chip {
@@ -342,7 +348,9 @@ pub(super) fn other_side(
         chip => (chip.map(|chip| chip.body), None),
     };
     if let Some(chip) = chip {
-        match without(body, &planned, chip, asked.contract, NEAR_ITS_LINES) {
+        let made = without(body, &planned, chip, asked.contract, NEAR_ITS_LINES);
+        eprintln!("PROBE less the corner that came out: {made:?}");
+        match made {
             Ok(None) => {}
             Err(e) if !stops_the_work(&e) => {}
             made => return made,
@@ -352,12 +360,14 @@ pub(super) fn other_side(
         Some(taken) => without(body, &planned, taken, asked.contract, NEAR_ITS_LINES),
         None => Ok(None),
     });
+    eprintln!("PROBE less what the part cut apart gives: {cut_apart:?}");
     match cut_apart {
         Ok(None) => {}
         Err(e) if !stops_the_work(&e) => {}
         made => return made,
     }
     let by_its_lines = cut_by_its_lines(body, &planned, asked.contract);
+    eprintln!("PROBE cut by its own lines: {by_its_lines:?}");
     match (by_its_lines, one_pair) {
         (Err(e), _) if stops_the_work(&e) => Err(e),
         (Ok(None) | Err(_), Some(chip)) => without(
@@ -400,6 +410,7 @@ fn cut_by_its_lines(
         ..LoftOptions::default()
     };
     let tool = loft_with(&sections, 3, true, options)?;
+    eprintln!("PROBE tool of {} sections, volume {:?}", sections.len(), tool.volume(1e-9));
     let part = planned.snapshot.copy()?;
     let Some(shared) = boolean(part, tool.copy()?, BooleanOp::Intersect)? else {
         return Ok(None);
@@ -407,6 +418,7 @@ fn cut_by_its_lines(
     let alone = shared.solid_count()? == 1
         && made_on(planned, &shared)?.is_some_and(|made| made.len() == 1);
     if !alone {
+        eprintln!("PROBE the tool meets more than the corner: solids {:?}, volume {:?}, faces inside {:?}", shared.solid_count(), shared.volume(1e-9), made_on(planned, &shared).map(|m| m.map(|m| m.len())));
         return Ok(None);
     }
     // the tool's sides cross the part's faces, where the shared piece's lie on them
@@ -512,6 +524,11 @@ fn keeps_its_lines(planned: &Planned, taken: &Body, near: f64) -> Result<bool> {
         .collect();
     with_body("other_side", taken, |k, b| {
         let at = locate_points_with_tolerances(k, b, &wanted);
+        for ((p, room), at) in wanted.iter().zip(&at) {
+            if !matches!(at, Ok(Located::OnBoundary)) {
+                eprintln!("PROBE sizes off by more than {room} at {p:?}: {at:?}");
+            }
+        }
         Ok(Ok::<_, Error>(
             at.iter().all(|at| matches!(at, Ok(Located::OnBoundary))),
         ))
@@ -545,6 +562,9 @@ fn made_on(planned: &Planned, taken: &Body) -> Result<Option<Vec<FaceId>>> {
         }
         Ok(Ok::<_, Error>(Some(inner)))
     })??;
+    if inner.is_none() {
+        eprintln!("PROBE the piece runs out of the chamfer's reach");
+    }
     let Some(inner) = inner else {
         return Ok(None);
     };
@@ -581,6 +601,7 @@ fn less(
         return Ok(None);
     };
     let m = planned.middle;
+    eprintln!("PROBE part less the piece: volume {:?}, solids and shells {:?} of {whole:?}, edge's middle {:?}", out.volume(1e-10), solids_and_shells(&out), out.classify_point([m.x, m.y, m.z]));
     if solids_and_shells(&out)? != whole
         || out.classify_point([m.x, m.y, m.z])? != PointClass::Outside
     {
@@ -588,6 +609,7 @@ fn less(
     }
     let made = with_body("other_side", &out, |k, b| {
         if planned.watch.lost(k, b) {
+            eprintln!("PROBE a far point of the part is gone");
             return Ok(Ok(None));
         }
         if let Err(e) = done(k, b, planned.expect, contract)? {

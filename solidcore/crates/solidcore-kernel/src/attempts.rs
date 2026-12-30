@@ -175,6 +175,7 @@ pub fn run<T, E: core::fmt::Debug>(
 ) -> Result<T, E> {
     let a = begin(path);
     let r = f();
+    eprintln!("PROBE {path}: {}", match &r { Ok(_) => "built".to_owned(), Err(e) => format!("refused {e:?}") });
     a.end(&r);
     r
 }
@@ -188,6 +189,7 @@ pub fn run_opt<T, E: core::fmt::Debug>(
 ) -> Result<Option<T>, E> {
     let a = begin(path);
     let r = f();
+    eprintln!("PROBE {path}: {}", match &r { Ok(Some(_)) => "built".to_owned(), Ok(None) => "nothing".to_owned(), Err(e) => format!("refused {e:?}") });
     a.end_opt(&r);
     r
 }

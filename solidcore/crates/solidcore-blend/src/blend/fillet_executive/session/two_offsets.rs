@@ -2576,6 +2576,13 @@ impl FilletSession<'_> {
                         // One pair of offsets makes other sizes along the edge. The retry is still
                         // the chamfer asked for where they stay near those asked, and is refused
                         // where they do not, however sound the body it would build.
+                        for &w in &along {
+                            let made = ChamferDefinition::new(size, wedge)
+                                .and_then(|c| c.offsets())
+                                .and_then(|r| ChamferDefinition::of_offsets(r, w))
+                                .map(|c| c.setbacks());
+                            eprintln!("PROBE one pair measured at wedge {:.4} deg: at {:.4} deg makes {made:?} of {size:?}", wedge.to_degrees(), w.to_degrees());
+                        }
                         if one_pair_changes_the_sizes(size, wedge, &along) {
                             return Err(SolidError::Unsupported {
                                 operation: OP_ALONG,
