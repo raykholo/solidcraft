@@ -12,7 +12,6 @@ use solidcore::blend::fillet_executive::session::with_rail_ends_on_the_picked_ed
 use solidcore::blend::fillet_geom::p2::edges_apart_on_the_same_faces;
 use solidcore::geom::attribute::{Attribute, Behavior};
 use solidcore::query::api_queries::face_internal_point;
-use solidcore::surface::procedural_blend::chamfer::ChamferSize;
 use solidcore::topology::brep::p3::brep_copy;
 use solidcore::topology::EdgeId;
 use solidcore::{Brep, EntityRef, Kernel, Point3};
@@ -436,6 +435,7 @@ fn without(
 mod tests {
     use super::*;
     use crate::blend::{blend, Blend, Corners};
+    use solidcore::surface::procedural_blend::chamfer::ChamferSize;
 
     /// The top front edge of the box 10 by 10 by 10 at the origin.
     const EDGE: [f64; 3] = [5.0, 0.0, 10.0];
