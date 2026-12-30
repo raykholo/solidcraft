@@ -1,0 +1,7 @@
+solidcraft-kernel-solidcore surface_extend
+solidcraft-kernel-solidcore surface_trim
+solidcraft-kernel-solidcore wall_cut
+solidcore-kernel trim_extend::curved
+solidcore-kernel geodesic
+solidcore-kernel surface::extend
+solidcore-ops extend
