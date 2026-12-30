@@ -413,9 +413,8 @@ trace from a boundary that runs on past such a tip keeps its end there, which le
 tolerance `t` of the two surfaces, not of their crossing: where they meet at the angle `a` it can run
 `t / a` beside it. A rod and a hole that overlap by 1.5e-5 cross in a loop 0.028 long and 0.004 wide.
 Its first trace passed a later start point 27 tolerances away, that start was traced too, and the loop
-was kept twice, the copies crossing each other (tangency-labs/solidcraft#38726). In the mirror image
-the later trace ran the other way round the loop, came within the tolerance of the first at its first
-step and was dropped. No distance tells such a copy from another crossing as near, but the number of
+was kept twice, the copies crossing each other. In the mirror image the later trace ran the other way
+round the loop, came within the tolerance of the first at its first step and was dropped. No distance tells such a copy from another crossing as near, but the number of
 crossings does: two cylinders with askew axes, their distance `D` between the larger radius and the
 sum of both, cross in exactly one closed curve. Once a curve found goes all the way round it, no other
 start point is traced, and such a curve replaces the parts of it traced before
