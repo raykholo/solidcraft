@@ -13,8 +13,11 @@ fn fixture() -> Harness {
 }
 
 fn reveal_inspector_target(h: &mut Harness, target: &str) -> egui::Rect {
-    for _ in 0..8 {
-        let rect = crate::scenario::rect_of(target).unwrap();
+    for pass in 0..8 {
+        let rect = crate::scenario::rect_of(target).unwrap_or_else(|| {
+            let drawn: Vec<_> = crate::scenario::rects("").into_iter().map(|(name, _)| name).collect();
+            panic!("inspector target {target} is not drawn on pass {pass}: {drawn:?}")
+        });
         let panel = super::super::test_panel(&h.app, "render-inspector").unwrap();
         let body = crate::panel_runtime::egui_rect(panel.body.unwrap());
         if body.expand(0.5).contains_rect(rect) {
@@ -2504,6 +2507,7 @@ fn appearance_inspector_glow_edits_preserve_the_surface_and_undo() {
     let colour = format!("dialog:color:{}", h.app.tr_by_id("appearance.glow_colour"));
     reveal_inspector_target(&mut h, &colour);
     h.step(&json!({"click":{"handle":colour}})).unwrap();
+    h.step(&json!({"click":{"handle":"color:format:Hex"}})).unwrap();
     appearance_picker_paste(&mut h, "#27a54d");
     h.step(&json!({"key":"Enter"})).unwrap();
     h.step(&json!({"click":{"handle":colour}})).unwrap();

@@ -1535,6 +1535,7 @@ mod tests {
         let Kind::Appearance(k) = &h.app.dialog.as_ref().unwrap().kind else { panic!("appearance editor") };
         assert!(k.emissive.is_none(), "glow starts off");
         h.step(&json!({"click":{"handle":"dialog:Glow"}})).unwrap();
+        h.step(&json!({"widget":"Glow strength"})).unwrap(); // scrolls the row into view
         h.step(&json!({"click":{"handle":"appearance:glow-strength"}})).unwrap();
         h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
         // Typing a fraction passes through zero without disabling the focused field.
@@ -1543,11 +1544,13 @@ mod tests {
         }
         h.step(&json!({"key":"Tab"})).unwrap();
         assert_eq!(h.app.session.doc.appearances.bodies["Body1"].emissive.unwrap().strength(), 0.5);
+        h.step(&json!({"widget":"Glow strength"})).unwrap(); // scrolls the row into view
         h.step(&json!({"click":{"handle":"appearance:glow-strength"}})).unwrap();
         h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
         h.step(&json!({"text":"3.25"})).unwrap();
         h.step(&json!({"key":"Tab"})).unwrap();
         h.step(&json!({"click":{"handle":"dialog:color:Glow colour"}})).unwrap();
+        h.step(&json!({"click":{"handle":"color:format:Hex"}})).unwrap();
         h.step(&json!({"click":{"handle":"color:hex"}})).unwrap();
         h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
         h.frame_with(vec![egui::Event::Paste("#27a54d".into())]);
