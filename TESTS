@@ -1,0 +1,6 @@
+solidcore-offset dip_corners
+solidcore-offset wall_room
+solidcore-ops barely_proud
+solidcraft-engine barely_proud
+solidcore-ops offset::tests
+solidcraft-engine shell
