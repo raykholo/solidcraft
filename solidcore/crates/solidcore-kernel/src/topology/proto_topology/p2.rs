@@ -1466,6 +1466,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     ) -> (Result<()>, bool) {
         let mut edited = false;
         let result = self.imprint_edge_definition_inner(k, brep, ed, &mut edited);
+        if let Err(error) = &result {
+            for cause in std::iter::successors(Some(error), |e| e.cause()) {
+                eprintln!("IMPRINT39486 ed={ed:?} clear={} edited={edited} op={} reason={:?} site={:?}",
+                    k.contact_readings().cylinder_boundaries().are_apart(), cause.operation(),
+                    cause.failure().map(|f| &f.reason), cause.site());
+            }
+        }
         (result, edited)
     }
 
@@ -1958,6 +1965,15 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 }
             }
         }
+        if let Some((edge, bound)) = found {
+            eprintln!("REUSE39486 ed={ed:?} which={which} clear={} edge={:?} source={:?} across={:?} bound={bound:?} excluded={:?}",
+                k.contact_readings().cylinder_boundaries().are_apart(), brep.topology_entity(edge).map(|(_, e)| e),
+                self.ed_ref(ed)?.src_topo(which).and_then(|h| brep.topology_entity(h)).map(|(_, e)| e),
+                self.ed_ref(ed)?.src_topo(3 - which).and_then(|h| brep.topology_entity(h)).map(|(_, e)| e),
+                self.edge_clears_crossing(k, brep, ed, which, edge));
+        } else {
+            eprintln!("REUSE39486 ed={ed:?} which={which} clear={} none", k.contact_readings().cylinder_boundaries().are_apart());
+        }
         // Not upstream (#39486): an edge proved clear of the other face's surface is not this
         // curve's, whichever way it was found: the classification of the curve says so too.
         if let Some((edge, _)) = found {
@@ -2207,6 +2223,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         )?;
 
         let d = self.ed_ref(ed)?;
+        for (which, start, end) in [(1, start_vtx1, end_vtx1), (2, start_vtx2, end_vtx2)] {
+            eprintln!("PLACE39486 ed={ed:?} which={which} clear={} source={:?} start={:?} end={:?} interval={:?}",
+                k.contact_readings().cylinder_boundaries().are_apart(),
+                d.src_topo(which).and_then(|h| brep.topology_entity(h)).map(|(_, e)| e),
+                brep.topology_entity(start).map(|(_, e)| e),
+                brep.topology_entity(end).map(|(_, e)| e), d.xsect_interval());
+        }
         let type1 = d.src_topo_type(1);
         let type2 = d.src_topo_type(2);
 
@@ -2379,6 +2402,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             self.ed_mut(ed)?.set_final_edge(2, e);
         }
 
+        eprintln!("MADE39486 ed={ed:?} clear={} first={:?} second={:?}",
+            k.contact_readings().cylinder_boundaries().are_apart(),
+            self.ed_ref(ed)?.final_edge(1).and_then(|h| brep.topology_entity(h)).map(|(_, e)| e),
+            self.ed_ref(ed)?.final_edge(2).and_then(|h| brep.topology_entity(h)).map(|(_, e)| e));
         // Deferred:
         if let (Some(new_f1), Some(old_f1)) = (new_f1, old_f1) {
             let other_edge = as_kind(self.ed_ref(ed)?.src_topo(2), ClassObjectKind::Edge);
@@ -5311,11 +5338,31 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 which_face = self.final_vertices_child(brep, which, &ends, old_face, new_face)?;
             }
         }
+        eprintln!("CHILD39486 ed={ed:?} which={which} side={which_face} clear={} old={:?} new={:?}",
+            k.contact_readings().cylinder_boundaries().are_apart(), brep.topology_entity(old_face).map(|(_, e)| e),
+            brep.topology_entity(new_face).map(|(_, e)| e));
+        self.debug_split_ends(brep, which, ed)?;
         if which_face != 2 {
             return Ok(false);
         }
         self.set_edge_def_src_topo(ed, which, PointClassType::Face, new_face, brep)?;
         Ok(true)
+    }
+
+    fn debug_split_ends(&self, brep: &impl ProtoBrep<O>, which: i32, ed: EdgeDefId) -> Result<()> {
+        for pv in [self.edge_def_start_proto_vertex(ed)?, self.edge_def_end_proto_vertex(ed)?].into_iter().flatten() {
+            if let Some(pv) = self.proto_vertex(pv) {
+                for &vd in pv.vertex_definitions() {
+                    if let Some(vertex) = self.vd_ref(vd)?.final_vertex(which) {
+                        let faces: Vec<_> = brep.vertex_use_faces(vertex)?.into_iter()
+                            .map(|f| f.and_then(|h| brep.topology_entity(h)).map(|(_, e)| e)).collect();
+                        eprintln!("CHILDEND39486 ed={ed:?} which={which} vd={vd:?} vertex={:?} faces={faces:?}",
+                            brep.topology_entity(vertex).map(|(_, e)| e));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The UV point on `face` of B-rep `which` by which [`ProtoTopologyManager::update_faces`]

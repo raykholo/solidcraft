@@ -5860,6 +5860,9 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let brep_topo_ed = d.src_topo(which);
         let other_topo_ed = d.src_topo(3 - which);
         let ed_pos = d.end_position(k, geometry, at_start)?;
+        eprintln!("END39486 ed={ed:?} pv={pv:?} which={which} start={at_start} at={ed_pos:?} source={:?} across={:?}",
+            brep_topo_ed.and_then(|h| geometry.topology_entity(h)).map(|(_, e)| e),
+            other_topo_ed.and_then(|h| geometry.topology_entity(h)).map(|(_, e)| e));
 
         // (vertex, distance to the edge's end, whether the definition's vertex on the other
         // B-rep is connected to the edge's other source)
@@ -5868,6 +5871,11 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             let Some(vtx) = self.vd(vd)?.final_vertex(which) else {
                 continue;
             };
+            let faces: Vec<_> = geometry.vertex_use_faces(vtx)?.into_iter()
+                .map(|f| f.and_then(|h| geometry.topology_entity(h)).map(|(_, e)| e)).collect();
+            eprintln!("END39486 ed={ed:?} which={which} vd={vd:?} candidate={:?} at={:?} faces={faces:?} connected={:?}",
+                geometry.topology_entity(vtx).map(|(_, e)| e), geometry.vertex_point(vtx),
+                are_connected(geometry, brep_topo_ed, Some(vtx)));
             if are_connected(geometry, brep_topo_ed, Some(vtx))? {
                 let dist = ed_pos.distance(geometry.vertex_point(vtx)?);
                 let other_side = match self.vd(vd)?.final_vertex(3 - which) {
@@ -5910,6 +5918,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 }
             }
         }
+        eprintln!("END39486 ed={ed:?} which={which} selected={:?}",
+            ret_val.and_then(|h| geometry.topology_entity(h)).map(|(_, e)| e));
         Ok(ret_val)
     }
 
