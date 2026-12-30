@@ -43,6 +43,7 @@ use crate::geom::axis2_placement::Axis2Placement;
 use crate::geom::extent1d::Extent1d;
 use crate::kernel::Kernel;
 use crate::math::{det, Point3, Vec3, EFF_ZERO, EFF_ZERO_SQRT};
+use crate::offset::wall_room::post_wall_kept;
 use crate::topology::brep::p1 as bp1;
 use crate::topology::brep::p2::brep_ref;
 use crate::topology::brep::p3::{edit_brep, squeeze_edge};
@@ -84,8 +85,57 @@ struct Corner {
 pub(super) struct AtTouches {
     /// The body, its face ids those of the body it was made of.
     pub(super) body: Brep,
-    /// The faces of the posts at the corners that were moved.
-    pub(super) posts: Vec<FaceId>,
+    /// The posts at the corners that were moved.
+    posts: Vec<Post>,
+}
+
+/// A face of a post at a corner that was moved.
+#[derive(Debug)]
+struct Post {
+    face: FaceId,
+    /// The third faces of the post's corners, each with its plane.
+    across: Vec<(FaceId, Flat)>,
+}
+
+impl Post {
+    /// The planes of those of the third faces that are in `open`.
+    fn openings(&self, open: &[FaceId]) -> Vec<Flat> {
+        let on_open = self.across.iter().filter(|(f, _)| open.contains(f));
+        on_open.map(|&(_, plane)| plane).collect()
+    }
+}
+
+impl AtTouches {
+    /// The posts' faces that stand on one of the faces `open`: beside its ring there the hollow
+    /// ends at the post's foot, so its wall is not to be asked for as another face's is.
+    pub(super) fn standing_on(&self, open: &[FaceId]) -> Vec<FaceId> {
+        let on_open = self.posts.iter().filter(|p| !p.openings(open).is_empty());
+        on_open.map(|p| p.face).collect()
+    }
+
+    /// Whether the shell `made` of the body with the faces `open` open keeps the `wall` of each
+    /// of those posts on the post's own side of the open faces ([`post_wall_kept`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of measuring it.
+    pub(super) fn posts_kept(
+        &self,
+        k: &mut Kernel,
+        made: &Brep,
+        open: &[FaceId],
+        wall: f64,
+    ) -> Result<bool> {
+        for post in &self.posts {
+            let openings = post.openings(open);
+            if !openings.is_empty()
+                && !post_wall_kept(k, &self.body, made, post.face, &openings, wall)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 /// A copy of `source` with each corner beside a post that stands proud of a flat side by no more
@@ -135,11 +185,15 @@ pub(super) fn at_touches(k: &mut Kernel, source: &Brep) -> Result<Option<AtTouch
         let Some(round) = body.face(f)?.surface.as_ref().and_then(cylinder) else {
             continue;
         };
-        if moves
-            .iter()
-            .any(|(corner, _)| same_round(corner.post, round, body.tolerance()))
-        {
-            posts.push(f);
+        let of_post = |corner: &Corner| same_round(corner.post, round, body.tolerance());
+        if moves.iter().any(|(corner, _)| of_post(corner)) {
+            // those of a corner that was at its touch already as well
+            let across = corners.iter().filter(|&corner| of_post(corner));
+            let across = across.map(|corner| (corner.faces[2], corner.across));
+            posts.push(Post {
+                face: f,
+                across: across.collect(),
+            });
         }
     }
     for (corner, short) in moves {

@@ -6421,9 +6421,10 @@ pub struct SimpleShell {
 /// still refused so, one that had no edge ended at such a touch, and one refused because it came
 /// out as no manifold solid, is made of a copy of the body whose corners beside such a dip stand at
 /// the touch (`dip_corners`), where the body has one that doesn't: the same faces. It is kept only
-/// where it lost no hollow and its wall is nowhere thinner than asked beside any face but the
-/// post's. A post's seam that ended at such a corner is on the post's far side in that shell. A
-/// fault elsewhere on the body is in all of them, and the first refusal stands.
+/// where it lost no hollow and its wall is nowhere thinner than asked: beside a post that stands on
+/// an open face, past that face ([`crate::offset::wall_room::post_wall_kept`]). A post's seam that
+/// ended at such a corner is on the post's far side in that shell. A fault elsewhere on the body is
+/// in all of them, and the first refusal stands.
 ///
 /// (not upstream, solidcraft#13704) An inward shell refused in all of these ways is made of the
 /// body completed past the open faces its hollow is proved not to reach
@@ -6517,23 +6518,25 @@ fn shell_as_it_stands(
             r => return r,
         };
     }
-    let (flush, posts) = match super::dip_corners::at_touches(kernel, original) {
-        Ok(Some(flush)) => (flush.body, flush.posts),
+    let flush = match super::dip_corners::at_touches(kernel, original) {
+        Ok(Some(flush)) => flush,
         Err(e) if e.is_cancelled() => return Err(e),
         _ => return Err(refused),
     };
-    // The wall is asked of every face but the open ones and the post's. This is the ordinary shell
-    // of the same part within the tolerance: under a sloping open face its hollow rightly runs
-    // nearer than the wall to the post beside its ring, as the flush post's does. It is measured on
-    // the copy, which has no short edge at the corner; the copy is the part within the tolerance.
+    // The wall is asked of every face but the open ones and a post on one of those. This is the
+    // ordinary shell of the same part within the tolerance: under a sloping open face its hollow
+    // rightly runs nearer than the wall to the post beside its ring, as the flush post's does. That
+    // post is asked for its wall past the open face. It is measured on the copy, which has no short
+    // edge at the corner; the copy is the part within the tolerance.
     let mut unasked = faces.to_vec();
-    unasked.extend(posts);
-    let kept = shell_leaving_out_ledges(kernel, &flush, options, faces).and_then(|made| {
+    unasked.extend(flush.standing_on(faces));
+    let kept = shell_leaving_out_ledges(kernel, &flush.body, options, faces).and_then(|made| {
         use crate::offset::wall_room;
         let wall = -options.offset.distance;
         let shell = &made.shell;
         let whole = !wall_room::opening_lost(kernel, original, shell, faces, &[], wall)?
-            && wall_room::wall_kept(kernel, &flush, shell, &unasked, wall)?;
+            && wall_room::wall_kept(kernel, &flush.body, shell, &unasked, wall)?
+            && flush.posts_kept(kernel, shell, faces, wall)?;
         Ok(whole.then_some(made))
     });
     match kept {
