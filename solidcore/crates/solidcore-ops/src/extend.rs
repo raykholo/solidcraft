@@ -408,6 +408,9 @@ fn extension(
 ///   `distance` outward across the surface, its neighbours carried on along the geodesics
 ///   leaving their ends along their tangents), the surface continued past its box as `how` says
 ///   where the new trim crosses it.
+///   A drawn wall (a curve swept square to its plane) that was cut into a smaller rectangle of its
+///   surface has that trim without a geodesic: one side of the rectangle moved along the surface
+///   ([`Surface::can_extend_rectangular_side_within`], [`Surface::grown_from_inside`]).
 /// - A sheet of several faces that are the pieces of one surface, as the kernel splits a
 ///   surface into faces ([`one_surface`]: a skin through a section with a double knot is two
 ///   faces): the edge all of one side of its face, that side on the side of the surface's whole
