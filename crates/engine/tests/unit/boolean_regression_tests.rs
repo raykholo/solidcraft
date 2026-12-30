@@ -6781,6 +6781,9 @@ fn extruding_all_regions_between_nearly_equal_fit_splines_keeps_the_whole_rectan
 /// w * h * 5 mm^3 with six faces. The area below the splines and the one above build on their own
 /// too. Together they are the block less the strips between the splines, at most 250 mm long and
 /// 0.00007 mm wide: 250 * 0.00007 * 5 = 0.0875 mm^3.
+///
+/// The splines differ only in the height of their middle point, so they do not cross. One of them
+/// bounds each area all along: six faces, which are three sides, that spline, the bottom and the top.
 #[test]
 fn extruding_a_rectangle_cut_by_splines_a_hair_apart_builds_all_of_it_and_each_side() {
     // (width, height, y at the left, middle x, the middle ys, y at the right)
@@ -6826,7 +6829,7 @@ fn extruding_a_rectangle_cut_by_splines_a_hair_apart_builds_all_of_it_and_each_s
                     wrong.push(format!("{case}: {name}: {} bodies", state.bodies.len()));
                     continue;
                 };
-                if !made.body.validity().is_empty() || (name == "all" && made.body.face_count() != 6) {
+                if !made.body.validity().is_empty() || made.body.face_count() != 6 {
                     wrong.push(format!("{case}: {name}: {} faces, {:?}", made.body.face_count(), made.body.validity()));
                 }
                 match solidcraft_kernel::measure(&made.body) {
@@ -6850,7 +6853,8 @@ fn extruding_a_rectangle_cut_by_splines_a_hair_apart_builds_all_of_it_and_each_s
 ///
 /// By hand: in the first sketch the lowest spline is lowest all along, so the area below has six
 /// faces: three sides, that spline, the bottom and the top. Its volume is 5 mm times the area
-/// under a natural spline through the three points, 2075.9081135946 mm^2. All areas together are the
+/// under a natural spline through the three points, 2075.9081135946 mm^2. The highest one is highest
+/// all along, so the area above has six faces too. All areas together are the
 /// rectangle, a block with six faces. In the other sketches the splines cross, so an area has one
 /// face for each stretch of a spline. How many is not derived: the numbers are what the areas had
 /// when each was bounded by the splines (#44445), and more would be chords again.
@@ -6865,7 +6869,7 @@ fn an_area_beside_splines_a_hair_apart_has_no_faces_of_their_chords() {
             [16.680851000809497, 16.68086612125101, 16.680982638111697]
                 .map(|y| vec![[0.0, 21.28773917807802], [27.37434756391297, y], [109.49739025565188, 25.59987180530217]])
                 .to_vec(),
-            (6, 11),
+            (6, 6),
         ),
         (
             88.30613513427022,

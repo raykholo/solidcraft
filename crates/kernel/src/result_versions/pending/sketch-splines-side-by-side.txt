@@ -1,0 +1,1 @@
+sketch: areas beside splines that share both ends and lie under 0.005 mm apart without crossing are bounded by one spline each, whatever the order they were drawn in (#44445)
