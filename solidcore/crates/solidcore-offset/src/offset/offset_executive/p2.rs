@@ -2271,6 +2271,7 @@ impl OffsetExecutive {
             if let Some(what) =
                 lost_manifold(brep_is_manifold_solid(&shell)?, || Ok(input_is_manifold))?
             {
+                super::probe::body("the inset is no solid", &shell);
                 return Err(Failure::new(OP_SHELL, OffsetFailure::Unsound { what }).into_error());
             }
             if !brep_is_manifold_solid(&shell)? && !options.create_offset_solid {
@@ -2415,6 +2416,7 @@ impl OffsetExecutive {
             if let Some(what) =
                 lost_manifold(brep_is_closed_manifold(&shell)?, || Ok(input_is_manifold))?
             {
+                super::probe::body("the part less the inset is no solid", &shell);
                 return Err(Failure::new(OP_SHELL, OffsetFailure::Unsound { what }).into_error());
             }
             collapse_short_shell_edges(kernel, &mut shell, &own_edges, notifications)?;
@@ -3323,6 +3325,7 @@ impl OffsetExecutive {
             if self.rebuilt_with_seam
                 && super::merge::leaves_doubled_edge(kernel, &result, 10.0 * original.tolerance())?
             {
+                super::probe::body("doubled edge after the merge", &result);
                 let what = crate::error::offset::Unsoundness::NotManifoldSolid;
                 return Err(Failure::new(OP_EXTENDED, OffsetFailure::Unsound { what }).into_error());
             }
@@ -3457,6 +3460,7 @@ impl OffsetExecutive {
                     && (self.closed_wall_lost(kernel, &grown, &result)?
                         || super::breakthrough::moved_skin_lost(&result, &moved_skin)?)
                 {
+                    super::probe::body("a closed wall or the moved skin was lost", &result);
                     let what = crate::error::offset::Unsoundness::NotManifoldSolid;
                     return Err(SolidError::offset(
                         OP_EXTENDED,
@@ -3528,6 +3532,7 @@ impl OffsetExecutive {
                             kernel, original, &result, open, wall,
                         )?;
                 if lost {
+                    super::probe::body("solid where the hollow should be", &result);
                     let what = crate::error::offset::Unsoundness::NotManifoldSolid;
                     return Err(
                         Failure::new(OP_EXTENDED, OffsetFailure::Unsound { what }).into_error()
@@ -3551,6 +3556,7 @@ impl OffsetExecutive {
                     &result,
                 )?
             {
+                super::probe::body("hollow lost beside a wall", &result);
                 let what = crate::error::offset::Unsoundness::NotManifoldSolid;
                 return Err(Failure::new(OP_EXTENDED, OffsetFailure::Unsound { what }).into_error());
             }
@@ -6503,8 +6509,11 @@ fn shell_as_it_stands(
         }
     }
     kernel.dip_touches.pass_over(false);
+    super::probe::watch(options.offset.distance);
     let first = shell_leaving_out_ledges(kernel, original, options, faces);
     let met = kernel.dip_touches.pass_over(false);
+    super::probe::tried("first way", &first);
+    super::probe::line(&format!("an edge ended at a touch: {met}"));
     let mut refused = match first {
         Err(e) if e.is_offset_edge_vanishes() || came_out_unsound(&e) => e,
         r => return r,
@@ -6513,16 +6522,23 @@ fn shell_as_it_stands(
         kernel.dip_touches.pass_over(true);
         let again = shell_leaving_out_ledges(kernel, original, options, faces);
         kernel.dip_touches.pass_over(false);
+        super::probe::tried("with no edge ended at a touch", &again);
         refused = match whole_or_refused(kernel, original, options, faces, again, refused) {
             Err(e) if e.is_offset_edge_vanishes() => e,
             r => return r,
         };
     }
-    let flush = match super::dip_corners::at_touches(kernel, original) {
+    let at_touches = super::dip_corners::at_touches(kernel, original);
+    super::probe::tried("copy with its corners at the touch", &at_touches);
+    let flush = match at_touches {
         Ok(Some(flush)) => flush,
         Err(e) if e.is_cancelled() => return Err(e),
-        _ => return Err(refused),
+        _ => {
+            super::probe::line("no such copy: the first refusal stands");
+            return Err(refused);
+        }
     };
+    super::probe::line(&format!("the copy's posts: {:?}", flush.standing_on(faces)));
     // The wall is asked of every face but the open ones and a post on one of those. This is the
     // ordinary shell of the same part within the tolerance: under a sloping open face its hollow
     // rightly runs nearer than the wall to the post beside its ring, as the flush post's does. That
@@ -6537,8 +6553,10 @@ fn shell_as_it_stands(
         let whole = !wall_room::opening_lost(kernel, original, shell, faces, &[], wall)?
             && wall_room::wall_kept(kernel, &flush.body, shell, &unasked, wall)?
             && flush.posts_kept(kernel, shell, faces, wall)?;
+        super::probe::line(&format!("shell of the copy: built, kept {whole}"));
         Ok(whole.then_some(made))
     });
+    super::probe::tried("shell of the copy, with its checks", &kept);
     match kept {
         Ok(Some(made)) => Ok(made),
         Err(e) if e.is_cancelled() => Err(e),
@@ -6778,6 +6796,7 @@ fn shell_trying_clearances(
         // (#24729) An offset face whose trims cannot be implanted refuses the shape this
         // shell made, not the source: the retries make theirs from the source again.
         Err(e @ SolidError::FaceTrimsUnavailable { .. }) => {
+            super::probe::line(&format!("a face's trims can't be put in: {e}"));
             let what = crate::error::offset::Unsoundness::NotManifoldSolid;
             Failure::new(OP_SHELL, OffsetFailure::Unsound { what })
                 .caused_by(e)
