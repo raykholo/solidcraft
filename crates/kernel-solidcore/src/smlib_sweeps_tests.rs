@@ -1761,6 +1761,38 @@ fn a_sweep_past_short_runs_lost_in_one_place_keeps_the_runs_beside_them_together
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A V of two sides at 50 degrees, as in the first row of
+/// [`a_sweep_past_short_runs_lost_in_one_place_keeps_the_runs_beside_them_together`], with its tip
+/// cut off by a level piece at y = -8. That piece goes where it meets the V's tip,
+/// `8 - d = (6 - d) / cos(50)`, so at 2.4011; then the V's sides go together at 6, and the two long
+/// runs are in line.
+///
+/// The four corners of the path turn by -50, 50, 50 and -50 degrees, so the moved path keeps its
+/// length up to 2.4011. From there it is `2 tan(50) - 4 tan(25)` shorter for each unit, and from 6 on
+/// it keeps its length again.
+#[test]
+fn a_sweep_past_three_lost_runs_may_leave_the_long_runs_in_line() {
+    let (spot, height, tilt) = (6.0_f64, 5.0, 50.0_f64.to_radians());
+    let top = spot * (tilt / 2.0).det_tan();
+    let low = (spot / tilt.det_cos() - 8.0) / tilt.det_tan();
+    let path = [[-top - 30.0, -6.0], [-top, -6.0], [-low, -8.0], [low, -8.0], [top, -6.0], [top + 30.0, -6.0]].map(Vec2::from);
+    let len: f64 = path.windows(2).map(|p| p[0].dist(p[1])).sum();
+    let tip = (spot - 8.0 * tilt.det_cos()) / (1.0 - tilt.det_cos());
+    assert!((tip - 2.4011).abs() < 1e-4, "{tip}");
+    let shorter = 2.0 * tilt.det_tan() - 4.0 * (tilt / 2.0).det_tan();
+    let mut wrong = Vec::new();
+    for width in [4.0_f64, 10.0] {
+        let (between, past) = (spot.min(width) - tip, (width - spot).max(0.0));
+        let area = len * width - shorter * between * (0.5 * between + past);
+        let outline = [Vec2::ZERO, Vec2::new(width, 0.0), Vec2::new(width, height), Vec2::new(0.0, height)];
+        for mirror in [1.0, -1.0] {
+            let row = wrong_along(&path, mirror, &outline, area * height);
+            wrong.extend(row.map(|w| format!("width {width}, mirror {mirror}: {w}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The first and the fourth of [`THREE_LOST`] closed round a block's inner side, from each corner and
 /// from the middle of each side. A path that starts halfway along a run that is lost has that run in
 /// two parts, each with an end of its own there; the body is the same.
