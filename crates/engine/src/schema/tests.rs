@@ -1520,7 +1520,10 @@ fn step_and_component_link_schema_keys_and_replies() {
             "up",
         ],
     );
-    assert_keys(input_schema_for::<UpdateLinksParams>(), &["allow_failing_features", "amalgams", "component", "components", "keep_units", "linked_bodies"]);
+    assert_keys(
+        input_schema_for::<UpdateLinksParams>(),
+        &["allow_failing_features", "amalgams", "component", "components", "keep_units", "linked_bodies"],
+    );
     assert_keys(input_schema_for::<BreakLinkParams>(), &["component"]);
     assert_keys(input_schema_for::<LinksParams>(), &["component"]);
     let examples = [

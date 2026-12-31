@@ -1402,13 +1402,10 @@ fn part_with_nuts(file: &str) -> (Session, u64, u64, u64) {
     let placed = s.doc.occurrences.last().unwrap().id;
     run(&mut s, "solid.box", json!({"length": 100, "width": 100, "height": 10, "body_name": "Plate"}));
     seeds(&mut s, &[("a", 25.0, 25.0), ("b", 75.0, 75.0)]);
-    let owner = run(
-        &mut s,
-        "solid.amalgamate",
-        json!({"path": file, "seeds": [seed("a"), seed("b")], "remove_from": "Plate", "add_to": "Plate"}),
-    )["feature"]
-        .as_u64()
-        .unwrap();
+    let owner =
+        run(&mut s, "solid.amalgamate", json!({"path": file, "seeds": [seed("a"), seed("b")], "remove_from": "Plate", "add_to": "Plate"}))["feature"]
+            .as_u64()
+            .unwrap();
     run(&mut s, "component.activate", json!({"component": "root"}));
     (s, part, placed, owner)
 }
