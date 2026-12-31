@@ -282,6 +282,7 @@ const OP_SRF_SRF: &str = "blend::fillet_geom::p2::srf_srf_intersection";
 const OP_RAIL_RAIL: &str = "blend::fillet_geom::p2::FilletBrep::calc_rail_int_rail";
 const OP_RAIL_EU: &str = "blend::fillet_geom::p2::FilletBrep::calc_rail_int_edgeuse";
 const OP_CROSS: &str = "blend::fillet_geom::p2::FilletBrep::calc_vert_on_cross_section";
+const OP_SHARED: &str = "blend::fillet_geom::p2::shared_support_edges";
 const OP_SETBACK: &str = "blend::fillet_geom::p2::FilletBrep::calc_set_back_vert";
 const OP_JOIN: &str = "blend::fillet_geom::p2::FilletBrep::calc_join_section";
 const OP_INTERP: &str = "blend::fillet_geom::p2::FilletBrep::calc_rail_rail_interpolation";
@@ -1678,7 +1679,7 @@ pub fn edges_apart_on_the_same_faces(
     let Some(mut shared) = edges_of_the_same_supports(k, target, edge)? else {
         return Ok(Vec::new());
     };
-    let joined = joined_edges(target, edge, &shared)?;
+    let joined = joined_edges(k, target, edge, &shared)?;
     shared.retain(|id| !joined.contains(id));
     Ok(shared)
 }
@@ -1713,10 +1714,16 @@ fn edges_of_the_same_supports(
 }
 
 /// `selected` and those of `shared` joined on to it, vertex to vertex.
-fn joined_edges(target: &Brep, selected: EdgeId, shared: &[EdgeId]) -> Result<Vec<EdgeId>> {
+fn joined_edges(
+    k: &Kernel,
+    target: &Brep,
+    selected: EdgeId,
+    shared: &[EdgeId],
+) -> Result<Vec<EdgeId>> {
     let mut component = vec![selected];
     let mut next = 0;
     while let Some(&id) = component.get(next) {
+        k.check_cancelled(OP_SHARED)?;
         next += 1;
         let (start, end) = edge::start_end_vertices(target, id)?;
         for v in [start, end].into_iter().flatten() {
@@ -1744,6 +1751,7 @@ fn shared_support_edges(
 
     let mut shared = Vec::new();
     for &id in first.iter().chain(second) {
+        k.check_cancelled(OP_SHARED)?;
         if shared.contains(&id) {
             continue;
         }
@@ -1786,13 +1794,14 @@ fn section_belongs_to_edge_component(
     if !shared.contains(&selected) {
         return Ok(true);
     }
-    let component = joined_edges(target, selected, shared)?;
+    let component = joined_edges(k, target, selected, shared)?;
     if shared.iter().all(|id| component.contains(id)) {
         return Ok(true);
     }
     let mut local: Option<f64> = None;
     let mut remote: Option<f64> = None;
     for &id in shared {
+        k.check_cancelled(OP_SHARED)?;
         let local_edge = component.contains(&id);
         let Some(curve) = edge::curve(target, id)? else {
             if local_edge {

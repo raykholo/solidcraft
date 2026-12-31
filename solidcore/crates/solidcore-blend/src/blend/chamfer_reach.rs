@@ -49,6 +49,8 @@ use crate::topology::face::p4 as face4;
 use crate::topology::{edge, vertex, EdgeId, FaceId, VertexId};
 use crate::Brep;
 
+const OP: &str = "blend::chamfer_reach";
+
 /// The least cosine between a picked edge and the normal of a face at its end for which the
 /// chamfer's end is bounded (module docs): about 84 degrees off square, ten times the reach.
 const LEAST_END_COSINE: f64 = 0.1;
@@ -117,6 +119,7 @@ impl ChamferReach {
     ) -> Result<Option<Self>> {
         let mut wedges = Vec::with_capacity(edges.len());
         for &e in edges {
+            k.check_cancelled(OP)?;
             let interval = b.edge(e)?.interval;
             let mut here = Vec::with_capacity(PLACES.len());
             for t in PLACES {
@@ -180,6 +183,7 @@ impl ChamferReach {
         let mut out = Vec::new();
         for f in faces {
             for e in face4::edges(b, f, None, false, None)? {
+                k.check_cancelled(OP)?;
                 if !seen.insert(e) {
                     continue;
                 }
@@ -260,6 +264,7 @@ fn least_end_cosine(k: &Kernel, b: &mut Brep, e: EdgeId, picked: &[EdgeId]) -> R
             .tangent
             .unitize()?;
         for x in at_end {
+            k.check_cancelled(OP)?;
             if x == e {
                 continue;
             }
@@ -312,12 +317,12 @@ pub struct Between {
     pub first: Vec3,
 }
 
-/// Two opposite corners of a box and the matrix that places it ([`far_box`]).
-type FarBox = ([f64; 3], [f64; 3], [[f64; 4]; 4]);
+/// A corner of a box, its lengths and the matrix that places it ([`far_box`]).
+pub(super) type FarBox = ([f64; 3], [f64; 3], [[f64; 4]; 4]);
 
 /// The box from the flat through `origin`, square to the unit `away`, on the side `away` points to and
 /// past every point within `span` of `origin`: its corner, lengths and frame ([`Between`]).
-fn far_box(origin: Point3, away: Vec3, span: f64) -> Result<FarBox> {
+pub(super) fn far_box(origin: Point3, away: Vec3, span: f64) -> Result<FarBox> {
     // the axis least along `away` is never parallel to it
     let [x, y, z] = [away.x.abs(), away.y.abs(), away.z.abs()];
     let aside = if x <= y && x <= z {
@@ -375,6 +380,7 @@ pub fn between_twins(
     let own = places(b, e)?;
     let mut others = Vec::new();
     for &twin in &twins {
+        k.check_cancelled(OP)?;
         others.push(places(b, twin)?);
     }
     let Some(&middle) = own.get(PLACES.len() / 2) else {
