@@ -27403,7 +27403,23 @@ fn feature_tools_with_constructor(
                     SLIVERS.with(|s| s.taken.set(true));
                     solidcraft_sketch::merge_regions(&without)
                 }
-                None => solidcraft_sketch::merge_regions(&select_profiles(&ss, profiles)?),
+                None => {
+                    let picked = select_profiles(&ss, profiles)?;
+                    let merged = solidcraft_sketch::merge_regions(&picked);
+                    let areas = |rs: &[Region2]| rs.iter().map(|r| format!("{:.4e}/{}h", r.area(), r.holes.len())).collect::<Vec<_>>().join(" ");
+                    eprintln!("PROBE of {} picked {} [{}] merged {} [{}]", ss.profiles.len(), picked.len(), areas(&picked), merged.len(), areas(&merged));
+                    if picked.len() < 9 {
+                        for (i, r) in picked.iter().enumerate() {
+                            for g in &r.outer.segs {
+                                eprintln!("PROBE  p{i} {:?} -> {:?} {}", g.start(), g.end(), matches!(g, Seg2::Line { .. }));
+                            }
+                        }
+                        for g in merged.iter().flat_map(|r| &r.outer.segs) {
+                            eprintln!("PROBE  m {:?} -> {:?} {}", g.start(), g.end(), matches!(g, Seg2::Line { .. }));
+                        }
+                    }
+                    merged
+                }
             };
             // Profile Offset: every side moved before anything is measured from the profile.
             let moved = offset_profile(vals, extent, &regions, thin.is_some(), warning)?;
@@ -43307,6 +43323,7 @@ fn eval_feature_on_any(
         && !crate::progress::cancelled()
     {
         let notes = JOINED_TARGETS.with(|n| std::mem::take(&mut *n.borrow_mut()));
+        eprintln!("PROBE first attempt failed: {failure:?}");
         let slivers = LeftOutSlivers::scope();
         let (mut again_st, mut again_warning) = (st0, warning0);
         let made = eval_feature_kind(
