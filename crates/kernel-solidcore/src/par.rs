@@ -86,7 +86,8 @@ pub fn map_on_threads<T: Sync, R: Send>(items: &[T], max_threads: usize, f: impl
     // caller's validation mode (`crate::validation`), rigor
     // (`crate::rigor`), stop token, watch (`crate::watch`), test heal preference and
     // traced run (`solidcraft_smlib::trace`), as a second try where it is one
-    // (`crate::rigor::second_try`), and inside its certified-retry scope
+    // (`crate::rigor::second_try`), with end bends cut where it cuts them
+    // (`crate::rigor::cutting_end_bends`), and inside its certified-retry scope
     // (`crate::rigor::within_retry`): a refusal an item words by its rigor is noted on the
     // caller's thread once all items are done.
     let kernels = thread_kernels();
@@ -98,6 +99,7 @@ pub fn map_on_threads<T: Sync, R: Send>(items: &[T], max_threads: usize, f: impl
     let rigor = crate::rigor::rigor();
     let retried = crate::rigor::retry_follows();
     let second = crate::rigor::is_second_try();
+    let cut_bends = solidcore_ops::session::cuts_end_bends();
     let worded = std::sync::atomic::AtomicBool::new(false);
     let one = |item: &T| {
         let (r, w) = kernels.within(|| {
@@ -108,7 +110,9 @@ pub fn map_on_threads<T: Sync, R: Send>(items: &[T], max_threads: usize, f: impl
                             solidcraft_smlib::trace::scoped(traced.clone(), || {
                                 solidcraft_smlib::stop::scoped(stop.clone(), || {
                                     crate::validation::within(scope.clone(), || {
-                                        crate::rigor::second_try(second, || guard("parallel item", || Ok(f(item))).ok())
+                                        crate::rigor::second_try(second, || {
+                                            crate::rigor::cutting_end_bends(cut_bends, || guard("parallel item", || Ok(f(item))).ok())
+                                        })
                                     })
                                 })
                             })
