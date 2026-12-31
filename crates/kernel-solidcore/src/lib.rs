@@ -265,6 +265,7 @@ mod step_crossing;
 mod step_in;
 mod step_out;
 mod stitch_split;
+mod stored;
 mod surface_extend;
 mod surface_extend_beside;
 #[cfg(test)]
@@ -743,6 +744,7 @@ pub use solidcraft_smlib::stop::Stop;
 /// A limit on the kernel work of a call, in the kernel's checks for a stop (a count of work, the
 /// same on every machine): for work that may go nowhere, stopped rather than left to run.
 pub use solidcraft_smlib::stop::within_polls;
+pub use stored::{stored_body_facts, stored_native_body};
 
 pub use solidcraft_smlib::trace as smlib_trace;
 /// Solidcore's own profiler, written as JSON Lines (feature `solidcore-profile`): the kernel's

@@ -68,6 +68,41 @@ pub fn decode_native_body(bytes: &[u8]) -> crate::Result<crate::Body> {
     }
 }
 
+/// The summary [`stored_native_body`] opens the stored body `native` from: what is asked of a body
+/// before its geometry is (its topology, boxes, colours, history). `None` for a body read when its
+/// design is opened: one another kernel stored, a mesh body, and every body in the stub build.
+#[must_use]
+pub fn stored_body_facts(native: &[u8]) -> Option<Vec<u8>> {
+    #[cfg(feature = "solidcore")]
+    {
+        solidcraft_kernel_solidcore::stored_body_facts(native)
+    }
+    #[cfg(not(feature = "solidcore"))]
+    {
+        let _ = native;
+        None
+    }
+}
+
+/// The stored body at `range` of `payload`, known from its summary `facts` ([`stored_body_facts`]);
+/// its exact geometry is decoded once, when something first asks for it. It answers as
+/// [`decode_native_body`]'s body of the same bytes does.
+///
+/// # Errors
+/// A summary that does not hold together, and every one in the stub build: read the body from its
+/// bytes then.
+pub fn stored_native_body(payload: std::sync::Arc<Vec<u8>>, range: std::ops::Range<usize>, facts: &[u8]) -> crate::Result<crate::Body> {
+    #[cfg(feature = "solidcore")]
+    {
+        solidcraft_kernel_solidcore::stored_native_body(payload, range, facts)
+    }
+    #[cfg(not(feature = "solidcore"))]
+    {
+        let _ = (payload, range, facts);
+        Err(crate::KernelError::Failed(format!("opening a stored body: {NO_KERNEL}")))
+    }
+}
+
 /// The stub build has no kernel to write STEP.
 #[cfg(all(test, not(feature = "solidcore")))]
 mod stub_tests {

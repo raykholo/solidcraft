@@ -42,6 +42,7 @@ pub fn encode_native_body(body: &Body) -> Result<Vec<u8>> {
         if let Some(stored) = held_store(body) {
             return encode_held(body, &stored);
         }
+        body.stored_read("saving a body")?;
         let runtime = Runtime { size: body.size, coarse_missing: None };
         let saved = Saved { solid: body.record().clone(), metadata: metadata::encode(body)?, runtime };
         // The record's own checks: no geometric reconstruction.
@@ -241,6 +242,16 @@ fn restored(kernel: &str, stored: &solidcraft_kernel_api::StoredBody, restore: &
     Err(invalid(format!("a body of the kernel `{kernel}`, which this build does not have")))
 }
 
+/// What `body` carries beside its record, as its file holds it.
+pub(crate) fn encoded_metadata(body: &Body) -> Result<solidcore_record::brep::envelope::Metadata> {
+    metadata::encode(body)
+}
+
+/// `body` carrying `saved`, already checked against its counts.
+pub(crate) fn apply_metadata(body: &mut Body, saved: solidcore_record::brep::envelope::Metadata) -> Result<()> {
+    metadata::apply(body, saved)
+}
+
 /// The metadata's references into the body: every face source, history entry and painted face
 /// names a face (and edge) the restored body has, as [`file::check`] holds them to the record.
 fn check_held_metadata(saved: &solidcore_record::brep::envelope::Metadata, faces: usize, edges: usize) -> Result<()> {
@@ -294,7 +305,7 @@ pub(crate) fn refuse_mesh(body: &Body) -> Result<()> {
     if body.mesh.is_some() {
         return Err(invalid("mesh bodies are source blobs, not B-rep"));
     }
-    Ok(())
+    body.stored_read("reading a body's record")
 }
 
 /// The body in SMLib (see [`Body::smlib`]), as an owned copy.
@@ -702,6 +713,103 @@ mod tests {
         let read = back(&record);
         assert_eq!(read.face_count(), 6);
         assert!(read.import_note.is_some_and(|n| n.contains("more than 1 mm apart")));
+    }
+
+    /// The body [`encode_native_body`] wrote as `native`, known from its summary and not read.
+    fn unread(native: &[u8], facts: &[u8]) -> Result<Body> {
+        crate::stored_native_body(Arc::new(native.to_vec()), 0..native.len(), facts)
+    }
+
+    /// A stored body answers what is asked before a design is shown (counts, topology, boxes,
+    /// size, colours, where a placed copy lies) as the same bytes read at once do, and is not
+    /// decoded for it. The first measure decodes it, once for it and its copies, and measures the
+    /// same to the last bit.
+    #[test]
+    fn a_stored_body_answers_from_its_summary_and_is_decoded_once_when_measured() {
+        let block = crate::box_solid(Vec3::ZERO, Vec3::new(40., 30., 10.)).unwrap();
+        let bore = crate::cylinder(Vec3::new(10., 10., -1.), Vec3::Z, 3., 12.).unwrap();
+        let bodies = [
+            ("a box", block.clone()),
+            ("a painted box", block.clone().with_color(Some([0.2, 0.4, 0.6]))),
+            ("a rounded box", crate::fillet(&block, &[Vec3::new(20., 0., 10.)], 2.).unwrap()),
+            ("a drilled box", crate::boolean(&block, &bore, crate::BoolOp::Cut).unwrap().unwrap()),
+            ("one face of a box", crate::copy_faces(&block, &[Vec3::new(20., 15., 10.)]).unwrap()),
+            ("a sphere", crate::sphere(Vec3::ZERO, 12.).unwrap()),
+            ("a torus", crate::torus(Vec3::ZERO, 20., 4.).unwrap()),
+        ];
+        // Moved 7 mm along x.
+        let along = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [7., 0., 0., 1.]];
+        for (what, body) in &bodies {
+            let native = encode_native_body(body).unwrap();
+            let facts = crate::stored_body_facts(&native).unwrap_or_else(|| panic!("{what}: a summary"));
+            let (loaded, stored) = (decode_native_body(&native).unwrap(), unread(&native, &facts).unwrap());
+            let (loaded_copy, copy) = (crate::place_matrix(&loaded, along).unwrap(), crate::place_matrix(&stored, along).unwrap());
+            for (a, b) in [(&stored, &loaded), (&copy, &loaded_copy)] {
+                assert_eq!((a.face_count(), a.edge_count(), a.vertex_count()), (b.face_count(), b.edge_count(), b.vertex_count()), "{what}");
+                assert_eq!((a.is_surface(), a.size().to_bits(), a.color()), (b.is_surface(), b.size().to_bits(), b.color()), "{what}");
+                assert_eq!(a.outline_bounds(), b.outline_bounds(), "{what}");
+                assert_eq!(a.edge_point_bounds(), b.edge_point_bounds(), "{what}");
+                assert_eq!(a.retained_bytes(), b.retained_bytes(), "{what}");
+            }
+            assert!(
+                matches!(stored.topology(), crate::topology::BodyTopology::Held(t) if *t == crate::topology::record_topology(loaded.record())),
+                "{what}: the topology of the record, in its order"
+            );
+            assert_eq!((stored.stored_decodes(), copy.stored_decodes()), (Some(0), Some(0)), "{what}: nothing read the record");
+            assert_eq!(loaded.stored_decodes(), None, "{what}");
+
+            let identity = encoded_identity(&stored);
+            for (a, b) in [(&stored, &loaded), (&copy, &loaded_copy), (&stored, &loaded)] {
+                let (a, b) = (crate::measure(a).unwrap(), crate::measure(b).unwrap());
+                assert_eq!(
+                    (a.volume.to_bits(), a.area.to_bits(), a.centroid, a.bbox),
+                    (b.volume.to_bits(), b.area.to_bits(), b.centroid, b.bbox),
+                    "{what}"
+                );
+            }
+            assert_eq!((stored.stored_decodes(), copy.stored_decodes()), (Some(1), Some(1)), "{what}: decoded once for the part and its copy");
+            assert_eq!(stored.record(), loaded.record(), "{what}");
+            assert!(identity.matches(&stored) && identity.bucket() == stored.solid_id(), "{what}: the same body once it is read");
+            assert_eq!(encode_native_body(&stored).unwrap(), native, "{what}: it is saved as it was");
+        }
+    }
+
+    /// A summary cut short anywhere, one with something after it, and one of another version are
+    /// refused, and one with any byte changed is refused or answers without a panic. A body whose
+    /// own bytes do not decode is refused by every operation with why, and is not saved.
+    #[test]
+    fn a_damaged_summary_or_stored_body_is_refused_and_never_panics() {
+        let block = crate::box_solid(Vec3::ZERO, Vec3::new(40., 30., 10.)).unwrap();
+        let native = encode_native_body(&block).unwrap();
+        let facts = crate::stored_body_facts(&native).unwrap();
+        for length in 0..facts.len() {
+            assert!(unread(&native, &facts[..length]).is_err(), "cut to {length} of {} bytes", facts.len());
+        }
+        let mut longer = facts.clone();
+        longer.push(0);
+        assert!(unread(&native, &longer).is_err(), "something after its end");
+        for at in 0..facts.len() {
+            let mut damaged = facts.clone();
+            damaged[at] ^= 0xff;
+            match unread(&native, &damaged) {
+                Ok(body) => {
+                    let _ = (body.face_count(), body.is_surface(), body.outline_bounds(), body.edge_point_bounds(), body.retained_bytes());
+                }
+                Err(e) => assert!(!e.to_string().is_empty()),
+            }
+            assert!(at >= 8 || unread(&native, &damaged).is_err(), "another version");
+        }
+        assert!(crate::stored_native_body(Arc::new(native.clone()), 1..native.len() + 1, &facts).is_err(), "past the payload");
+        assert!(crate::stored_body_facts(b"not a body").is_none());
+
+        let lost = unread(&vec![0; native.len()], &facts).unwrap();
+        let copy = crate::place_matrix(&lost, [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [7., 0., 0., 1.]]).unwrap();
+        for body in [&lost, &copy] {
+            assert!(crate::measure(body).is_err_and(|e| e.to_string().contains("could not be read")));
+            assert!(encode_native_body(body).is_err(), "an empty body is never saved in its place");
+            assert!(crate::fillet(body, &[Vec3::new(20., 0., 10.)], 2.).is_err());
+        }
+        assert_eq!(lost.stored_decodes(), Some(1), "tried once");
     }
 
     #[test]

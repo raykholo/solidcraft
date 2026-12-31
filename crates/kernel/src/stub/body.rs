@@ -1341,6 +1341,12 @@ impl Body {
         Arc::as_ptr(&self.held).cast::<()>().addr()
     }
 
+    /// How often the record of a body stored in a design was decoded: the stub stores none.
+    #[must_use]
+    pub fn stored_decodes(&self) -> Option<u32> {
+        None
+    }
+
     /// Display colour from an imported file.
     #[must_use]
     pub fn color(&self) -> Option<[f32; 3]> {

@@ -38,7 +38,11 @@ impl Body {
         if let Some(sheet) = self.held_body().and_then(|h| h.is_sheet()) {
             return sheet;
         }
-        // Topology only: a placed copy answers from its part's record without moving its own.
+        // Topology only: a placed copy answers from its part's record without moving its own, and a
+        // body its file stores without its record being read.
+        if let Some(facts) = self.record.unread_shape() {
+            return !self.is_mesh() && (facts.topology.edges.iter().any(|e| e.uses.len() == 1) || facts.topology.material_regions == 0);
+        }
         let topo = self.record.topology();
         !self.is_mesh() && (topo.edges.iter().any(|e| e.uses.len() == 1) || topo.material_regions().is_empty())
     }

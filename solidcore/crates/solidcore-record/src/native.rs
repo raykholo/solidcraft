@@ -126,10 +126,24 @@ pub fn check_file(saved: &Saved, file_bytes: u64) -> Result<()> {
 
 /// The metadata's agreement with the record and its finite values, and the runtime values.
 fn check_metadata(saved: &Saved) -> Result<()> {
-    let (faces, edges) = (saved.solid.faces.len(), saved.solid.edges.len());
-    let size = saved.runtime.size;
-    let coarse_missing = saved.runtime.coarse_missing;
-    let saved = &saved.metadata;
+    check_carried(
+        &saved.metadata,
+        &saved.runtime,
+        saved.solid.faces.len(),
+        saved.solid.edges.len(),
+    )
+}
+
+/// What a body of `faces` faces and `edges` edges carries, checked as [`check`] checks it
+/// against the record: for a reader that has the counts and not the record yet.
+pub fn check_carried(
+    saved: &envelope::Metadata,
+    runtime: &Runtime,
+    faces: usize,
+    edges: usize,
+) -> Result<()> {
+    let size = runtime.size;
+    let coarse_missing = runtime.coarse_missing;
     if saved.version != envelope::VERSION {
         return Err(invalid("metadata version"));
     }
