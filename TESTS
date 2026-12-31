@@ -1,0 +1,7 @@
+solidcore-ops other_side
+solidcore-blend chamfer_reach
+solidcore-blend cone_flat
+solidcore-ops both_edges_of
+solidcore-ops chamfers_by_a
+solidcore-ops share_a_corner
+solidcore-ops chamfers_in_turn
