@@ -4838,8 +4838,36 @@ pub fn blend_with_turns(
 /// estimate of the largest that fits only where the blend builds at it, built once with the
 /// same `options` (its contract: the rigor the blend asked is built at); else it names none
 /// (size 0). [`with_estimated_sizes`] skips that build.
+///
+/// A chamfer that comes out somewhat off its own lines is made in the ways that hold its distances first
+/// ([`other_side::on_its_lines_first`]).
 #[allow(clippy::too_many_arguments)]
 fn blend_impl(
+    body: &Body,
+    order: Option<&crate::Order>,
+    kind: Blend,
+    edges: &[usize],
+    sizes: &[f64],
+    edge_turns: &[EdgeTurn],
+    setbacks: &[SetBack],
+    corners: Corners,
+    options: BlendOptions,
+) -> Result<Blended> {
+    let every_way = || {
+        blend_impl_every_way(
+            body, order, kind, edges, sizes, edge_turns, setbacks, corners, options,
+        )
+    };
+    if kind == Blend::Chamfer && edge_turns.is_empty() && setbacks.is_empty() {
+        other_side::on_its_lines_first(body, order, edges, every_way)
+    } else {
+        every_way()
+    }
+}
+
+/// [`blend_impl`]'s work, whatever its chamfers are held to.
+#[allow(clippy::too_many_arguments)]
+fn blend_impl_every_way(
     body: &Body,
     order: Option<&crate::Order>,
     kind: Blend,
@@ -16846,11 +16874,37 @@ enum Along<'a> {
     FacingEach(&'a [[f64; 3]]),
 }
 
-/// [`chamfer_sides`]' work, `in_turn` saying whether it builds a turn of
-/// [`sides_turned_over_in_turns`]; refused, built once more as [`or_with_swept_walls`] does, and several
-/// separate edges at the very last one after another ([`edges_in_turn`]).
+/// [`chamfer_sides`]' work ([`chamfer_sides_every_way`]), `in_turn` saying whether it builds a turn of
+/// [`sides_turned_over_in_turns`]. A chamfer by two distances that comes out somewhat off its own lines is made
+/// in the ways that hold them first ([`other_side::on_its_lines_first`]).
 #[allow(clippy::too_many_arguments)]
 fn chamfer_sides_impl(
+    body: &Body,
+    order: Option<&crate::Order>,
+    edges: &[usize],
+    along: Along<'_>,
+    distance: f64,
+    second: ChamferSecond,
+    contract: Contract,
+    in_turn: InTurn,
+) -> Result<()> {
+    let every_way = || {
+        chamfer_sides_every_way(
+            body, order, edges, along, distance, second, contract, in_turn,
+        )
+    };
+    if in_turn == InTurn::No && matches!(second, ChamferSecond::Distance(_)) {
+        other_side::on_its_lines_first(body, order, edges, every_way)
+    } else {
+        every_way()
+    }
+}
+
+/// [`chamfer_sides_impl`], whatever its chamfers are held to; refused, built once more as
+/// [`or_with_swept_walls`] does, and several separate edges at the very last one after another
+/// ([`edges_in_turn`]).
+#[allow(clippy::too_many_arguments)]
+fn chamfer_sides_every_way(
     body: &Body,
     order: Option<&crate::Order>,
     edges: &[usize],
@@ -17139,7 +17193,7 @@ fn chamfer_sides_impl_in(
 ///    by `made_of`: only where the edge's faces meet twice, a chamfer of it came out on the wrong
 ///    side of its cut, one offset was refused for the sizes it makes along the edge
 ///    ([`OTHER_SIZES_ON_ONE_PAIR`], solidcraft#42377), or a chamfer came out nowhere near its own lines
-///    ([`other_side::wrong_sizes`]).
+///    ([`other_side::wrong_sizes`]) or, held closely, not on them ([`other_side::on_its_lines_first`]).
 ///
 /// Where these are refused too, the first refusal is the answer. They are left out where the traces
 /// ended at the edge are: for a size only tried to see what fits, and where this is not

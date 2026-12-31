@@ -9,6 +9,9 @@
 //! (tangency-labs/solidcraft#42377). Between a flat and the outside of a cone or a cylinder the chamfer's own
 //! lines are known without a trace ([`own_lines`]), so there every pass is held to them too, roughly: a
 //! chamfer that comes near none of them is refused ([`OwnMarks`]).
+//!
+//! One that is only somewhat off them is refused too as long as there are other ways to build it, and taken
+//! where none of those does ([`on_its_lines_first`]).
 
 use std::cell::{Cell, RefCell};
 
@@ -28,8 +31,9 @@ use solidcore::{Brep, EntityRef, Kernel, Point3};
 
 use super::apex_cone::Sizes;
 use super::{
-    blend_expect, chamfer_sides_once, done, first_faces, half_way, run_out_mark, side_size,
-    solids_and_shells, stops_the_work, without_run_out_marks, Along, InTurn, RunOutMade, Section,
+    blend_expect, chamfer_sides_once, done, estimated_sizes, first_faces, half_way, in_a_last_try,
+    rim_chamfers, run_out_mark, side_size, solids_and_shells, stops_the_work,
+    without_run_out_marks, Along, InTurn, NamedEdge, RimChamfers, RunOutMade, Section,
     RUN_OUT_MADE_ID,
 };
 use crate::body::{make_box, Body, Contract, Expect, FinishJudge};
@@ -62,6 +66,11 @@ pub(super) const NEAR_ITS_LINES: f64 = 1e-3;
 /// right side too (`one_pair_changes_the_sizes` in the kernel's `two_offsets`).
 const NEAR_ENOUGH_ON_ONE_PAIR: f64 = 0.1;
 
+/// How far a chamfer may be from its own lines while there are other ways to build it
+/// ([`on_its_lines_first`]), as a part of how deep they cut under the corner: both distances a thousandth too
+/// large or too small. A trace is never held closer than it is fitted ([`OwnLines::marks_with_room`]).
+const ON_ITS_LINES: f64 = 1e-3;
+
 /// A chamfer that came out on the wrong side of its cut: what should have been cut off.
 pub(super) struct Chip {
     body: Body,
@@ -91,7 +100,21 @@ enum Seen {
     WrongSide(Box<Chip>),
 }
 
+/// What the chamfers of this thread are held to ([`on_its_lines_first`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HeldTo {
+    /// Outside it: roughly to their lines ([`FAR_FROM_ITS_LINES`]).
+    Unasked,
+    /// Its first try: closely too ([`ON_ITS_LINES`]).
+    Lines,
+    /// Its second: roughly only.
+    Roughly,
+}
+
 thread_local! {
+    static HELD_TO: Cell<HeldTo> = const { Cell::new(HeldTo::Unasked) };
+    /// How many chamfers this thread has passed over for being somewhat off their own lines.
+    static OFF_LINES: Cell<u64> = const { Cell::new(0) };
     static SEEN: RefCell<Seen> = const { RefCell::new(Seen::Off) };
     /// How many chamfers this thread has refused for being nowhere near their own lines.
     static WRONG_SIZES: Cell<u64> = const { Cell::new(0) };
@@ -101,6 +124,76 @@ thread_local! {
 /// chamfer that failed with the count moved has such lines, and can be cut by them ([`other_side`]).
 pub(super) fn wrong_sizes() -> u64 {
     WRONG_SIZES.with(Cell::get)
+}
+
+/// How many chamfers this thread has passed over for being somewhat off their own lines, though not far
+/// ([`on_its_lines_first`]).
+pub(super) fn off_lines() -> u64 {
+    OFF_LINES.with(Cell::get)
+}
+
+/// Notes one more of [`off_lines`].
+fn note_off_lines() {
+    OFF_LINES.with(|n| n.set(n.get().wrapping_add(1)));
+}
+
+/// Whether the chamfers made now are held closely to their own lines. A size only tried to see what fits is
+/// not.
+fn held_closely() -> bool {
+    HELD_TO.with(Cell::get) == HeldTo::Lines && !estimated_sizes()
+}
+
+/// `f`, with the chamfers it makes on this thread held `to` that.
+pub(super) fn holding<T>(to: HeldTo, f: impl FnOnce() -> T) -> T {
+    struct Restore(HeldTo);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let before = self.0;
+            HELD_TO.with(|c| c.set(before));
+        }
+    }
+    let _restore = Restore(HELD_TO.with(|c| c.replace(to)));
+    f()
+}
+
+/// `run`, all the ways to chamfer `edges` of `body`, with each result held closely to the chamfer's own lines
+/// where those are known. One pair of offsets kept along the edge can make a sound chamfer that is
+/// some parts in a hundred too large, and of two edges at once it is taken before the ways that hold the
+/// distances are come to. Where nothing is on its lines, `run` again without that: what it always made, or its
+/// refusal.
+///
+/// A result on its lines is what `run` alone makes: up to there the two are the same.
+///
+/// # Errors
+/// Those of `run`; [`Error::ChangedMeanwhile`] where the edges name something else by the second time.
+pub(super) fn on_its_lines_first<T>(
+    body: &Body,
+    order: Option<&crate::Order>,
+    edges: &[usize],
+    run: impl Fn() -> Result<T>,
+) -> Result<T> {
+    if HELD_TO.with(Cell::get) != HeldTo::Unasked
+        || estimated_sizes()
+        || in_a_last_try()
+        || matches!(rim_chamfers(), RimChamfers::Only | RimChamfers::Asked)
+    {
+        return run();
+    }
+    let named = NamedEdge::all(body, order, edges);
+    let (note, failed) = (crate::session::note(), crate::session::failed_so_far());
+    let before = off_lines();
+    match holding(HeldTo::Lines, &run) {
+        Err(e) if off_lines() != before && !stops_the_work(&e) => {}
+        made => return made,
+    }
+    if NamedEdge::all(body, order, edges) != named {
+        return Err(Error::ChangedMeanwhile);
+    }
+    crate::session::note_back(note);
+    crate::session::failure_back(failed);
+    crate::attempts::run("ops.blend.chamfer_off_its_lines", || {
+        holding(HeldTo::Roughly, &run)
+    })
 }
 
 /// `f`, and the first chamfer refused in it for the side it kept ([`Watch::refused`]), as it came
@@ -136,6 +229,119 @@ pub(super) fn seen_a_wrong_side() -> bool {
 pub(super) struct Watch {
     far: Vec<Witness>,
     lines: Vec<OwnMarks>,
+    /// Points all along the chamfers' own lines, each with how near the part's boundary is to it after the pass;
+    /// none where the chamfers are not held closely ([`close_marks`]).
+    close: Vec<Mark>,
+}
+
+/// A point, and how near the part's boundary is to it.
+type Mark = ([f64; 3], f64);
+
+/// The edges of a pass whose chamfers have lines that are known, with those.
+type Known = Vec<(EdgeId, OwnLines)>;
+
+/// The own lines ([`own_lines`]) of the chamfer of each of `edges` for a pass of `section`, on the part `b`; an
+/// edge where they are not known is left out.
+///
+/// # Errors
+/// A cancellation. Lines that cannot be worked out are no reason to refuse a chamfer.
+fn known_lines(
+    k: &Kernel,
+    b: &mut Brep,
+    edges: &[EdgeId],
+    section: Section<'_>,
+) -> solidcore::Result<Known> {
+    let Section::Chamfer { sizes, along } = section else {
+        return Ok(Vec::new());
+    };
+    let mut known = Vec::new();
+    for (i, &e) in edges.iter().enumerate() {
+        let Some(&size) = sizes.get(i).or_else(|| sizes.first()) else {
+            continue;
+        };
+        let first = match (along.get(i), size) {
+            (Some(&first), _) => Some(first),
+            // (equal distances: either face is the first)
+            (None, ChamferSize::Distances([one, two])) if one == two => {
+                solidcore::topology::edge::faces(b, e, None)?
+                    .first()
+                    .copied()
+            }
+            (None, _) => None,
+        };
+        let Some(first) = first else {
+            continue;
+        };
+        match own_lines(k, b, e, first, size) {
+            Err(e) if e.is_cancelled() => return Err(e),
+            Ok(Some(lines)) => known.push((e, lines)),
+            Ok(None) | Err(_) => {}
+        }
+    }
+    Ok(known)
+}
+
+/// The points a pass that is held closely ([`on_its_lines_first`]) leaves on the part's boundary: both ends and the
+/// middle of lines all along each chamfer whose lines are `known`, wherever the part `b` has them.
+///
+/// None where the ways that follow the lines could not build the chamfers either, so that nothing is gained by
+/// passing over this one: the lines of no edge are known, two edges meet at a corner, or one chamfer
+/// reaches over the lines of another. An edge whose lines are not known is no reason: beside it the others are
+/// built in turn where it is clear of them ([`super::edges_in_turn`]).
+///
+/// # Errors
+/// The kernel's from the topology reads.
+fn close_marks(
+    k: &Kernel,
+    b: &Brep,
+    edges: &[EdgeId],
+    known: &[(EdgeId, OwnLines)],
+) -> solidcore::Result<Vec<Mark>> {
+    if !held_closely() || known.is_empty() {
+        return Ok(Vec::new());
+    }
+    for &e in edges {
+        if meets_another(b, e, edges)? {
+            return Ok(Vec::new());
+        }
+    }
+    let mut marks = Vec::new();
+    for (e, lines) in known {
+        let some = lines.spread_with_room(ON_ITS_LINES);
+        for (other, theirs) in known.iter().filter(|(other, _)| other != e) {
+            let Some(on_flat) = shares_a_face(b, *e, *other)? else {
+                continue;
+            };
+            if some
+                .iter()
+                .any(|&([p, _, q], _)| theirs.reach_over(&[p, q], on_flat))
+            {
+                return Ok(Vec::new());
+            }
+        }
+        for (line, room) in some {
+            marks.extend(line.map(|x| ([x.x, x.y, x.z], room)));
+        }
+    }
+    let points: Vec<[f64; 3]> = marks.iter().map(|&(p, _)| p).collect();
+    let at = locate_points(k, b, &points);
+    Ok(marks
+        .into_iter()
+        .zip(at)
+        .filter(|(_, at)| !hollow(at))
+        .map(|(mark, _)| mark)
+        .collect())
+}
+
+/// Whether a point is where the part has no material.
+fn hollow<E>(at: &std::result::Result<Located, E>) -> bool {
+    matches!(
+        at,
+        Ok(Located::InRegion {
+            material: Some(false),
+            ..
+        })
+    )
 }
 
 /// Some of the own lines ([`own_lines`]) of the chamfer of one edge of a pass, each by its two ends and its
@@ -151,47 +357,20 @@ struct OwnMarks {
 }
 
 impl OwnMarks {
-    /// Those of each of `edges` for a pass of `section`, on the part `b`. An edge has none where its lines are
+    /// Those of each of `edges`, on the part `b`, by the lines `known` of them. An edge has none where its lines are
     /// not known, where it meets another picked edge at a corner (the two chamfers end each other there), and
     /// where the chamfer beside it on the same face reaches over all of them.
     ///
     /// # Errors
-    /// A cancellation. Lines that cannot be worked out are no reason to refuse a chamfer.
+    /// The kernel's from the topology reads.
     fn of(
         k: &Kernel,
-        b: &mut Brep,
+        b: &Brep,
         edges: &[EdgeId],
-        section: Section<'_>,
+        known: &[(EdgeId, OwnLines)],
     ) -> solidcore::Result<Vec<OwnMarks>> {
-        let Section::Chamfer { sizes, along } = section else {
-            return Ok(Vec::new());
-        };
-        let mut known = Vec::new();
-        for (i, &e) in edges.iter().enumerate() {
-            let Some(&size) = sizes.get(i).or_else(|| sizes.first()) else {
-                continue;
-            };
-            let first = match (along.get(i), size) {
-                (Some(&first), _) => Some(first),
-                // (equal distances: either face is the first)
-                (None, ChamferSize::Distances([one, two])) if one == two => {
-                    solidcore::topology::edge::faces(b, e, None)?
-                        .first()
-                        .copied()
-                }
-                (None, _) => None,
-            };
-            let Some(first) = first else {
-                continue;
-            };
-            match own_lines(k, b, e, first, size) {
-                Err(e) if e.is_cancelled() => return Err(e),
-                Ok(Some(lines)) => known.push((e, lines)),
-                Ok(None) | Err(_) => {}
-            }
-        }
         let mut out = Vec::new();
-        for (e, lines) in &known {
+        for (e, lines) in known {
             if meets_another(b, *e, edges)? {
                 continue;
             }
@@ -305,12 +484,17 @@ impl Watch {
             };
             reach.beyond(k, b, edges)
         };
-        let (far, lines) = b.with_rollback(
-            |b| Ok((far(b), OwnMarks::of(k, b, edges, section))),
-            |_| false,
-        )?;
-        let (far, lines) = (unless_cancelled(far)?, unless_cancelled(lines)?);
-        Ok((!far.is_empty() || !lines.is_empty()).then_some(Watch { far, lines }))
+        let lines = |b: &mut Brep| -> solidcore::Result<(Vec<OwnMarks>, Vec<Mark>)> {
+            let known = known_lines(k, b, edges, section)?;
+            Ok((
+                OwnMarks::of(k, b, edges, &known)?,
+                close_marks(k, b, edges, &known)?,
+            ))
+        };
+        let (far, lines) = b.with_rollback(|b| Ok((far(b), lines(b))), |_| false)?;
+        let (far, (lines, close)) = (unless_cancelled(far)?, unless_cancelled(lines)?);
+        let held = !far.is_empty() || !lines.is_empty() || !close.is_empty();
+        Ok(held.then_some(Watch { far, lines, close }))
     }
 
     /// Whether a point out of the chamfer's reach is gone from the boundary of `b`, the part after the pass.
@@ -327,14 +511,29 @@ impl Watch {
                 .any(|at| matches!(at, Ok(Located::InRegion { .. })))
     }
 
+    /// Whether a point of the chamfers' own lines that is looked at closely is not on the boundary of `b`, the
+    /// part after the pass.
+    fn off_its_lines(&self, k: &Kernel, b: &Brep) -> bool {
+        !self.close.is_empty()
+            && !locate_points_with_tolerances(k, b, &self.close)
+                .iter()
+                .all(|at| matches!(at, Ok(Located::OnBoundary)))
+    }
+
     /// The refusal of the pass's result `b` where it lost a point the chamfer cannot get to, noted
-    /// for [`watching`], or where the chamfer of an edge has none of its own lines.
+    /// for [`watching`], or where the chamfer of an edge has none of its own lines, or, held closely, is not
+    /// on all of them ([`on_its_lines_first`]).
     ///
     /// # Errors
     /// Those of the copy that is noted.
     pub(super) fn refused(&self, k: &mut Kernel, b: &Brep) -> solidcore::Result<Option<Error>> {
         if !self.lost(k, b) {
-            if self.lines.iter().any(|marks| marks.lost(k, b)) {
+            let far_off = self.lines.iter().any(|marks| marks.lost(k, b));
+            let off = !far_off && self.off_its_lines(k, b);
+            if off {
+                note_off_lines();
+            }
+            if far_off || off {
                 WRONG_SIZES.with(|n| n.set(n.get().wrapping_add(1)));
                 return Ok(Some(Error::Unsupported(WRONG_SIZE)));
             }
@@ -355,9 +554,9 @@ impl Watch {
 ///
 /// # Errors
 /// A cancellation.
-fn unless_cancelled<T>(found: solidcore::Result<Vec<T>>) -> solidcore::Result<Vec<T>> {
+fn unless_cancelled<T: Default>(found: solidcore::Result<T>) -> solidcore::Result<T> {
     match found {
-        Err(e) if !e.is_cancelled() => Ok(Vec::new()),
+        Err(e) if !e.is_cancelled() => Ok(T::default()),
         found => found,
     }
 }
@@ -456,6 +655,7 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
             Watch {
                 far,
                 lines: Vec::new(),
+                close: Vec::new(),
             },
             middle,
             between,
@@ -686,38 +886,46 @@ fn keeps_its_lines(planned: &Planned, taken: &Body, near: f64) -> Result<bool> {
 /// `near` of the smaller distance asked, wherever `part`, the part before the chamfer, has them. `cut` is what
 /// the chamfer takes off the part, or the part it leaves: the chamfer bounds both.
 ///
+/// Held closely ([`on_its_lines_first`]) it is to within [`ON_ITS_LINES`] instead, whatever `near` is, and one that
+/// is not is noted: it may still be taken where nothing else builds.
+///
 /// # Errors
 /// The kernel's errors from the reads.
 pub(super) fn lies_along(lines: &OwnLines, part: &Body, cut: &Body, near: f64) -> Result<bool> {
-    let points: Vec<[f64; 3]> = lines.marks().iter().map(|x| [x.x, x.y, x.z]).collect();
-    let room = lines.part_of_the_smaller(near);
+    let closely = held_closely();
+    let on_lines: Vec<(Point3, f64)> = if closely {
+        lines.marks_with_room(ON_ITS_LINES)
+    } else {
+        let room = lines.part_of_the_smaller(near);
+        lines.marks().into_iter().map(|x| (x, room)).collect()
+    };
+    let marks: Vec<Mark> = on_lines
+        .into_iter()
+        .map(|(x, room)| ([x.x, x.y, x.z], room))
+        .collect();
+    let points: Vec<[f64; 3]> = marks.iter().map(|&(p, _)| p).collect();
     let there = with_body("other_side", part, |k, b| {
-        let hollow = |at: &std::result::Result<Located, _>| {
-            matches!(
-                at,
-                Ok(Located::InRegion {
-                    material: Some(false),
-                    ..
-                })
-            )
-        };
         let at = locate_points(k, b, &points);
         Ok(Ok::<_, Error>(
             at.iter().map(|at| !hollow(at)).collect::<Vec<bool>>(),
         ))
     })??;
-    let wanted: Vec<([f64; 3], f64)> = points
+    let wanted: Vec<Mark> = marks
         .into_iter()
         .zip(there)
         .filter(|&(_, there)| there)
-        .map(|(p, _)| (p, room))
+        .map(|(mark, _)| mark)
         .collect();
-    with_body("other_side", cut, |k, b| {
+    let on_them = with_body("other_side", cut, |k, b| {
         let at = locate_points_with_tolerances(k, b, &wanted);
         Ok(Ok::<_, Error>(
             at.iter().all(|at| matches!(at, Ok(Located::OnBoundary))),
         ))
-    })?
+    })??;
+    if closely && !on_them {
+        note_off_lines();
+    }
+    Ok(on_them)
 }
 
 /// The faces of `taken`, a piece of the part, that the chamfer made: those not on the part's boundary.
@@ -1068,6 +1276,74 @@ mod tests {
             );
         }
         assert_eq!(wrong_sizes(), before + 2);
+    }
+
+    /// Both distances 3 % too large pass where a chamfer is held roughly to its lines, and are passed over, and
+    /// counted, where it is held closely. The distances asked pass there too.
+    #[test]
+    fn a_pass_somewhat_off_its_lines_is_passed_over_only_when_held_closely() {
+        let part = shaft();
+        let edge = edge_at(&part, ON_THE_SHAFT);
+        let refused = |to, sizes| {
+            let left = cut(&shaft(), &corner_of(sizes));
+            holding(to, || {
+                let watch = with_body("other_side", &part, |k, b| {
+                    let e = b.edge_list()[edge];
+                    let along = Along::Facing([0.0, 1.0, 0.0]);
+                    let along = first_faces(k, b, None, &[e], along)?.unwrap();
+                    let section = Section::Chamfer {
+                        sizes: &[ChamferSize::Distances([1.7, 1.38])],
+                        along: &along,
+                    };
+                    Ok(Ok::<_, Error>(Watch::of(k, b, &[e], section)?))
+                })
+                .unwrap()
+                .unwrap()
+                .unwrap();
+                assert_eq!(watch.close.is_empty(), to != HeldTo::Lines);
+                with_body("other_side", &left, |k, b| {
+                    Ok(Ok::<_, Error>(watch.refused(k, b)?))
+                })
+                .unwrap()
+                .unwrap()
+            })
+        };
+        let before = off_lines();
+        assert!(refused(HeldTo::Unasked, [1.75, 1.42]).is_none());
+        assert!(refused(HeldTo::Roughly, [1.75, 1.42]).is_none());
+        assert!(refused(HeldTo::Lines, [1.7, 1.38]).is_none());
+        assert_eq!(off_lines(), before);
+        let error = refused(HeldTo::Lines, [1.75, 1.42]);
+        assert!(matches!(error, Some(Error::Unsupported(WRONG_SIZE))));
+        assert_eq!(off_lines(), before + 1);
+    }
+
+    /// What builds held closely is taken at once. What fails is run once more, held roughly, only where a chamfer
+    /// was passed over in it, and a cancel ends it.
+    #[test]
+    fn a_chamfer_is_run_again_only_where_one_was_passed_over() {
+        let part = cube();
+        let tried = |passes_over: bool, first: Result<u8>| {
+            let runs = Cell::new(0_usize);
+            let made = on_its_lines_first(&part, None, &[0], || {
+                runs.set(runs.get() + 1);
+                if !held_closely() {
+                    return Ok(2);
+                }
+                if passes_over {
+                    note_off_lines();
+                }
+                first.clone()
+            });
+            (made, runs.get())
+        };
+        let refused = || Err(Error::Unsupported("refused"));
+        assert_eq!(tried(true, Ok(1)), (Ok(1), 1));
+        assert_eq!(tried(false, refused()), (refused(), 1));
+        assert_eq!(tried(true, refused()), (Ok(2), 2));
+        let cancelled = || Err(Error::Cancelled);
+        assert_eq!(tried(true, cancelled()), (cancelled(), 1));
+        assert!(!held_closely());
     }
 
     /// Of two corners cut off, one with its sizes kept goes before one made with one pair of offsets, and
