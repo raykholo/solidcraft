@@ -1,0 +1,11 @@
+solidcore-ops between_walls
+solidcore-ops leaning_flat
+solidcore-blend cone_flat_band
+solidcraft-engine chamfer_beside
+solidcraft-engine chamfer_kept_the_corner
+solidcore-ops other_side
+solidcore-blend fillet_geom
+solidcore-ops beside_a_flat
+solidcore-ops chamfer
+solidcore-ops chamfer_wider_than
+solidcore-ops a_cancelled_chamfer
