@@ -1,0 +1,8 @@
+solidcraft-engine tube_under_a_fillet
+solidcore-ops thin
+solidcore-blend carried_face
+solidcraft-kernel-solidcore blend
+solidcraft-engine fillet
+solidcraft-engine blend
+solidcraft-engine saved
+solidcore-ops blend
