@@ -1014,7 +1014,8 @@ mod tests {
     }
 
     /// The body that cuts a tool off at a wall: for the flat z = 0 with the part below, a box that starts
-    /// there and goes down; for a hollow cylinder, that cylinder, its seam across from the point.
+    /// there and goes down; for a hollow cylinder, that cylinder, its seam across from the point. For
+    /// a round post the same cylinder, of which the outside is kept.
     #[test]
     fn the_wall_bodies_lie_along_the_walls() {
         let at = Vec3::new(1.0, 2.0, 0.0);
@@ -1046,5 +1047,15 @@ mod tests {
         assert!(x.distance(-Vec3::X) < 1e-12 && z.distance(Vec3::Y) < 1e-12);
         assert!(x.cross(y).distance(z) < 1e-12);
         assert!(origin.distance(Vec3::Y) < 1e-12);
+        let post = Stop::Round {
+            origin: Vec3::new(0.0, 7.0, 0.0),
+            axis: Vec3::Y,
+            radius: 3.0,
+            hollow: false,
+        };
+        assert!((post.behind(on + Vec3::X) + 1.0).abs() < 1e-12);
+        assert!((post.behind(Vec3::new(0.0, -4.0, 1.0)) - 2.0).abs() < 1e-12);
+        let around = post.wall(on, 5.0).unwrap();
+        assert!(!around.keeps_inside && around.shape == wall.shape);
     }
 }

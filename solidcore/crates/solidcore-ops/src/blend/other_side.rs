@@ -224,15 +224,31 @@ struct Planned {
     /// Its own lines and the tool that cuts it, where they are worked out without a trace
     /// ([`chamfer_lines`]).
     lines: Option<OwnLines>,
-    /// Whether they say instead that it is wider than its flat, between walls.
-    wider: bool,
     expect: Expect,
+}
+
+/// What is worked out of a chamfer before anything is cut ([`lay_out`]).
+struct LaidOut {
+    /// Whether its own lines say that it is wider than its flat, between walls. Known without
+    /// `planned` too: such a chamfer can reach all of a small part, so that nothing of the part is left
+    /// to check it by.
+    wider: bool,
+    /// `None` for more edges than one and for a chamfer that cannot be checked.
+    planned: Option<Planned>,
 }
 
 /// `asked` of `body`, or `None` for more edges than one and for a chamfer that cannot be checked.
 fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
+    Ok(lay_out(body, asked)?.planned)
+}
+
+/// `asked` of `body`, on a copy of it.
+fn lay_out(body: &Body, asked: Asked<'_>) -> Result<LaidOut> {
     let &[edge] = asked.edges else {
-        return Ok(None);
+        return Ok(LaidOut {
+            wider: false,
+            planned: None,
+        });
     };
     let (snapshot, order, seen) = if let Some(o) = asked.order {
         let (copy, mapped, seen) = body.copy_counted_with_order(o)?;
@@ -241,7 +257,7 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
         let (copy, seen) = body.copy_counted()?;
         (copy, None, seen)
     };
-    let laid_out = with_body("other_side", &snapshot, |k, b| {
+    let (wider, laid_out) = with_body("other_side", &snapshot, |k, b| {
         let picked = order
             .as_ref()
             .map_or_else(|| b.edge_list(), |o| o.edges.as_slice())
@@ -249,7 +265,7 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
             .copied()
             .filter(|e| b.edge_list().contains(e));
         let Some(e) = picked else {
-            return Ok(Ok(None));
+            return Ok(Ok((false, None)));
         };
         let (along, distance, second) = match asked.sizes {
             Sizes::Equal(d) => (None, d, ChamferSecond::Distance(d)),
@@ -268,20 +284,9 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
                 .and_then(|faces| faces.first().copied()),
         };
         let Some(first) = first else {
-            return Ok(Ok(None));
+            return Ok(Ok((false, None)));
         };
         let size = side_size(distance, second);
-        let Some(reach) = ChamferReach::of(k, b, &[e], &[size])? else {
-            return Ok(Ok(None));
-        };
-        let far = reach.beyond(k, b, &[e])?;
-        let found = b.edge(e)?;
-        let Some(curve) = found.curve.as_ref().filter(|_| !far.is_empty()) else {
-            return Ok(Ok(None));
-        };
-        let middle =
-            curve.evaluate_point(k, half_way(found.interval.min(), found.interval.max()))?;
-        let between = between_twins(k, b, e, first, size)?;
         // (lines that cannot be worked out take nothing from the ways that do without)
         let (lines, wider) = match chamfer_lines(k, b, e, first, size) {
             Err(e) if e.is_cancelled() => return Err(e),
@@ -289,32 +294,41 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
             Ok(ChamferLines::WiderThanTheFlat) => (None, true),
             Ok(ChamferLines::None) | Err(_) => (None, false),
         };
+        let Some(reach) = ChamferReach::of(k, b, &[e], &[size])? else {
+            return Ok(Ok((wider, None)));
+        };
+        let far = reach.beyond(k, b, &[e])?;
+        let found = b.edge(e)?;
+        let Some(curve) = found.curve.as_ref().filter(|_| !far.is_empty()) else {
+            return Ok(Ok((wider, None)));
+        };
+        let middle =
+            curve.evaluate_point(k, half_way(found.interval.min(), found.interval.max()))?;
+        let between = between_twins(k, b, e, first, size)?;
         let expect = blend_expect(k, b, asked.contract)?.judged_by(asked.judge);
-        Ok(Ok::<_, Error>(Some((
+        let laid_out = (
             (distance, second),
             reach,
             Watch(far),
             middle,
             between,
             lines,
-            wider,
             expect,
-        ))))
+        );
+        Ok(Ok::<_, Error>((wider, Some(laid_out))))
     })??;
-    Ok(laid_out.map(
-        |(size, reach, watch, middle, between, lines, wider, expect)| Planned {
-            snapshot,
-            seen,
-            size,
-            reach,
-            watch,
-            middle,
-            between,
-            lines,
-            wider,
-            expect,
-        },
-    ))
+    let planned = laid_out.map(|(size, reach, watch, middle, between, lines, expect)| Planned {
+        snapshot,
+        seen,
+        size,
+        reach,
+        watch,
+        middle,
+        between,
+        lines,
+        expect,
+    });
+    Ok(LaidOut { wider, planned })
 }
 
 /// Whether the picked edge's faces also meet along another edge apart from it, so that
@@ -394,12 +408,13 @@ pub(super) fn between_walls(body: &Body, asked: Asked<'_>) -> Result<Option<Betw
     if !far {
         return Ok(None);
     }
-    let Some(planned) = plan(body, asked)? else {
-        return Ok(None);
-    };
-    if planned.wider {
+    let LaidOut { wider, planned } = lay_out(body, asked)?;
+    if wider {
         return Ok(Some(BetweenWalls::WiderThanTheFlat));
     }
+    let Some(planned) = planned else {
+        return Ok(None);
+    };
     if planned.lines.as_ref().is_none_or(|l| l.walls.is_empty()) {
         return Ok(None);
     }
@@ -906,6 +921,58 @@ mod tests {
             judge: None,
         };
         assert!(plan(&cube, asked).unwrap().unwrap().lines.is_none());
+    }
+
+    /// A boss of radius 11.087 and height 20 with the flat `y = -9.6 + 0.025 z` on it, on a plate little
+    /// larger than the boss, and two chamfers of the flat's edge at +X. One of 0.8808 along the flat and
+    /// 0.5463 along the boss is cut by its own lines, with one new face, and takes off the 2.740011 mm3 worked
+    /// out by hand in `tests/blend.rs`. One 12.5 along the flat, which is 11.09 wide at the plate, reaches
+    /// all of this part (twice 12.5 + 2 = 29 past the edge along each axis, and the part ends within 22), so
+    /// there is nothing to check it by. It is known to be wider than the flat all the same.
+    #[test]
+    fn between_walls_a_chamfer_is_cut_by_its_lines_or_known_to_be_wider_than_the_flat() {
+        let (radius, lean) = (11.087_f64, 0.025_f64);
+        let long = (1.0 + lean * lean).sqrt();
+        let past = make_box([-99.0, -99.0, -99.0], [198.0, 99.0, 198.0]).unwrap();
+        past.transform(&[
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0 / long, -lean / long, 0.0],
+            [0.0, lean / long, 1.0 / long, 0.0],
+            [0.0, -9.6, 0.0, 1.0],
+        ])
+        .unwrap();
+        let boss = cut(&make_cylinder([0.0; 3], radius, 20.0).unwrap(), &past);
+        let plate = make_box([-12.0, -12.0, -2.0], [24.0, 24.0, 2.0]).unwrap();
+        let part = boolean(plate, boss, BooleanOp::Union).unwrap().unwrap();
+        let faces = face_count(&part);
+        let before = part.volume(1e-10).unwrap();
+        let y = -9.6 + lean * 10.0;
+        let half_way_up = [(radius * radius - y * y).sqrt(), y, 10.0];
+        let edges = crate::pick::edges(&part, &[half_way_up], 1e-3)
+            .unwrap()
+            .unwrap();
+        let asked = |along_flat, along_boss| Asked {
+            order: None,
+            edges: &edges,
+            sizes: Sizes::Sides {
+                // of the two faces the flat looks up most
+                along: Along::Facing([0.0, 0.0, 1.0]),
+                distance: along_flat,
+                second: ChamferSecond::Distance(along_boss),
+            },
+            contract: Contract::Closed,
+            judge: None,
+        };
+        let wide = asked(12.5, 2.0);
+        assert!(plan(&part, wide).unwrap().is_none());
+        let found = between_walls(&part, wide).unwrap();
+        assert!(matches!(found, Some(BetweenWalls::WiderThanTheFlat)));
+        assert!((part.volume(1e-10).unwrap() - before).abs() < 1e-9);
+        let found = between_walls(&part, asked(0.8808, 0.5463)).unwrap();
+        assert!(matches!(found, Some(BetweenWalls::Made(faces)) if faces.len() == 1));
+        assert_eq!(face_count(&part), faces + 1);
+        let taken = before - part.volume(1e-10).unwrap();
+        assert!((taken - 2.740_011).abs() < 1e-4, "{taken}");
     }
 
     /// Where the edge of [`shaft`] at +X is half way up.

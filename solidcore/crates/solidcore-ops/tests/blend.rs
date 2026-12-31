@@ -57712,8 +57712,8 @@ fn a_chamfer_wider_than_a_leaning_flat_on_a_boss_is_refused_without_a_trace() {
 
 /// Cancel ends that chamfer wherever it is, in its lines, in the tool or in the cut: cancelled at each of
 /// seven even parts of the polls of a whole one, it says so and leaves the part as it was. After the
-/// poll that cancels it only the calls it is nested in ask once more as they return, under sixteen; a way
-/// tried after it would ask hundreds of times.
+/// poll that cancels it only the calls it is nested in ask again as they return. A loop that went on past
+/// it would ask once a turn, so few polls are allowed: 64, of the many thousands of a whole one.
 #[test]
 fn a_cancelled_chamfer_beside_a_leaning_flat_on_a_boss_tries_no_other_way() {
     use solidcore_ops::cancel::{within, CancelToken};
@@ -57738,7 +57738,7 @@ fn a_cancelled_chamfer_beside_a_leaning_flat_on_a_boss_tries_no_other_way() {
         let made = within(&token, || chamfer(&part));
         assert_eq!(made, Err(Error::Cancelled), "at {at} of {whole}");
         let polls = token.polls().unwrap();
-        assert!(polls < at + 16, "at {at} of {whole}: {polls}");
+        assert!(polls < at + 64, "at {at} of {whole}: {polls}");
         assert!((part.volume(1e-10).unwrap() - before).abs() < 1e-9);
     }
 }

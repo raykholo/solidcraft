@@ -695,8 +695,9 @@ fn a_two_distance_chamfer_beside_a_leaning_flat_on_a_boss_has_the_two_sizes_aske
             }),
         );
         let before = volume(&mut s);
-        // the edge half way up the flat, 2.113016 either side of the boss's middle
-        let edge = [13.8855 + side * 2.113_016_433_916_588, 6.277596389706578, 39.741];
+        // the edge half way up the boss: the flat is at y = 6.277596 + 0.025121 (39.741 - 27.02388) = 6.597068
+        // there, 3.833932 off the boss's middle, and sqrt(4.66^2 - 3.833932^2) = 2.648880
+        let edge = [13.8855 + side * 2.648_880, 6.597_068, 39.741];
         run(&mut s, "solid.chamfer", json!({"edges": [edge], "distance": 0.9192, "distance2": 0.5949, "flip": flip}));
         let cut = before - volume(&mut s);
         assert!((cut - want).abs() < 1e-4, "side {side}, flip {flip}: {cut} against {want}");
