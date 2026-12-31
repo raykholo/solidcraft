@@ -1,0 +1,7 @@
+solidcraft-engine bore_rim_box_side
+solidcore-ops an_intersection_with_a_vertex_clear
+solidcore-ops a_cube_met_by_a_slightly_turned_box
+solidcore-ops a_rim_level_with_a_cones_apex
+solidcore-ops a_ring_keeps_its_intersection
+solidcraft-engine intersect
+solidcore-ops a_ring_a_hair_off_the_axis_of_the_ball_round_it
