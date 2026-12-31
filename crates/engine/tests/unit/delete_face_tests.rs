@@ -264,6 +264,45 @@ fn a_root_round_on_a_bar_swept_without_turning_comes_off() {
     assert!((v - want).abs() < 1e-6 * want, "{v}, want {want}");
 }
 
+/// The bar above with other sizes, its path bending each way by 1 and 3 degrees, in the plane of
+/// either leg: up and down (XZ, whose second sketch coordinate is -z) and sideways (XY). The bend
+/// away from the round was refused: the leg's straight rows run against the path's arc there. The
+/// section only moves along the path, so the volume is its area times the path's reach in x,
+/// 48 + 33 sin a + 54 cos a. The sharp L is 26 x 4 + 28 x 4 = 216, and the round of 6 adds
+/// 6^2 (1 - pi/4).
+#[test]
+fn a_root_round_on_a_bar_bent_either_way_comes_off() {
+    for (plane, degrees) in [("XZ", -3.0_f64), ("XZ", -1.0), ("XZ", 1.0), ("XZ", 3.0), ("XY", -3.0), ("XY", 3.0)] {
+        let mut s = crate::session();
+        let (angle, side) = (degrees.abs().to_radians(), degrees.signum());
+        let on_arc = |a: f64| [48.0 + 33.0 * a.det_sin(), side * 33.0 * (1.0 - a.det_cos())];
+        let (bend, end) = (on_arc(angle / 2.0), on_arc(angle));
+        let finish = [end[0] + 54.0 * angle.det_cos(), end[1] + side * 54.0 * angle.det_sin()];
+        run(&mut s, "sketch.create", json!({"plane": "YZ", "name": "Sec"}));
+        run(&mut s, "sketch.line", json!({"points": [[4, 10], [4, 32], [0, 32], [0, 0], [26, 0], [26, 4], [10, 4]]}));
+        let middle = 10.0 - 6.0 * std::f64::consts::FRAC_1_SQRT_2;
+        run(&mut s, "sketch.arc.three_point", json!({"start": [10, 4], "through": [middle, middle], "end": [4, 10]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sketch.create", json!({"plane": plane, "name": "Path"}));
+        run(&mut s, "sketch.line", json!({"points": [[0, 0], [48, 0]]}));
+        run(&mut s, "sketch.arc.three_point", json!({"start": [48, 0], "through": bend, "end": end}));
+        run(&mut s, "sketch.line", json!({"points": [end, finish]}));
+        run(&mut s, "sketch.finish", json!({}));
+        let path = json!({"sketch": "Sec", "path_sketch": "Path", "path": ["l1", "a1", "l2"], "body_name": "Part", "orientation": "parallel"});
+        run(&mut s, "solid.sweep", path);
+        let (reach, sharp) = (finish[0], 216.0);
+        let rounded = (sharp + 36.0 * (1.0 - std::f64::consts::FRAC_PI_4)) * reach;
+        let before = volume(&mut s, "Part");
+        assert!((before - rounded).abs() < 1e-6 * rounded, "{plane} {degrees}: {before}, want {rounded}");
+        // Halfway round the round, moved with the path: on each line and in the bend.
+        let at = |[x, off]: [f64; 2]| if plane == "XZ" { [x, middle, middle - off] } else { [x, middle + off, middle] };
+        let picks = [at([24.0, 0.0]), at(bend), at([(end[0] + finish[0]) / 2.0, (end[1] + finish[1]) / 2.0])];
+        run(&mut s, "face.delete", json!({"faces": picks, "body": "Part"}));
+        let (v, want) = (volume(&mut s, "Part"), sharp * reach);
+        assert!((v - want).abs() < 1e-6 * want, "{plane} {degrees}: {v}, want {want}");
+    }
+}
+
 /// #39963: three upright corners of a pocket, or of a boss, rounded, then a smaller round all the
 /// way round the pocket's floor or the boss's top. The three uprights come off together and the
 /// later round stays, mitred at the four sharp corners. At a height where a round of `r` stands `d`
