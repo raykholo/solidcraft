@@ -1,0 +1,14 @@
+solidcore-kernel face_boxes
+solidcore-kernel nearest_faces
+solidcore-ops faces_boxes
+solidcore-ops nearest_faces
+solidcore-ops faces_within_reach
+solidcraft-kernel-solidcore nearest
+solidcraft-kernel-solidcore faces_within_reach
+solidcraft-kernel-solidcore held
+solidcraft-doc appearance
+solidcraft-engine coloring_many_walls
+solidcraft-engine face_at
+solidcraft-engine face_name
+solidcraft-engine inspect
+solidcraft-engine net_edit
