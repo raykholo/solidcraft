@@ -8,7 +8,9 @@
 use std::cell::RefCell;
 
 use solidcore::blend::chamfer_reach::{between_twins, Between, ChamferReach, Witness};
-use solidcore::blend::cone_flat_band::{own_lines, OwnLines};
+use solidcore::blend::cone_flat_band::{
+    chamfer_lines, runs_on_far, ChamferLines, OwnLines, Wall, WallShape,
+};
 use solidcore::blend::fillet_executive::session::{
     open_chains_one_offset, with_rail_ends_on_the_picked_edge,
 };
@@ -22,18 +24,22 @@ use solidcore::{Brep, EntityRef, Kernel, Point3};
 use super::apex_cone::Sizes;
 use super::{
     blend_expect, chamfer_sides_once, done, first_faces, half_way, run_out_mark, side_size,
-    solids_and_shells, stops_the_work, without_run_out_marks, Along, InTurn, RunOutMade, Section,
-    RUN_OUT_MADE_ID,
+    sides_ok, solids_and_shells, stops_the_work, without_run_out_marks, Along, InTurn, RunOutMade,
+    Section, RUN_OUT_MADE_ID,
 };
-use crate::body::{make_box, Body, Contract, Expect, FinishJudge};
+use crate::body::{make_box, make_cylinder, Body, Contract, Expect, FinishJudge};
 use crate::boolean::boolean;
-use crate::measure::{locate_points, locate_points_with_tolerances, Located};
-use crate::session::with_body;
+use crate::measure::{locate_points, locate_points_with_tolerances, LocateFailure, Located};
+use crate::session::{read_body, with_body};
 use crate::sweep::{loft_with, Curve, LoftOptions};
 use crate::{BooleanOp, ChamferSecond, Error, PointClass, Result};
 
 /// Why a chamfer that lost the part's far side is not kept.
 const WRONG_SIDE: &str = "the chamfer kept the corner it should cut off, not the part";
+
+/// Why a chamfer that ends at a wall is refused, where its lines say that no flat holds it.
+pub(super) const WIDER_THAN_THE_FLAT: &str =
+    "the chamfer is wider than the flat beside this edge: make it smaller";
 
 /// How far a piece that comes off the part may be from the chamfer's own lines, as a part of the smaller
 /// distance asked ([`keeps_its_lines`]): well over what a trace is fitted to, well under what is seen.
@@ -141,26 +147,33 @@ impl Watch {
     }
 
     /// Whether a point is gone from the boundary of `b`, the part after the pass.
-    fn lost(&self, k: &Kernel, b: &Brep) -> bool {
+    ///
+    /// # Errors
+    /// A cancellation.
+    fn lost(&self, k: &Kernel, b: &Brep) -> solidcore::Result<bool> {
         let unnamed: Vec<[f64; 3]> = self
             .0
             .iter()
             .filter(|w| !w.still_named(k, b))
             .map(|w| [w.at.x, w.at.y, w.at.z])
             .collect();
-        !unnamed.is_empty()
-            && locate_points(k, b, &unnamed)
-                .iter()
-                .any(|at| matches!(at, Ok(Located::InRegion { .. })))
+        if unnamed.is_empty() {
+            return Ok(false);
+        }
+        let at = locate_points(k, b, &unnamed);
+        unless_cancelled(&at)?;
+        Ok(at
+            .iter()
+            .any(|at| matches!(at, Ok(Located::InRegion { .. }))))
     }
 
     /// The refusal of the pass's result `b` where it lost a point the chamfer cannot get to, noted
     /// for [`watching`].
     ///
     /// # Errors
-    /// Those of the copy that is noted.
+    /// Those of the copy that is noted; a cancellation.
     pub(super) fn refused(&self, k: &mut Kernel, b: &Brep) -> solidcore::Result<Option<Error>> {
-        if !self.lost(k, b) {
+        if !self.lost(k, b)? {
             return Ok(None);
         }
         if SEEN.with(|s| matches!(*s.borrow(), Seen::None)) {
@@ -172,6 +185,19 @@ impl Watch {
         }
         Ok(Some(Error::Unsupported(WRONG_SIDE)))
     }
+}
+
+/// The cancellation that ended the search for one of the points `at`: any other failure is that point's
+/// own.
+fn unless_cancelled(at: &[std::result::Result<Located, LocateFailure>]) -> solidcore::Result<()> {
+    for at in at {
+        if let Err(LocateFailure::Classify(e) | LocateFailure::Region(e)) = at {
+            if e.is_cancelled() {
+                return Err(e.clone());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A chamfer as it was asked for.
@@ -196,8 +222,10 @@ struct Planned {
     middle: Point3,
     between: Option<Between>,
     /// Its own lines and the tool that cuts it, where they are worked out without a trace
-    /// ([`own_lines`]).
+    /// ([`chamfer_lines`]).
     lines: Option<OwnLines>,
+    /// Whether they say instead that it is wider than its flat, between walls.
+    wider: bool,
     expect: Expect,
 }
 
@@ -255,10 +283,11 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
             curve.evaluate_point(k, half_way(found.interval.min(), found.interval.max()))?;
         let between = between_twins(k, b, e, first, size)?;
         // (lines that cannot be worked out take nothing from the ways that do without)
-        let lines = match own_lines(k, b, e, first, size) {
+        let (lines, wider) = match chamfer_lines(k, b, e, first, size) {
             Err(e) if e.is_cancelled() => return Err(e),
-            Err(_) => None,
-            Ok(lines) => lines,
+            Ok(ChamferLines::Found(lines)) => (Some(lines), false),
+            Ok(ChamferLines::WiderThanTheFlat) => (None, true),
+            Ok(ChamferLines::None) | Err(_) => (None, false),
         };
         let expect = blend_expect(k, b, asked.contract)?.judged_by(asked.judge);
         Ok(Ok::<_, Error>(Some((
@@ -268,11 +297,12 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
             middle,
             between,
             lines,
+            wider,
             expect,
         ))))
     })??;
     Ok(laid_out.map(
-        |(size, reach, watch, middle, between, lines, expect)| Planned {
+        |(size, reach, watch, middle, between, lines, wider, expect)| Planned {
             snapshot,
             seen,
             size,
@@ -281,6 +311,7 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
             middle,
             between,
             lines,
+            wider,
             expect,
         },
     ))
@@ -310,6 +341,73 @@ pub(super) fn has_a_twin(body: &Body, asked: Asked<'_>) -> Result<bool> {
         }
         Ok(Ok(false))
     })?
+}
+
+/// What [`between_walls`] came to.
+pub(super) enum BetweenWalls {
+    /// The chamfer is built: the faces made, by index in the body's native face list.
+    Made(Vec<usize>),
+    /// Somewhere between its walls the chamfer is wider than the flat: no way builds it.
+    WiderThanTheFlat,
+    /// Its lines are known, and it is not cut along them: something else is in the way.
+    NotMade,
+}
+
+/// The chamfer `asked` of one edge that runs into the part at an end, between a cylinder and a flat that
+/// leans little against its axis (a boss with a flat, standing on a plate), cut by the tool made of its own
+/// lines ([`cut_by_its_lines`]). For before the traces: on such an edge one that runs on past the end goes
+/// round a loop many times as long as the edge ([`runs_on_far`]), tens of seconds for each way that is
+/// tried, and one pair of offsets makes other sizes than the two asked.
+///
+/// `None`, `body` untouched and nothing to be said of it, for any other chamfer: more edges than one, equal
+/// distances or an angle, an edge that does not run on so or ends in the open at both ends.
+///
+/// # Errors
+/// Those of the plan; what stops the work.
+pub(super) fn between_walls(body: &Body, asked: Asked<'_>) -> Result<Option<BetweenWalls>> {
+    let &[edge] = asked.edges else {
+        return Ok(None);
+    };
+    let Sizes::Sides {
+        along,
+        distance,
+        second,
+    } = asked.sizes
+    else {
+        return Ok(None);
+    };
+    if !sides_ok(asked.edges, along, distance, second)
+        || !matches!(second, ChamferSecond::Distance(d) if d != distance)
+    {
+        return Ok(None);
+    }
+    // a cheap read first, so any other chamfer costs no copy
+    let far = read_body("other_side", body, |_, b| {
+        let list = asked
+            .order
+            .map_or_else(|| b.edge_list(), |o| o.edges.as_slice());
+        match list.get(edge) {
+            Some(&e) if b.edge_list().contains(&e) => runs_on_far(b, e),
+            _ => Ok(false),
+        }
+    })?;
+    if !far {
+        return Ok(None);
+    }
+    let Some(planned) = plan(body, asked)? else {
+        return Ok(None);
+    };
+    if planned.wider {
+        return Ok(Some(BetweenWalls::WiderThanTheFlat));
+    }
+    if planned.lines.as_ref().is_none_or(|l| l.walls.is_empty()) {
+        return Ok(None);
+    }
+    match cut_by_its_lines(body, &planned, asked.contract) {
+        Ok(Some(made)) => Ok(Some(BetweenWalls::Made(made))),
+        Err(e) if stops_the_work(&e) => Err(e),
+        Ok(None) | Err(_) => Ok(Some(BetweenWalls::NotMade)),
+    }
 }
 
 /// The chamfer `asked` of one edge of `body`, as the part less what the chamfer takes off it. That
@@ -371,8 +469,34 @@ pub(super) fn other_side(
     }
 }
 
-/// `body` less a tool made of the chamfer's own lines ([`own_lines`]), where the part has nothing
-/// else in the tool's way.
+/// `tool` cut off along `walls`, so that it stops where the edge runs into the part. `None` where nothing of
+/// it is left.
+fn cut_off_at(mut tool: Body, walls: &[Wall]) -> Result<Option<Body>> {
+    for wall in walls {
+        let behind = match wall.shape {
+            WallShape::Block { corner, lengths } => make_box(corner, lengths)?,
+            WallShape::Cylinder {
+                base,
+                radius,
+                height,
+            } => make_cylinder(base, radius, height)?,
+        };
+        behind.transform(&wall.frame)?;
+        let how = if wall.keeps_inside {
+            BooleanOp::Intersect
+        } else {
+            BooleanOp::Subtract
+        };
+        let Some(left) = boolean(tool, behind, how)? else {
+            return Ok(None);
+        };
+        tool = left;
+    }
+    Ok(Some(tool))
+}
+
+/// `body` less a tool made of the chamfer's own lines ([`chamfer_lines`]), where the part has nothing
+/// else in the tool's way. Where the edge runs into a wall the tool stops there ([`cut_off_at`]).
 ///
 /// What the tool and the part share is looked at first. Of its faces only the chamfer may be inside the
 /// part, and once: another side of the tool there, or an end of it, would cut the part where no
@@ -400,6 +524,9 @@ fn cut_by_its_lines(
         ..LoftOptions::default()
     };
     let tool = loft_with(&sections, 3, true, options)?;
+    let Some(tool) = cut_off_at(tool, &lines.walls)? else {
+        return Ok(None);
+    };
     let part = planned.snapshot.copy()?;
     let Some(shared) = boolean(part, tool.copy()?, BooleanOp::Intersect)? else {
         return Ok(None);
@@ -409,9 +536,17 @@ fn cut_by_its_lines(
     if !alone {
         return Ok(None);
     }
-    // the tool's sides cross the part's faces, where the shared piece's lie on them
-    let sides = with_body("other_side", &tool, |_, b| {
-        Ok(Ok::<_, Error>(b.face_list().to_vec()))
+    // the tool's sides cross the part's faces, where the shared piece's lie on them; its ends at the
+    // walls are the walls' own
+    let sides = with_body("other_side", &tool, |k, b| {
+        let tol = b.tolerance();
+        let mut sides = Vec::new();
+        for f in b.face_list().to_vec() {
+            if lines.walls.is_empty() || !lines.on_a_wall(face_internal_point(k, b, f)?, tol) {
+                sides.push(f);
+            }
+        }
+        Ok(Ok::<_, Error>(sides))
     })??;
     less(body, planned, tool, sides, contract)
 }
@@ -500,6 +635,7 @@ fn keeps_its_lines(planned: &Planned, taken: &Body, near: f64) -> Result<bool> {
             )
         };
         let at = locate_points(k, b, &points);
+        unless_cancelled(&at)?;
         Ok(Ok::<_, Error>(
             at.iter().map(|at| !hollow(at)).collect::<Vec<bool>>(),
         ))
@@ -512,13 +648,15 @@ fn keeps_its_lines(planned: &Planned, taken: &Body, near: f64) -> Result<bool> {
         .collect();
     with_body("other_side", taken, |k, b| {
         let at = locate_points_with_tolerances(k, b, &wanted);
+        unless_cancelled(&at)?;
         Ok(Ok::<_, Error>(
             at.iter().all(|at| matches!(at, Ok(Located::OnBoundary))),
         ))
     })?
 }
 
-/// The faces of `taken`, a piece of the part, that the chamfer made: those not on the part's boundary.
+/// The faces of `taken`, a piece of the part, that the chamfer made: those not on the part's boundary, nor
+/// on a wall the edge runs into, which goes on behind the piece.
 /// `None` where there are none, or the piece is not all within the chamfer's reach.
 fn made_on(planned: &Planned, taken: &Body) -> Result<Option<Vec<FaceId>>> {
     // where each face of the piece is, and whether all of the piece is within the chamfer's reach
@@ -541,7 +679,11 @@ fn made_on(planned: &Planned, taken: &Body) -> Result<Option<Vec<FaceId>>> {
         }
         let mut inner = Vec::new();
         for f in b.face_list().to_vec() {
-            inner.push((f, face_internal_point(k, b, f)?));
+            let p = face_internal_point(k, b, f)?;
+            let on_a_wall = |lines: &OwnLines| lines.on_a_wall(p, tol);
+            if !planned.lines.as_ref().is_some_and(on_a_wall) {
+                inner.push((f, p));
+            }
         }
         Ok(Ok::<_, Error>(Some(inner)))
     })??;
@@ -587,7 +729,7 @@ fn less(
         return Ok(None);
     }
     let made = with_body("other_side", &out, |k, b| {
-        if planned.watch.lost(k, b) {
+        if planned.watch.lost(k, b)? {
             return Ok(Ok(None));
         }
         if let Err(e) = done(k, b, planned.expect, contract)? {
@@ -614,6 +756,7 @@ fn less(
 mod tests {
     use super::*;
     use crate::blend::{blend, Blend, Corners};
+    use solidcore::blend::cone_flat_band::own_lines;
     use solidcore::surface::procedural_blend::chamfer::ChamferSize;
 
     /// The top front edge of the box 10 by 10 by 10 at the origin.

@@ -61,7 +61,7 @@ struct Planned {
 const NOT_TOGETHER: &str = "the chamfers of these edges do not come out at the size asked when they are made together: make them smaller, or chamfer the edges one at a time";
 
 /// Why a chamfer is refused that would come out at another size though the faces are large enough.
-const NOT_AT_SIZE: &str =
+pub(super) const NOT_AT_SIZE: &str =
     "the chamfer does not come out at the size asked on this edge: make it smaller";
 
 /// The chamfer `asked` as `executives` build it on the body they are given, or cut at its size:

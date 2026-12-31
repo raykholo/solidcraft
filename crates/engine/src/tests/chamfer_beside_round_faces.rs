@@ -667,3 +667,38 @@ fn a_two_distance_chamfer_beside_a_flat_on_a_tapered_shaft_is_built_on_both_edge
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// #45398: a chamfer with two distances beside a flat that leans 1.4 degrees on a boss, from the plate the boss stands
+/// on up to the shelf the flat ends at. It took 30 to 90 seconds and was then refused. On either edge, with the first
+/// distance along the flat or, flipped, along the boss.
+///
+/// By hand: at each height the chamfer runs from its end on the flat to that on the boss, each its distance from where
+/// the tangents of the two faces cross, and Green's theorem gives the area it cuts off; that is added up from the plate
+/// (z = 26.494, 0.147421 mm2) to the shelf, the cutter's own hollow wall of radius 23.8446, which cuts the slices off
+/// between z = 50.57 and 50.79. 4.195849 mm3 with 0.9192 along the flat, 3.995534 mm3 with 0.9192 along the boss.
+#[test]
+fn a_two_distance_chamfer_beside_a_leaning_flat_on_a_boss_has_the_two_sizes_asked() {
+    for (side, flip, want) in [(1.0, false, 4.195_849), (-1.0, true, 3.995_534)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 27.771, "width": 20.862, "height": 26.494, "body_name": "P"}));
+        run(
+            &mut s,
+            "solid.cylinder",
+            json!({"base": [13.8855, 10.431, 26.494], "axis": [0, 0, 1], "radius": 4.66, "height": 26.494, "operation": "join"}),
+        );
+        run(
+            &mut s,
+            "solid.cylinder",
+            json!({
+                "base": [13.8855, 6.277596389706578, 27.023880000000002], "axis": [0, -1, 0.025121418123498385],
+                "radius": 23.8446, "height": 13.98, "operation": "cut"
+            }),
+        );
+        let before = volume(&mut s);
+        // the edge half way up the flat, 2.113016 either side of the boss's middle
+        let edge = [13.8855 + side * 2.113_016_433_916_588, 6.277596389706578, 39.741];
+        run(&mut s, "solid.chamfer", json!({"edges": [edge], "distance": 0.9192, "distance2": 0.5949, "flip": flip}));
+        let cut = before - volume(&mut s);
+        assert!((cut - want).abs() < 1e-4, "side {side}, flip {flip}: {cut} against {want}");
+    }
+}

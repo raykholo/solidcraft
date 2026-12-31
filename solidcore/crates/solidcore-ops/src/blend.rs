@@ -17056,6 +17056,9 @@ fn chamfer_sides_impl_in(
 ///    side of its cut, or one offset was refused for the sizes it makes along the edge
 ///    ([`OTHER_SIZES_ON_ONE_PAIR`], solidcraft#42377).
 ///
+/// Before all of these, an edge that runs into the part between a cylinder and a flat that leans little is
+/// chamfered by its own lines ([`between_walls_first`]).
+///
 /// Where these are refused too, the first refusal is the answer. They are left out where the traces
 /// ended at the edge are: for a size only tried to see what fits, and where this is not
 /// `first_asked`.
@@ -17078,6 +17081,14 @@ fn held_or_one_offset<T>(
     };
     let before = open_chains_held_stationwise();
     let edits = body.edits_now();
+    if let Some(asked) = asked {
+        if let Some(made) = between_walls_first(body, edits, asked, &attempt)? {
+            return Ok(match made {
+                BuiltFirst::Cut(faces) => made_of(faces),
+                BuiltFirst::Traced(made) => made,
+            });
+        }
+    }
     let (first, mut chip) = other_side::watching(|| {
         tried_with_one_offset(kind, body, first_asked, builds, &attempt, round_the_rim)
     });
@@ -17152,6 +17163,69 @@ fn held_or_one_offset<T>(
         }
     }
     Err(refused)
+}
+
+/// A chamfer built before the traces are tried as they are ([`between_walls_first`]).
+enum BuiltFirst<T> {
+    /// Cut by its own lines: the faces made.
+    Cut(Vec<usize>),
+    /// By the attempt with its traces ended at the edge.
+    Traced(T),
+}
+
+/// The chamfer `asked` for of an edge that runs into the part between a cylinder and a flat that leans
+/// little ([`other_side::between_walls`], solidcraft#45398). `None` for any other: the ways of
+/// [`held_or_one_offset`] are then the answer.
+///
+/// On such an edge each of those ways follows the ball round the whole loop the two faces meet in, seven to
+/// thirty seconds, and up to nine of them are tried in turn. So where the lines are known and the cut is
+/// not made, `attempt` runs once, with its traces ended at the edge, and what it says is the answer.
+///
+/// # Errors
+/// What stops the work; [`Error::Unsupported`] for a chamfer wider than its flat, and for one that is not
+/// built.
+fn between_walls_first<T>(
+    body: &Body,
+    edits: u64,
+    asked: other_side::Asked<'_>,
+    attempt: impl Fn() -> Result<T>,
+) -> Result<Option<BuiltFirst<T>>> {
+    use other_side::BetweenWalls;
+    use solidcore::blend::fillet_executive::session::with_traces_ending_at_the_edge;
+
+    if matches!(rim_chamfers(), RimChamfers::Only | RimChamfers::Asked) {
+        return Ok(None);
+    }
+    let note = crate::session::note();
+    let code = crate::session::code_now();
+    let put_back = || {
+        crate::session::note_back(note);
+        crate::session::code_back(code);
+    };
+    match other_side::between_walls(body, asked) {
+        Ok(Some(BetweenWalls::Made(faces))) => return Ok(Some(BuiltFirst::Cut(faces))),
+        Ok(Some(BetweenWalls::NotMade)) => put_back(),
+        Ok(Some(BetweenWalls::WiderThanTheFlat)) => {
+            put_back();
+            return Err(Error::Unsupported(other_side::WIDER_THAN_THE_FLAT));
+        }
+        Err(e) if stops_the_work(&e) => return Err(e),
+        Ok(None) | Err(_) => {
+            put_back();
+            return Ok(None);
+        }
+    }
+    let traced = crate::attempts::run("ops.blend.chamfer_traces_ending_at_the_edge", || {
+        crate::body::expecting_unchanged(body, edits, || with_traces_ending_at_the_edge(attempt))
+    });
+    match traced {
+        Ok(made) => Ok(Some(BuiltFirst::Traced(made))),
+        Err(e) if stops_the_work(&e) => Err(e),
+        Err(_) => {
+            put_back();
+            Err(Error::Unsupported(sized_cut::NOT_AT_SIZE))
+        }
+    }
 }
 
 /// COMPROMISE (T-7073): `attempt`, and where it failed after chamfering an open chain, a creased

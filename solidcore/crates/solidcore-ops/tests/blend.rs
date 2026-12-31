@@ -57615,3 +57615,130 @@ fn a_foot_round_beside_a_slot_ends_on_the_slots_near_side() {
         }
     }
 }
+
+/// A boss of radius 11.087 and height 20 about +Z on a plate whose top is z = 0, with the flat
+/// `y = -9.6 + 0.025 z` cut on it down to the plate, and its edge at `side` (1: +X, -1: -X) of the flat.
+fn flatted_boss(side: f64) -> (Body, usize) {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    all_fixes();
+    let (radius, lean) = (11.087_f64, 0.025_f64);
+    let long = (1.0 + lean * lean).sqrt();
+    // the block below y = 0, its top turned on to the flat
+    let past = make_box([-99.0, -99.0, -99.0], [198.0, 99.0, 198.0]).unwrap();
+    past.transform(&[
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0 / long, -lean / long, 0.0],
+        [0.0, lean / long, 1.0 / long, 0.0],
+        [0.0, -9.6, 0.0, 1.0],
+    ])
+    .unwrap();
+    let boss = make_cylinder([0.0; 3], radius, 20.0).unwrap();
+    let boss = boolean(boss, past, BooleanOp::Subtract).unwrap().unwrap();
+    let plate = make_box([-30.0, -30.0, -5.0], [60.0, 60.0, 5.0]).unwrap();
+    let part = boolean(plate, boss, BooleanOp::Union).unwrap().unwrap();
+    let y = -9.6 + lean * 10.0;
+    let edge = nearest_edge(&part, [side * (radius * radius - y * y).sqrt(), y, 10.0]);
+    (part, edge)
+}
+
+/// A chamfer of two distances on an edge that runs down into a plate, between a boss and a flat that leans
+/// 1.4 degrees (#45398). The two meet in a loop `2 * 11.087 / 0.025 = 887` long and the edge is 20 of
+/// it; the traces went round the loop for every way tried, and the chamfer was then refused.
+///
+/// By hand, with the formulas at [`FLATTED_CONES`] for a cylinder and this flat: with `n = (sin t, -cos t, 0)`
+/// the way out of the boss, `m = (0, -1, 0.025) / L` that of the flat, `d = n.m` and `S = sqrt(1 - d^2)`,
+/// the contact on the boss is `Q = (R sin t, -R cos t, (Q.y - dC S L + 9.6) / 0.025)`, the tangents cross at
+/// `M = Q - (d n - m) dC / S` and the contact on the flat is `P = M - (n - d m) dF / S`. The slice at
+/// each height is bounded by a curve of points of the lines `PQ`, the boss from `Q` to the edge and the flat
+/// back to `P`; its area is Green's theorem's and Simpson's rule adds it up from 0 to 20. With 40, 80
+/// and 160 steps of the height the last two agree to 1e-8 mm3: 2.740011 with 0.8808 along the flat and
+/// 0.5463 along the boss, 2.696284 with the two exchanged. 1e-4 is the loft's 1e-6 or so over the
+/// chamfer's 24 mm2, with room.
+///
+/// The chamfer is cut by its own lines, so no trace is made: the count of edges taken station by
+/// station stays.
+#[test]
+fn a_two_distance_chamfer_beside_a_leaning_flat_on_a_boss_is_built_without_a_trace() {
+    use solidcore::blend::fillet_executive::session::open_chains_held_stationwise;
+
+    for (side, along_flat, along_boss, want) in [
+        (1.0, 0.8808, 0.5463, 2.740_011),
+        (-1.0, 0.5463, 0.8808, 2.696_284),
+    ] {
+        let (part, edge) = flatted_boss(side);
+        let before = part.volume(1e-10).unwrap();
+        let traced = open_chains_held_stationwise();
+        // of the two faces the flat looks up most
+        chamfer_sides_facing(
+            &part,
+            &[edge],
+            along_flat,
+            ChamferSecond::Distance(along_boss),
+            [0.0, 0.0, 1.0],
+        )
+        .unwrap_or_else(|e| panic!("side {side}: {e:?}"));
+        assert_eq!(open_chains_held_stationwise(), traced, "side {side}");
+        assert_eq!(part.check(CheckLevel::All).unwrap().failures, 0);
+        let cut = before - part.volume(1e-10).unwrap();
+        assert!((cut - want).abs() < 1e-4, "side {side}: {cut}, not {want}");
+    }
+}
+
+/// The flat of [`flatted_boss`] is `2 sqrt(11.087^2 - 9.6^2) = 11.09` wide at the plate. A chamfer 12.5
+/// along it has its contact there at x = -6.61, by the formulas of the test above, past the other edge at
+/// -5.55. No way builds that, so it is refused with that reason, before any trace.
+#[test]
+fn a_chamfer_wider_than_a_leaning_flat_on_a_boss_is_refused_without_a_trace() {
+    use solidcore::blend::fillet_executive::session::open_chains_held_stationwise;
+
+    let (part, edge) = flatted_boss(1.0);
+    let before = part.volume(1e-10).unwrap();
+    let traced = open_chains_held_stationwise();
+    let made = chamfer_sides_facing(
+        &part,
+        &[edge],
+        12.5,
+        ChamferSecond::Distance(2.0),
+        [0.0, 0.0, 1.0],
+    );
+    assert!(
+        matches!(&made, Err(Error::Unsupported(why)) if why.contains("wider than the flat")),
+        "{made:?}"
+    );
+    assert_eq!(open_chains_held_stationwise(), traced);
+    assert!((part.volume(1e-10).unwrap() - before).abs() < 1e-9);
+}
+
+/// Cancel ends that chamfer wherever it is, in its lines, in the tool or in the cut: cancelled at each of
+/// seven even parts of the polls of a whole one, it says so and leaves the part as it was. After the
+/// poll that cancels it only the calls it is nested in ask once more as they return, under sixteen; a way
+/// tried after it would ask hundreds of times.
+#[test]
+fn a_cancelled_chamfer_beside_a_leaning_flat_on_a_boss_tries_no_other_way() {
+    use solidcore_ops::cancel::{within, CancelToken};
+
+    let (part, edge) = flatted_boss(1.0);
+    let before = part.volume(1e-10).unwrap();
+    let chamfer = |part: &Body| {
+        chamfer_sides_facing(
+            part,
+            &[edge],
+            0.8808,
+            ChamferSecond::Distance(0.5463),
+            [0.0, 0.0, 1.0],
+        )
+    };
+    let whole = CancelToken::after_polls(u64::MAX);
+    within(&whole, || chamfer(&part.copy().unwrap())).unwrap();
+    let whole = whole.polls().unwrap();
+    for eighth in 1..8 {
+        let at = whole * eighth / 8;
+        let token = CancelToken::after_polls(at);
+        let made = within(&token, || chamfer(&part));
+        assert_eq!(made, Err(Error::Cancelled), "at {at} of {whole}");
+        let polls = token.polls().unwrap();
+        assert!(polls < at + 16, "at {at} of {whole}: {polls}");
+        assert!((part.volume(1e-10).unwrap() - before).abs() < 1e-9);
+    }
+}
