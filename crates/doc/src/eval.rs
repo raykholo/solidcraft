@@ -40658,10 +40658,9 @@ pub(crate) fn amalgam_pattern_copies(
             continue;
         }
         // Unrelated patterns must never make a New definition's reconciliation fail.
-        if !replayed_sources(doc, features)
-            .iter()
-            .any(|src| matches!(&src.kind, FeatureKind::Amalgamate { tool, .. } if !src.suppressed && tool.new && tool.has(Role::New) && wanted(tool)))
-        {
+        if !replayed_sources(doc, features).iter().any(
+            |src| matches!(&src.kind, FeatureKind::Amalgamate { tool, .. } if !src.suppressed && tool.new && tool.has(Role::New) && wanted(tool)),
+        ) {
             continue;
         }
         let (mats, looped) = looped_copies(doc, &vals, st, f)?;
