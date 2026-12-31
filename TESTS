@@ -1,0 +1,6 @@
+solidcore-ops offset::tests::the_reported_sloping
+solidcore-ops offset::tests::a_large_post_barely
+solidcore-ops offset::tests::a_block_lower
+solidcore-offset dip_corners
+solidcore-offset shell_seams
+solidcore-ops offset::tests::h
