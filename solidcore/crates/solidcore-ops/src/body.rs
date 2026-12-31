@@ -663,9 +663,9 @@ impl Body {
     /// the last to end leaves its own.
     pub(crate) fn with_face_boxes<T>(&self, f: impl FnOnce(&mut FaceBoxes) -> T) -> T {
         let kept = || self.1.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut boxes = std::mem::take(&mut *kept());
+        let mut boxes = FaceBoxes::default();
         let answer = f(&mut boxes);
-        *kept() = boxes;
+        drop(kept());
         answer
     }
 
