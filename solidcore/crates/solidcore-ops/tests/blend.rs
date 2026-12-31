@@ -51257,7 +51257,11 @@ impl NarrowFlat {
     fn wrong(&self, up: f64, side: Option<usize>) -> Option<String> {
         let (part, edges) = self.part(up);
         let before = volume(&part);
-        assert!((before - self.whole).abs() < 1e-6, "{}: {before}", self.name);
+        assert!(
+            (before - self.whole).abs() < 1e-6,
+            "{}: {before}",
+            self.name
+        );
         let edges = side.map_or_else(|| edges.to_vec(), |side| vec![edges[side]]);
         let faces = part.counts().unwrap()[0];
         let [round, flat] = self.sizes;

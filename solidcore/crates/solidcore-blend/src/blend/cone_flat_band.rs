@@ -582,10 +582,7 @@ pub fn own_lines(
     };
     // (the contacts lie on other lines of the cone than the edge at their height: on a slim cone all
     // those between the ends can be past the edge's own angles, so all the tool's are gone through)
-    let short_of_the_ends = |x: &Point3| {
-        ends.iter()
-            .all(|(at, out)| (*x - *at).dot(*out) < 0.0)
-    };
+    let short_of_the_ends = |x: &Point3| ends.iter().all(|(at, out)| (*x - *at).dot(*out) < 0.0);
     let between = (1..LINES)
         .filter_map(|i| supports.at(from + (to - from) * (i as f64 / LINES as f64)))
         .map(|here| here.feet)
