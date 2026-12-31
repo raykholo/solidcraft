@@ -1424,6 +1424,68 @@ fn a_round_0_73_0_ended_beside_a_wall_s_top_edge_says_so_when_opened() {
     assert!((volume(&mut s) - expected).abs() < 1e-6, "{} against {expected}", volume(&mut s));
 }
 
+/// The body with the section `outline` in x and z, `length` long, its corner at the origin the foot of a
+/// wall (#41855): as drawn, mirrored in x, or turned by 33 degrees about that foot.
+fn leaning_wedge(outline: &[[f64; 2]], length: f64, placed: &str) -> Session {
+    let mut s = Session::default();
+    let sign = if placed == "mirrored" { -1.0 } else { 1.0 };
+    let outline: Vec<[f64; 2]> = outline.iter().map(|[x, z]| [sign * x, *z]).collect();
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "S"}));
+    run(&mut s, "sketch.line", json!({"points": outline, "closed": true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": length, "operation": "new", "body_name": "P"}));
+    if placed == "turned" {
+        run(&mut s, "solid.move", json!({"bodies": ["P"], "axis": [0, 1, 0], "origin": [0, 0, 0], "angle": 33}));
+    }
+    s
+}
+
+/// The section of #41855's second part: a wall that leans 2 over the floor, 3.5 high, and ends there in a
+/// wedge of `wedge` degrees.
+fn wedge_section(wedge: f64) -> [[f64; 2]; 6] {
+    let slope = 3.5_f64.det_atan2(2.0) - wedge.to_radians();
+    [[-10.0, -30.0], [12.0, -30.0], [12.0, 0.0], [0.0, 0.0], [2.0, 3.5], [-10.0, 3.5 - 12.0 * slope.det_tan()]]
+}
+
+/// #41855: a round at the foot of a leaning wall that ends in a thin wedge, its ball too large for the wall,
+/// was built as if the wall went on and cut off at its top: 196.811 for 124.367 mm³ on the first part, with no
+/// message. The ball rolls on the top edge (`x`, `h`), whatever the wedge behind it.
+///
+/// By hand: the ball's circle touches the floor and passes that edge, so its centre is `r` up and `s` on from
+/// the edge, `s² = r² - (r - h)² = h (2 r - h)`. The section is the quadrilateral of the foot, the floor's
+/// contact at `x + s`, the centre and the edge, less the sector of `acos((r - h) / r)`:
+/// `((x + s) h + s r - r² acos((r - h) / r)) / 2`. That is 124.367369 and, for every wedge, 158.898242.
+///
+/// A ball of 2 fits on the second part's wall: with the faces open by `a`, `tan a = 3.5 / 2`, its contacts are
+/// `2 / tan(a / 2) = 3.446` from the foot, less than the wall's 4.031. It adds
+/// `r² (1 / tan(a / 2) - (π - a) / 2)` along the edge.
+#[test]
+fn a_ball_too_large_for_a_leaning_wall_with_a_thin_top_rolls_on_its_top_edge() {
+    let rolled = |[x, h]: [f64; 2], r: f64| {
+        let s = (h * (2.0 * r - h)).sqrt();
+        0.5 * ((x + s) * h + s * r - r * r * ((r - h) / r).det_acos())
+    };
+    let first = [[-5.846_606, -11.605_35], [8.142_39, -11.605_35], [8.142_39, 0.0], [0.0, 0.0], [1.530_756, 2.881_161], [-5.846_606, -7.295_929]];
+    let open = 3.5_f64.det_atan2(2.0);
+    let fits = 4.0 * (1.0 / (open / 2.0).det_tan() - (PI - open) / 2.0);
+    let mut cases = vec![(first, 24.845_149, 3.868_45, 24.845_149 * rolled([1.530_756, 2.881_161], 3.868_45))];
+    assert!((cases[0].3 - 124.367_369).abs() < 1e-6 && (20.0 * rolled([2.0, 3.5], 5.0) - 158.898_242).abs() < 1e-6);
+    for wedge in [5.0, 8.0, 10.7, 17.0, 20.0, 35.0] {
+        cases.push((wedge_section(wedge), 20.0, 5.0, 20.0 * rolled([2.0, 3.5], 5.0)));
+        cases.push((wedge_section(wedge), 20.0, 2.0, 20.0 * fits));
+    }
+    for (outline, length, r, expected) in cases {
+        for placed in ["as drawn", "mirrored", "turned"] {
+            let mut s = leaning_wedge(&outline, length, placed);
+            let before = volume(&mut s);
+            let foot = [0.0, -length / 2.0, 0.0];
+            run(&mut s, "solid.fillet", json!({"edges": [foot], "radius": r}));
+            let added = volume(&mut s) - before;
+            assert!((added - expected).abs() < 1e-4, "{outline:?} {placed}, {r}: {added} against {expected}");
+        }
+    }
+}
+
 /// A rib 3 high on a plate's side, 2.5 beside a slot 4.4 wide that ends `above` its top (#43680).
 fn rib_beside_a_slot(above: f64) -> Session {
     let mut s = Session::default();
