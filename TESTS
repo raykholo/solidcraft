@@ -1,0 +1,10 @@
+solidcore-ops normal_plane_coil
+solidcore-ops a_cut_is_made_again
+solidcore-ops session
+solidcore-kernel curve_class
+solidcore-kernel proto_topology
+solidcore-kernel a_cylinder
+solidcraft-smlib normal_plane_groove
+solidcraft-kernel-solidcore validation
+solidcraft-engine coil_grooves
+solidcraft-engine a_grooved_ring
