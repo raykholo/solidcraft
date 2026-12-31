@@ -1,0 +1,901 @@
+number	state	branch	title
+45412	OPEN	fix/issue-45140	Thicken: the corner at the end of a fold with a slanted edge is no longer cut off
+45322	OPEN	fix/issue-45201	Chamfer, Fillet: a hole or pin where a straight side runs on into a round end is kept
+45320	OPEN	sections-near-edges	Sections: a plate with many holes is quick again, and very narrow faces are measured
+45315	OPEN	fix/issue-43318	Shell: a block with a post a hair out of its side is hollowed again under a sloping top
+45234	OPEN	fix/issue-43241	Surface Trim, Extend: extending a sheet that was cut before no longer takes a minute
+45216	OPEN	fix/issue-44916	Chamfer and Fillet: round walls next to the new face stay cylinders or cones
+45215	OPEN	fix/issue-45145	Sweep: several short pieces next to each other no longer leave a notch in the corner
+45213	OPEN	fix/issue-43956	Thicken: a wall beside a slanted trim no longer runs on past a fold
+45186	OPEN	fix/issue-43432	Surface Extend: an edge at an inside corner grows past the wall beside it, also on rounded and curved sheets
+45130	OPEN	amalgamate-place-main	Amalgamate: place a tool design's Remove and Add bodies at sketch points, circle centres, or joint origins
+45020	OPEN	fix/issue-43144	Transform Face: a curvature fillet moves along with the flat face beside it
+44943	OPEN	fix/issue-41656	Thicken: a patch that turns very slightly inside itself gets its wall instead of a refusal
+44932	OPEN	fix/issue-44782	Appearance: coloring many faces in one step is fast again
+44894	OPEN	fix/issue-42952c	STEP import: closing an unevenly scaled ball copies only its own face
+44889	OPEN	fix/issue-38726	Cut: a slanted hole that just clips a rod builds, with its small lens
+44851	OPEN	fix/issue-42935	Combine: a thin shell between two nearly equal turned parts passes Check Body
+44821	OPEN	fix/issue-38128	Split Body: a few cuts through the folded corner of a ruled patch build again, as in 0.70.0
+44808	OPEN	fix/issue-38747	Combine: two cylinders whose walls cross in a narrow hairpin are cut and intersected instead of refused
+44751	OPEN	fix/issue-42385	Fillet: the three edges at a recess's corner round at exactly the recess's depth
+44738	OPEN	contour-line-too-short	Sheet metal: a contour flange with a line too short for its bends is refused, with the length it needs
+44624	OPEN	fix/issue-42139	Fillet: a smooth variable radius builds beside a gently curved wall
+44602	OPEN	glow-in-view	Appearance: a glowing body or face glows in the 3D view, snapshots, and thumbnails
+44538	OPEN	fix/issue-43429	STEP import: a closed spline wall is kept when a notch crosses its start line twice
+44462	OPEN	fix/issue-43203	Fillet: two rounds too wide together for their wall join in one Fillet
+44358	OPEN	fix/issue-43110	Combine, Join: two boxes 0.15 or 0.2 degrees off flat are joined instead of refused (#43110)
+44351	CLOSED	fix/issue-43998	Chamfer: no wedge of material is left behind a slanted face at the edge's end (#43998)
+44321	OPEN	fix-43616	Fillet: a round larger than both faces ends properly beside a wall shorter than its floor
+44019	OPEN	fix/issue-42907	Loft: two guide rails that come level no longer blow up the solid
+43943	MERGED	section-touching-plane	Measure Section: a plane on a step of the body gives the whole area
+43936	MERGED	ray-torus-crossing	Rib: a rib beside a filleted or conical boss no longer waits for thousands of solves
+43929	OPEN	fix/issue-43883	Fillet: a slot across an inside corner's round no longer refuses it where the foot chamfers differ
+43920	MERGED	rib-step-beside-an-edge	Rib: a rib that ends over a hole in a wall builds again
+43893	OPEN	reduced-round-proofs	Fillet: Largest radius no longer gives a sliver where the radius asked for fits
+43875	MERGED	fix/issue-42999	Sweep: a short piece between two opposite turns no longer leaves a notch
+43803	OPEN	fix/issue-37043	Surface Extend: one half of a split side moves the full distance
+43761	OPEN	fix/issue-39699	Sketch: a spline drawn twice across an outline no longer loses the area
+43759	OPEN	fix-42647	Fillet, Chamfer: a sloping and an upright inside edge in line can be blended in either order
+43735	MERGED	early-edit-retry	Editing a design from an older version right after opening: a refused step is tried again on the rebuilt bodies
+43708	MERGED	fix/issue-43056	Sweep: a profile far inside a bend with a short piece builds
+43707	MERGED	fix/issue-42952	STEP import: a scaled ball with a corner or slice cut out comes back whole
+43706	OPEN	fix/issue-43334	Trim: no strip stays on where a curved edge dips across the plane twice
+43642	MERGED	midsurface-extruded-taper	Midsurface: a drafted wall's window cut by a tapered extrude is as wide as it is halfway through the wall
+43481	MERGED	fix/issue-37806	Inset Surface: tight round walls and walls with a leaning notch build instead of being refused
+43459	OPEN	fix-42735	Surface Trim, Split Face: a surface that only touches a sheet no longer cuts it
+43452	MERGED	fix/issue-42713	Fillet: a fillet or inside chamfer that runs into a separate piece joins it
+43388	OPEN	fix/issue-42253	Fillet: a top round larger than the upright corner round builds on drafted sides
+43323	OPEN	fix/issue-39478	Combine: cuts that just graze a round body's rim build again
+43300	MERGED	midsurface-window-size	Midsurface: a tapered or square hole through a drafted wall is cut out at its full size
+43299	MERGED	fix/issue-42189	Chamfer: an inside corner fills beside a hole that touches the wall
+43286	OPEN	fix/issue-39598	Fillet: two arcs meeting at a ball's pole round the same whichever way they point
+43280	MERGED	closed-shell-past-upright-rounds	Shell: a closed boss with a rounded foot takes a wall thicker than its upright rounds
+43279	OPEN	fix/issue-39970	Cut: two slots side by side whose floors differ by a hair build again
+43238	MERGED	stitch-floors-beside-a-solid	Stitch: both floors keep facing up when a separate solid is picked too
+43233	OPEN	fix/issue-42377	Chamfer: two distances on a leaning flat keep their sizes on both edges
+43225	OPEN	fix/issue-43007	Offset Face: a side of a boss on a disc's rim can be moved in again
+43197	OPEN	fix-42710	Thicken: a symmetric wall keeps the pieces at the ends of a fold on a curved rim
+43168	OPEN	fix-42589	Offset Face: a fillet that rests on an edge follows when the wall beside it moves
+43167	OPEN	sheet-relief-tangent-edge	Sheet metal: flanges on two tabs no longer notch the wall between them when it ends where the bend starts
+43165	MERGED	fix/issue-41948	Chamfer: a warning names the width where it runs onto a round and gets narrower
+43164	MERGED	test-patch-middle-knots	Tests: a six-sided Surface Patch saved by 0.71.0 opens and rebuilds as it was
+43163	OPEN	rim-chamfer-on-an-equal-chamfer	Chamfer: a rim chamfer that meets an older chamfer of all but the same size builds instead of being refused
+43093	MERGED	fix/issue-42464	Chamfer: a large one on a bored ball keeps the distance asked
+43047	OPEN	fix/issue-42254	Fillet: the foot of a boss lower than the radius rolls over its rim
+43042	MERGED	fix-41951	Loft: guide rails no longer fail where a section between the ends is a hair off flat
+42992	OPEN	fix/issue-40673	Chamfer: the rim of a closed spline whose ends meet at an angle gets a corner there
+42988	MERGED	fix-42974	Sheet metal: Unfold keeps the picked panel in place where another lies in its plane
+42938	MERGED	fix-motion-video-flexible	Motion: an exported video keeps a flexible sub-assembly in its pose
+42925	MERGED	fix/issue-40551	STEP import: a ball whose written axis runs beside a hole comes in whole
+42909	MERGED	fix/issue-42095	Extend Surface: a tube cut at a slant reaches the plane at its rim
+42905	OPEN	fix/issue-39221	Cut: a slice can cross a closed groove whose tip touches the bottom face
+42904	OPEN	fix/issue-42151	Chamfer: beside a leaning flat, both sides of a cylinder build
+42851	MERGED	fix/round-uses-up-small-arc	Fillet: a round larger than the small round face beside its edge rolls on over the next one
+42846	OPEN	fix/issue-39486	Coil: a groove whose edges lie on the bore is cut at every radius
+42841	MERGED	fix/issue-42714	Fillet: a slot that opens at a rounded end wall stays open behind the round
+42832	MERGED	fix/issue-42822	Open: a fillet or chamfer over several bodies keeps its edges in designs with more than 400 features
+42813	MERGED	fix/issue-42190	Open: a closed Surface Match wall keeps the shape it was saved with
+42811	MERGED	fix/issue-42252	Fillet: the rim of a notch with drafted walls builds past a shallow chamfer
+42805	MERGED	fix-42787	Loft: sections turned from each other join their matching sides, where the arc of one could join the back of the other
+42801	MERGED	fix-15629	Extrude: a profile picked on a projected face in an older design is found again
+42799	OPEN	fix-42422	Sketch: an area with a side drawn twice, one a hair longer, is found again
+42790	OPEN	fix-42737	Fair Surface: the edge of a hole or a trimmed side stays on the smoothed face
+42786	MERGED	fix-42736	Loft: two guide rails that pass each other are refused by name, not built many times too large
+42785	MERGED	fix-42734	Thicken: a symmetric wall keeps the round on the outside of a bend, however thick it is
+42784	OPEN	fix/issue-40415	Offset Face: a plate cut where its spline side just touches the cutter can have its top moved
+42772	OPEN	fix-42379	Offset Face: a cone's side moved in past the floor of a blind hole cuts the floor open
+42771	MERGED	fix-42533	Surface Extend: an extension that folds back past a block covering half the edge is refused again
+42770	OPEN	fix-42228	Fillet: both upright edges of a window beside an older round can be picked together
+42769	MERGED	fix-42565	Fillet: a round too large for both its floor and its wall rests on both outer edges, without a ledge
+42727	MERGED	fix/issue-42103	Fillet: a wide round builds on an imported part with a corner slightly off its edges
+42716	OPEN	fix-42707	Web app: a design downloaded on a phone or tablet can be shared, or kept in the browser, when no file arrives
+42708	OPEN	fix-33518	Loft: a tangent end takes a strength, which sets how far it runs on
+42706	MERGED	fix/issue-42544	Cut: an imported edge that a cut shortens keeps only the tolerance its rest needs
+42705	MERGED	fix/issue-42288	Fillet: the foot of a low step with a rounded, sloped top is no longer filled too much
+42704	OPEN	fix/issue-40938	Chamfer, Fillet: a boss's edge keeps its chamfer when the boss moves flush with the block's side
+42701	MERGED	fix/issue-42115	Fillet: an inside corner with two different foot chamfers rounds across a slot
+42700	OPEN	fix/issue-42577	Fillet: a wide round beside a closed slot rests on the slot's near edge instead of leaving a ridge
+42696	OPEN	fix-42683	Shaft Spline: a fillet or chamfer at the shaft's foot follows the new diameter
+42688	MERGED	morph-follows-faces	Surface Morph keeps to its picked base and target faces when their bodies move
+42686	OPEN	long-roll-cuts	Sheet metal: a long roll cut at one end can still be cut at the other
+42681	OPEN	fix/issue-40876	Construction plane: a flat side of a swept body is taken as a plane when the path's arc is a hair off tangent
+42680	MERGED	fix-42627	Insert Part: flat-headed screws, washers, and nuts sit on the face around a chamfered hole
+42679	OPEN	fix-42250	Combine: a cut with a sharp offset past the tool's inside round leaves a sharp corner
+42678	OPEN	fix-42547	Chamfer: a refusal names a size only when the chamfer builds at it
+42677	MERGED	fix-42539	Move Features: Edit Face and other edits of a body keep their shape in a turned component
+42676	MERGED	fix-42537	Browser: hiding a component and showing it again keeps its hidden bodies hidden
+42644	OPEN	fix-42005	Sheet metal: Mirror and Pattern copy a joined tab together with the flange on it
+42634	OPEN	fix/issue-42476	Fillet: the round at a low wall's foot leaves no ledge when a boss covers an angled hole
+42611	MERGED	fix/issue-41949	Offset Face: the top beside a round wall with a chamfered corner moves outward
+42590	MERGED	fix/issue-42196	Transform Face: raising a plate keeps the fillets at the ends of slotted ribs
+42528	MERGED	fix/thin-sheet-shell-rims	Keep the two rims of a very thin shelled sheet apart
+42527	OPEN	fix/slanted-face-past-a-side-hole	Let a slanted face move past a hole in its side
+42430	OPEN	lane/sc-bulging-face-picks	Pick by a point: one broken face no longer stops every other face from being picked
+42421	MERGED	fix-42292	Fillet: a curvature fillet that can't be built says so in seconds, not minutes
+42328	MERGED	lane/sc-round-larger-than-tip	Fillet: a fillet larger than the corner's own rounding builds beside one hollow wall
+42273	OPEN	lane/sc-extrude-to-reference	Extrude: To Object and From Object take edges, corners, sketch curves and axes, and follow them
+42268	OPEN	fix-36323	Fillet: a pin's conical tip can take a fillet wider than the pin
+42265	MERGED	lane/sc-picks-without-triangles	Delete Face and other picks find a face on an imported part even when its display mesh is missing
+42260	OPEN	fix-38756	Fillet: a wall's foot keeps a pin that stands inside the fillet's width
+41837	OPEN	press-in-parts	Sheet metal: a press-in nut, stud, or standoff can be shown in its hole
+41700	MERGED	fix-41375	Transform Face: a cut fillet moves up with its flat beside a leaning cut or a chamfered edge
+41558	MERGED	fix-41519	Sheet metal: a cut across a channel goes through a hole in its web
+41526	MERGED	fix-41520	Sheet metal: a hole into the sheet's edge at an angle is cut over its whole width
+41371	MERGED	fix-41347	Sheet metal: an edge flange keeps clear of a lip one bend further on instead of running through it
+41369	MERGED	fix-41334	STEP import: a void that lies outside its solid is left out, with a note
+41300	MERGED	fix-41234	Fillet: a round in an inside corner between two chamfers is cut by both of them
+41192	MERGED	fix-delete-split-rim-chamfer	Delete Face: a chamfer that was joined on or cut by a Combine comes off a pin or a hole
+41149	OPEN	amalgam-tag	Amalgam Tag: label a design's bodies Remove, Add, or New, so other designs can place it as a tool
+41115	MERGED	hardware-m2-nut	Sheet metal: Press-in Hardware has an M2 self-clinching nut
+40972	MERGED	fix-37045-b	Mirror and Pattern: a copied fillet takes its own edge, also on a turned boss, and is refused on a blended corner
+40816	MERGED	glow-appearance	Appearance: a body, face, or component can glow like a lit LED, saved in the design and exported to GLB
+40602	MERGED	fix-flexible-mesh-export	GLB and OpenUSD export: a part turned by a joint inside a flexible subassembly is written turned
+40595	MERGED	fix-37409-long-edge-import	Import: a STEP part with very long, finely shaped edges opens much faster again
+40314	MERGED	fix-chamfer-past-rim-corner	Chamfer: a chamfer past a rim's inner corner cuts the corner off instead of being refused
+40171	MERGED	fix-37409-offset-face	Offset Face: a finely shaped edge no longer costs the square of its points
+40170	MERGED	fix-second-placement-copies	Component: every placement shows the pattern and mirror copies made inside it
+40142	MERGED	fix-38595	Delete Face: the root round of a bar swept without turning comes off to the sharp corner
+40128	MERGED	fix-short-end-cap	Fillet: a corner round that ends just past a foot round is no longer treated as an ordinary end
+40115	OPEN	fix-38677	Loft: refuse a loft whose walls pass through one point between its sections
+40011	OPEN	part-origin	Parts libraries: an inserted part remembers its library, version, author, and license
+39893	MERGED	fix-39875	Gerber import: a clear shape with a hole keeps the copper inside the hole
+39739	MERGED	fix-37023-four-sheets	Thicken: keep every wall where four sheets on one edge are stitched in two pairs
+39734	MERGED	fix-39709	3D sketch: Parallel and Perpendicular hold a line to the axis you click
+39610	OPEN	fix-38845	Fillet: a round along a rim runs up to a boss where the rim's last straight piece is short
+39565	MERGED	fix-37149-slanted	Thicken: a corner sheet whose shared edge is strongly slanted builds into the corner
+39258	MERGED	fix-39254	Text: a letter whose outline starts at a very tight curve can be extruded (N in some fonts)
+39243	MERGED	fix-39242	Text: a letter with a very tight curve extrudes whichever way the text faces
+39195	OPEN	fix-39124	Fillet: a round on one inside edge builds where an end face changes slope at its corner
+39194	OPEN	fix-39180	Shell: a block with two turned slots, 1 mm wall and an open top, is refused after #38541
+39105	MERGED	fix-39098	Chamfer: a leaning loft's foot is as wide as asked whichever edge comes first
+39086	MERGED	fix-step-turned-ball	STEP import: a ball written as a turned half circle keeps its openings
+39059	OPEN	join-crossing-rods-far-end-faces	Join: many crossing rods whose flat ends are a hair out of line join again
+39037	MERGED	stitch-default-tolerance-smooth-seam	Stitch and Thicken: smoothly joined surfaces thicken again when no tolerance is typed
+39030	MERGED	fix-38594	Delete Face: the rounds all the way round a pocket's floor or a wall's foot come off beside a curved face
+39026	MERGED	fix-38575	Delete Face: the round along the foot of a bent wall comes off where the wall stops short of the plate's side
+39025	OPEN	fix-38574	Delete Face: rounds in several pockets, or on several sides of a crossing, come off together
+39023	MERGED	fix-38598	Surface Extend: two ends of an imported bent sheet extend together in tangent mode
+39017	OPEN	fix-39016	STEP import: faces lying on each other open, and two shells that share a wall are two solids
+38981	MERGED	stitch-floors-one-way	Stitch and Midsurface: two floors beside a wall no longer come out facing opposite ways
+38980	MERGED	fill-loops-between-fillets	Surface Patch and Repair: holes of five or more sides between fillets are filled instead of refused
+38978	MERGED	boundary-beside-a-tight-bend	Boundary Surface: a side with a tight bend no longer folds the surface back over itself
+38975	MERGED	spline-ring-near-a-rim	Trim: a closed spline close to a tube's edge cuts the tube in two
+38973	OPEN	loft-foot-chamfer-width	Chamfer: the foot of a loft from a circle to a polygon is as wide as asked at the corners
+38972	OPEN	balls-a-hair-apart	Boolean: two balls a hair apart join, cut, and intersect whichever way they lie apart
+38970	MERGED	loft-typed-crossing-walls	Loft: a groove whose walls cross is refused also when its corners are typed to a few decimals
+38969	OPEN	cone-touching-flats	Cut, Join, and Intersect: a cone that just touches a prism's flats trims every corner
+38968	MERGED	mesh-parts-on-an-edge	Convert Mesh: overlapping parts are united also where two of them meet along an edge
+38897	MERGED	kicad-exact-stackup-typed-thickness	KiCad import: a thinner typed board keeps its inner copper with Exact stackup
+38896	MERGED	fix-38890	STEP import: a solid whose sewn faces fail the check comes in and says it needs repair
+38778	MERGED	fix-38777	Convert Mesh: a shaft with a coarse round at its end comes back as the right shape
+38690	CLOSED	fix-38638	Shell: a picked face too narrow to open is named in a warning
+38689	CLOSED	fix-38650	Combine: two cylinders that almost touch give their common part or a message, never a whole cylinder
+38688	MERGED	fix-38675	Combine: tests for a cylinder that just leaves a block's leaning sides, the right volume or a refusal
+38684	MERGED	fix-38667	Fillet: a bored ball whose rounded rim runs beside the ball's pole can be measured
+38683	MERGED	fix-chamfer-strip-together	Chamfer: several edges build together when one runs along a strip of floor narrower than the chamfer
+38682	CLOSED	fix-38671	Fillet: rounding a rib's upright edge at a taller round boss keeps the top of the boss
+38657	MERGED	fix-38630	Offset Face: moving many faces at once no longer slows down with the square of their number
+38655	MERGED	fix-38632	Chamfer: a chamfer that runs into a chamfered hole mouth builds at its full size again
+38654	MERGED	fix-38552	Midsurface: a floor beside a wall that is thicker in places is covered once
+38653	MERGED	fix-38631	Fillet: a round beside a flush boss runs smoothly into the next round, without a flat ledge
+38651	MERGED	fix-38547	Midsurface: a small pad or recess no longer leaves the whole wall out
+38649	MERGED	fix-38551	Surface Extend: a trimmed edge of an offset loft can be extended by more than a millimetre
+38647	MERGED	fix-38549	Offset Surface: a flat face of an imported part offsets as on the part it came from
+38646	CLOSED	fix-34965	Circular Pattern: a top-level pattern saved before #34392 still drops its copies silently when its part moves
+38645	MERGED	fix-g2-sloped-ends-exact	Fillet tests: a curvature-continuous fillet between sloped ends is measured on its exact faces
+38643	MERGED	fix-38550	Offset Surface: a copy of a thickened spline wall's face at distance 0 can be measured
+38640	OPEN	fix-38546	Midsurface: a wall or plate with a rounded corner is joined to the walls it meets
+38639	CLOSED	fix-38545	Midsurface: a wall with a round end builds at every height with the review pairs included
+38637	MERGED	fix-38544	Midsurface: round holes and corners of a drafted wall come out truly round
+38636	OPEN	fix-37410	Join: two balls turned against each other and cut through their poles become one solid instead of being refused
+38629	OPEN	fix-38543	Delete Face: take a boss, pad, or spot face off a plate and keep the hole through it
+38611	OPEN	fix-38564	Combine: a knurl joins a revolved disc whose directions were rounded in a script
+38610	CLOSED	fix-38582	Kernel: a fillet corner test gives another volume when other tests run beside it
+38608	MERGED	fix-38581	Thicken builds a tapered flat loft that keeps its corners
+38584	CLOSED	fix-34027	solidcore: Move/Offset Face: turning a block's top where a boss stands is refused (SplitAtEdgeEnd, LoopsCross, EdgeVanishes)
+38567	MERGED	fix-34228	Mirror as Same Part: rule out planes a part is plainly not symmetric about without mirroring it
+38565	MERGED	fix-33240	Shell: a boss with a rounded foot takes a wall thicker than its upright rounds
+38563	MERGED	fix-38553	Delete Face: one fillet at the foot of a block with sloping ends comes off as on an imported part
+38562	MERGED	fix-38548	Surface Trim, Split Face, and Extend up to a face keep to the picked face when its body moves
+38561	MERGED	fix-38511	Fillet: a low step's rounds over a hole in its wall are refused instead of losing part of the round
+38560	MERGED	fix-38536	Fillet: a spline radius with more end knots than its degree needs gets the size it describes
+38559	MERGED	fix-38555	Convert Mesh: a closed mesh with zero-area triangles along an edge split differently on each side converts
+38558	OPEN	fix-38554	Join: cylinders fanned out by half a degree are refused instead of losing part of a wall
+38541	OPEN	fix-38534	Shell: a block with two overlapping turned slots no longer comes out with a corner cut off its hollow
+38535	MERGED	fix-38529	Pattern: the pieces of a copied Combine keep their names when the design is rebuilt or reopened
+38531	CLOSED	fix-38491	Patch: a G1 fill of a round hole in a curved sheet comes out with a steep wrinkle and no message
+38528	CLOSED	fix-38459	Fillet: a chord fillet is refused when the plate's corner arcs are given with four decimals
+38522	MERGED	fix-38494	Fillet and Chamfer: a hole that reaches out past the blend stays open beside the wall
+38521	MERGED	fix-38452	Coil: build turns that overlap by more than half the section's height again
+38520	MERGED	fix-38477	Fillet: a round past a smooth seam beside a short curved edge ends on the next wall
+38519	CLOSED	fix-36208	Interference: a pin that fills its hole is checked in milliseconds again
+38518	CLOSED	fix-38482	Combine: joining two large rounded boxes of the same size with different radii is refused, 0.70.0 builds it
+38516	MERGED	fix-38418	STEP import: a part whose edges lie a few micrometres off a face can be joined
+38515	MERGED	fix-38505	Blend Surface: coaxial round rims join into one solid at every size
+38514	OPEN	fix-38495	Offset Face: a cone's top raised past the flat down its side is refused with the distance that fits
+38513	OPEN	fix-38443	Shell: a thin tab level with the bottom of an open box stays solid instead of refusing the shell
+38510	OPEN	fix-38487	Fillet: a curvature-continuous round that doesn't fit is refused in seconds again, not minutes
+38509	CLOSED	fix-38486	Fillet: a curvature-continuous round over a counterbore or a tube builds again
+38503	MERGED	fix-38483	STEP import: a solid with a curved face on a self-crossing torus comes in whole again
+38501	CLOSED	probe-five-faults	Temporary, not for merging: print the causes of five open kernel faults
+38499	OPEN	fix-chamfer-foot-hole	Chamfer: a chamfer along a wall's foot no longer fills a hole beside the wall
+38489	MERGED	fix-33644	Fillet: a corner round that ends just past the start of a foot round builds at every size
+38478	MERGED	fix-30862	Sweep: a profile too wide for a spline's bend is refused with the place, the radius, and the reach
+38475	CLOSED	fix-30870	Mirror of one extrude feature across YZ refused: make_faceuse "no radial sector lies between the faces" (whole-body mirror builds)
+38468	CLOSED	fix-29727	Shell: a small cone with a variable fillet on its rim comes back solid, with no hollow and no error, after about 2 minutes
+38454	MERGED	fix-round-over-a-groove-floor	Fillet: a round larger than a narrow groove floor builds as one round between the sides
+38446	MERGED	fix-boss-foot-on-a-ledge	Fillet: a round at the foot of a boss builds when it is just wider than the ledge it stands on
+38444	MERGED	fix-38384	Boundary Surface: a crown on a loop with an inward corner is a smooth dome
+38442	MERGED	fix-38382	Transform Face: a cut fillet at a boss moves along when the flat moves outward
+38440	OPEN	fix-36147	Thicken: a lofted duct builds where neighbouring faces are tangent only at the ends of their edge
+38439	MERGED	fix-38055	Loft: G1 to G3 ends between two circles give a round body without creases
+38438	CLOSED	fix-36921	STEP import: a part placed many times is measured once, so large assemblies open faster
+38437	MERGED	fix-38379	Convert Mesh: a stack of cones no longer comes back 7 % too big
+38436	CLOSED	fix-38412	Stitch and Midsurface keep flat sheets on either side of a wall facing the same way
+38435	MERGED	fix-38414	Surface Extend: a trimmed tube says it would wrap past a full turn, and what distance fits
+38433	MERGED	fix-38428	Cut: a second closed cavity that shares an edge with the first now builds
+38432	OPEN	fix-38405	Loft: an older loft along three rails keeps its shape when its sections are picked again
+38430	MERGED	fix-38413	Surface Extend: extending up to a plane that crosses the sheet never makes the sheet shorter
+38422	OPEN	fix-31837	Boolean: a sphere that only just crosses a torus's outer edge can be cut and intersected
+38408	MERGED	fix-38367	Sketch: a line in a sketch with Symmetric follows the pointer when you drag it
+38406	CLOSED	fix-38000	Offset Face refuses the top of a block whose corners and top edges were rounded in one Fillet
+38404	MERGED	fix-37964	Break Link: the window stays usable while a linked component is brought in
+38374	OPEN	fix-38366	Combine: joining three ball pieces returns the whole ball, not one piece
+38370	MERGED	offset-bore-past-holes	Offset Face: a bore's wall moves past the holes on its rim
+38369	MERGED	fix-38112	Chamfer: a corner chamfered in two steps closes in a mitre and leaves no notch
+38368	MERGED	fix-38178	Chamfer: a slanted round rim notched near its highest point gets its set size
+38364	MERGED	fix-38296	Cuts across a spline face with two almost coincident knot lines stay on their curve
+38363	CLOSED	fix-38289	Combine: some joins of three ball pieces at once are refused (leftover of #37341)
+38359	MERGED	fix-38298	Convert Mesh, Reconstruct: two joined balls come back as both balls, not as the small part they share
+38356	CLOSED	fix-38330	Sweep: a guide rail that is a moved copy of the path is refused when the path starts leaning a hair toward the rail
+38357	MERGED	fix-38335	Fillet: a round beside a wall keeps the piece of a short pin that stands out of it
+38355	MERGED	fix-38338	Fillet: a curvature-continuous round over a counterbore whose pin touches its wall builds again
+38352	CLOSED	fix-38334	Surface Sweep: a path that curves back past a sharp corner loses a piece of its wall
+38348	CLOSED	fix-38339	Paste New: a component with many features pastes with all its fillets
+38327	MERGED	fix-38239	Chamfer: a size too large for a bored ball's rims is refused after far fewer tries
+38326	MERGED	fix-38281	Send to Slicer: a STEP file is now turned onto the print face, as 3MF and STL are
+38311	MERGED	fix-38276	STEP import: a join right after opening a file works the first time
+38309	CLOSED	fix-37662	Boolean: two cylinders overlapping by 0.00002 are refused when one's seam runs through the overlap
+38308	MERGED	fix-38243	STEP import: a ball joined from two parts reads back with its volume
+38306	MERGED	fix-38286	Fillet: a test for a G2 fillet beside a plain hole
+38304	CLOSED	fix-38249	STEP import: closed rings on a spline surface come in as solids with the right volume
+38303	CLOSED	fix-38272	Fillet: a wall's foot over a short tube that just comes through the round builds again
+38302	OPEN	fix-37415	Combine: read which side of a flat face a curved side runs to where it starts flush (part of #37415)
+38300	MERGED	fix-38275	Pattern: holes and bosses made after a Combine stay in every copy after reopening
+38297	OPEN	fix-38278	Fillet: a round past a hole runs on over a short pin on the same face
+38294	OPEN	fix-38224	Combine: a part whose edges lie slightly off its faces can be cut, joined, and intersected
+38279	CLOSED	fix-38267	Shell: a few thin-walled ducts from a rectangle to a circle are refused, 0.70.0 hollows them
+38277	CLOSED	fix-38269	Loft: irregular spline sections report success, but the body has no volume
+38271	MERGED	fix-38071	Open: a Remove step SolidCraft added itself shows no error once its body is gone
+38270	MERGED	fix-38093	Sheet metal: an edge flange keeps the strip beside a cut whose inner corner is rounded
+38268	MERGED	fix-38216	Fillet: a G2 round wider than a notch's chamfer builds again
+38262	MERGED	fix-38217	Shell: small blocks with a turned slot build again
+38261	MERGED	fix-38232	Pattern: copies of a separate rib or web no longer overlap where they cross
+38260	CLOSED	fix-38242	Fillet: the foot of a leg on a ball is rounded past the rim of the ball's flat
+38257	OPEN	fix-38235	Chamfer: both pieces of an edge cut by a slanted slot come out at full size
+38255	MERGED	fix-38230	Transform Face: an end moved in, once or twice, keeps the lip of a wall that reaches past it
+38251	OPEN	fix-38221	Offset Face: a round with a hole drilled through it follows the side you move
+38248	CLOSED	fix-38241	Sketch: a shape with a construction line across it can still be picked for an extrusion
+38240	MERGED	fix-38226	Fillet: two rounds at an uneven four-plane corner build at small radii again
+38237	MERGED	fix-38227	Join: nearly coplanar cylinders are no longer lost when joined one after another
+38234	MERGED	fix-38006	Patch: a curvature (G2) patch on a blended corner no longer folds into a surface Stitch refuses
+38222	CLOSED	fix-38130	Scripts: a step after opening a STEP file works on the same part on every run
+38215	MERGED	fix-38184	Shell: a loft through closed splines is shelled wherever its seam starts
+38213	MERGED	fix-38173	Shell: a thin-walled block lofted to a cylinder as wide as the block builds again
+38212	MERGED	fix-38190	Fillet: a spline radius on a straight edge that ends at a corner with a curved side builds again
+38211	MERGED	fix-38114	Extrude: a taper that uses up a small round goes on as a sharp corner
+38209	CLOSED	fix-38180	Solid Sweep: two tilted cones that 0.70.0 turns are refused since the trim curve change (#35013)
+38208	MERGED	fix-38159	Drawings: a rounded face that is almost a sphere is outlined only inside its own edges
+38206	MERGED	fix-38176	Chamfer: a chamfer between a cone and a flat takes off what you asked
+38203	OPEN	fix-38168	Chamfer: a cut cylinder's slanted edge gets its size, or is refused where there is no room
+38202	CLOSED	fix-38065	Boolean: 7 of 1,200 crossings of imported spline walls that 0.70.0 builds are refused on main
+38201	OPEN	fix-38156	Offset Face: a cone's top raised past a flat in its side gives the right part
+38200	MERGED	fix-38005	Chamfer: the foot of a circle-to-polygon loft builds, where it was refused after minutes
+38199	MERGED	fix-38155	Shell: a plate whose lying hole dips through the open face no longer comes back solid
+38197	MERGED	fix-38058	Surface Extend: extending an edge of an offset lofted surface no longer takes minutes
+38196	MERGED	fix-38174	Boolean: Intersect gives the common part where a cylinder just leaves two leaning sides
+38193	MERGED	fix-38068	Loft: a part whose straight edge runs unevenly exports at a fine mesh again
+38192	OPEN	fix-38144	Combine: an Intersect that keeps material outside one of the bodies is refused, not returned
+38191	MERGED	fix-37938	STEP import: a cylinder or cone whose seam bends keeps its exact surface, so a chamfer beside it works
+38188	CLOSED	fix-38025	Mirror: the copy of a body left out of the mass counts in the mass
+38150	MERGED	round-part-covered-end	Fillet: a round builds where a slab covers only part of its end
+38149	CLOSED	fix-38026	Sketch: projecting a face whose hole touches its edge at a corner point still gives a lost link
+38146	MERGED	fix-38064	Thicken: a loft whose neighbouring walls lean differently thickens
+38143	CLOSED	fix-38015	Patch: round holes in a gently curved sheet fill smoothly instead of being refused with "it folds"
+38142	CLOSED	fix-34565	Test: a feature whose quick build fails its check is built again certified, on one core and on several
+38139	MERGED	fix-38035	Loft: refuse walls that cross where a flat wall turns round, also with rounded corners
+38138	MERGED	fix-38082	STL export: a narrow bump in an extruded spline side is followed over the whole height
+38134	MERGED	fix-37939	Draft: an inside or outside round that tapers away part way up ends in a point instead of the whole draft being refused
+38131	OPEN	fix-38094	Fillet and chamfer: a second try keeps nothing if the body changed since the first
+38129	MERGED	fix-38047	Combine: a cut takes its piece where a spline side touches the tool's face and then crosses it
+38127	OPEN	fix-38085	Cut: a cylinder just under a block's top face cuts through a hole again
+38126	OPEN	fix-38042	Sweep: a profile on a plate's end face sweeps round the plate's top edges
+38125	MERGED	fix-38045	Shell: a cup left loose round an edited pocket floor can be measured and cut
+38124	OPEN	fix-38044	Cutting a screwed groove with a disc a hair wider than it is refused instead of doing nothing
+38122	MERGED	fix-38050	Fillet: both pieces of an edge that a slanted slot cuts in two are rounded together again
+38121	CLOSED	fix-38100	Fillet: a spline radius along the straight edge of a slot boss or pocket is refused (0.70.0 builds it)
+38119	CLOSED	fix-38089	Offset Face: the end of a part-turn revolve moves inward a second time
+38106	CLOSED	fix-38063	Fillet: a round on half of a patch's side stays there when a 0.69.0 design opens
+38102	MERGED	fix-38092	Fillet: rounding a wall's foot beside a hole that just nicks the wall keeps the hole open
+38091	OPEN	fix-37509	Chamfer: one wider than the short side beside its edge lands in the right place
+38080	MERGED	fix-37515-foot	Fillet: round a low boss's foot by more than the boss is high
+38074	MERGED	fix-37943	Sheet metal: a flared hole in the middle of a bend is no longer made a plain wide hole
+38070	OPEN	fix-37942	Sheet metal: a recess cut on an unfolded bend is no longer lost when it is folded back
+38069	MERGED	sketch-touch-region	Sketch: a circle stays a region where it touches a side that has a second line drawn on it
+38067	OPEN	fix-38019	Fillet: tests for a round at the foot of a ball that hangs over a plate's edge
+38062	MERGED	fix-37594-rest	Save: trimming a large saved model no longer holds its records twice
+38057	MERGED	fix-38020	Chamfer: a hole's rim on a slanted face keeps its size wherever the hole's seam lies
+38056	MERGED	fix-38033	Snapshots and headless screenshots can now show cosmetic threads
+38053	OPEN	fix-37950	Fillet: a round along a side edge keeps a Split Face line that ends on it
+38051	CLOSED	fix-37984	Shell: a cut tilted by less than half a degree is shelled again
+38049	MERGED	fix-37977	Fillet: a wall's foot is rounded where a tube stands inside the fillet's width
+38046	OPEN	fix-38036	Fillet: a round over a counterbore with a pin in it builds again
+38043	MERGED	fix-36528-foot	Fillet: a rim round that rolls onto a boss's rounded foot builds at every size, not only at some
+38038	MERGED	fix-38029	Loft: a curved guide rail no longer makes a body that cannot be measured
+38021	MERGED	fix-38009	Fillet: a round beside a hole on a surface body no longer removes whole faces
+38014	MERGED	fix-29652	Fillet: a variable round that grows and shrinks again now runs over a hole beside its edge
+38010	MERGED	fix-29647	Variable fillet: on many round rims, the radius can turn where the closed edge closes
+38008	OPEN	fix-14421	Loft: walls between circular arcs are real cylinders and cones where they are exactly that
+37968	MERGED	fix-scale-moved	Scale: a stretched body keeps its shape when it moves into a turned component
+37957	OPEN	fix-36268-work	Loft: four or more irregular sections close together build instead of being refused
+37948	MERGED	fix-32857	Extrude: a face round an imported hole joins when the hole's rim lies a little off its wall
+37947	MERGED	fix-37123b	Shell: refuse instead of leaving a thin wall where a round hole comes back out past a rectangular one
+37934	MERGED	fix-37893	Decal: Use fixed plane is offered when the face can't keep an attachment
+37932	MERGED	fix-37917	Shell: a three-edged flat face on a freeform net builds as a wall
+37930	OPEN	fix-embed-keys	Web viewer (?embed): V, the view keys and Esc work; keys that edit still do nothing
+37929	MERGED	fix-37916	Offset Face: a flat face on a spline surface moves like a plane face
+37928	MERGED	fix-37901	Pattern: a separate Rib joined to its plate can be patterned with a copy skipped
+37926	MERGED	fix-37905	Chamfer: one that just touches patterned lugs in the same bore builds
+37925	MERGED	fix-37903	Chamfer tests: the foot of a V-topped wall keeps all of its material at every lean
+37908	MERGED	fix-33735-crease-work	Loft: an end angle on a circle gives a smooth wall with no crease
+37907	CLOSED	fix-36420	A tool's dialog opens on top of a panel docked on the right
+37906	MERGED	fix-35817	Forms: Cancel Form and Finish Form stay in place while the card's rows change
+37904	MERGED	fix-35681	Sketch Offset: offset outlines with splines of up to 2048 pieces
+37902	MERGED	fix-35894	Cut and Join: the "removes no material" check stops at the first new face
+37900	MERGED	fix-37891	Fillet: curvature-continuous rounds on a notched rim build again
+37899	MERGED	fix-33735-units-work	STEP import: a missing or unreadable angle unit is named in the warnings
+37890	MERGED	fix-35929	Fillet: a drafted hub's mid-plane edge and the corner edge above it can be rounded together
+37888	CLOSED	fix-36044	Fillet: on a shelled, revolved quarter ring, the inside edge along the revolve's start wall is refused at any radius; the matching edge on the other end wall builds
+37887	CLOSED	fix-36046	Fillet: a round between a joined block lined up with the front face and a curved notch is refused above 2.5 mm ("would take off part of the body beyond its sheet")
+37886	CLOSED	fix-37123	Shell: refuse instead of leaving a thin wall where a round hole comes back out past a rectangular one
+37885	CLOSED	fix-37878	Coil: a closed spline section that touches the rod's wall is refused for join, cut and intersect
+37884	MERGED	fix-35301	STEP import: says which free curves it left out, instead of dropping them silently
+37883	CLOSED	fix-30714	Mesh export: a body with a face of no width exports to STL and URDF
+37877	MERGED	fix-26338	Browser: filtering by kind keeps folded groups folded
+37876	MERGED	fix-37784	Config Table: rows not rebuilt since the last change are marked
+37873	CLOSED	fix-37468	Chamfer on a slanted cut through a cylinder is still about 5% too large for some seam positions, with no message
+37872	OPEN	fix-35904	Join and Intersect: a sphere on the end of a slightly tilted swept tube builds
+37869	MERGED	fix-37851	History bar: the scrollbar can be grabbed anywhere below the feature icons
+37868	MERGED	fix-37850	Pattern: skipping an instance no longer breaks a later pattern of its copies
+37866	OPEN	fix-33730-pick-order	Patch: a three-sided hole fills the same whatever order its edges are picked in
+37865	MERGED	fix-30685	Offset Face: a fillet that kept its edges keeps them after the move
+37862	MERGED	fix-sc3747-work	Join: a block standing past two rounds at a slab's corner joins
+37861	MERGED	fix-37812	Mesher: a repaired STEP part with gaps at its corners shows its faces and exports to STL
+37860	OPEN	fix-37841	Torus: a torus moved into a turned component keeps its place
+37859	CLOSED	fix-37853	Surface Offset: a bore's wall and the end face around it, or a cone and its end, come apart away from the origin
+37858	CLOSED	fix-37842	Shell: a part with a very small step at the end of a notch is refused (0.69.0 builds it)
+37857	MERGED	fix-35223	Drawings: dimension to the far side of an arc, and to the top of a dome
+37854	MERGED	fix-37811	Sketch: a dimensioned circle or arc can be dragged by its edge
+37840	MERGED	fix-37821	Shell: keep the wall beside a slanted opening, or say why it cannot
+37839	MERGED	fix-37815	Surface Trim with extend: every end of a folded sheet that can reach the other surface is extended
+37838	MERGED	fix-37607	Boolean: a slot or flat cut along an imported spline wall with two breaks a hair apart is made
+37824	CLOSED	fix-37799	Chamfer: a slanted round rim with a notch in it gets its set size
+37823	CLOSED	fix-37035	Extrude Join on faces of a large converted mesh takes minutes, and OK seems to do nothing
+37820	OPEN	fix-36883	Convert Mesh: Reconstruct rebuilds rounded, tapered blocks instead of refusing them
+37819	MERGED	fix-35873	Convert Mesh: Reconstruct builds stacked cones instead of failing
+37817	CLOSED	fix-36528	Fillet: rims rounded beside a rounded side boss leave no scrap faces
+37813	MERGED	fix-sphere-openings	STEP import: a ball with openings facing each other comes in whole, not as the small caps
+37810	MERGED	fix-37797	Sketch: a drag that can't be solved leaves a solved sketch solved
+37808	MERGED	fix-37536	Tests: a cylinder barely past a sloping face joins and meshes, and a shell off tangent builds
+37805	MERGED	fix-35940	Pasting a component no longer measures bodies that are exact copies
+37803	MERGED	fix-37785	Update Links: show the reply's warnings and count several problems
+37801	MERGED	fix-37777	macOS Open dialog: folders such as spring_1.17x0.47 can be browsed again
+37798	MERGED	fix-sheet-roll-edge	Sheet metal: a cut can take a piece out through the end of a rolled face
+37796	MERGED	fix-sheet-flat-bend-cut	Sheet metal: unfold, notch a bent end, and refold now works on a rolled bend
+37793	CLOSED	fix-16866-seam	Offset Face: a chamfered threaded hole grows where a flank passes a surface seam
+37789	MERGED	fix-36112	Surface Loft from a body's edges follows each edge exactly, keeping the corners
+37788	OPEN	fix-35589	Window: a drag survives leaving over the window's right or bottom edge and coming back
+37782	MERGED	fix-36345	OpenGL: keep the Perspective near plane further out so hidden faces don't show through
+37776	MERGED	fix-23150	Offset Face: a side of a boss with its corners on a disc's rim can be moved in
+37775	MERGED	fix-36152	Fillet: full round of a thin curved rim past rounded corners
+37774	CLOSED	fix-36153	Shell: a loft from an outline with a rounded notch to the same outline without it is refused with Bad CurveCusp at 0.8 to 2 mm on 0.68.0
+37773	CLOSED	fix-33753	Sketch Intersect returns a loft's spline section as straight chords (no spline)
+37772	MERGED	fix-36878	Parameters: adding a plain number no longer re-evaluates the whole parameter table
+37771	OPEN	fix-35976	Chamfer: the two edges at the foot of a step on a joined cylinder wall now build
+37770	CLOSED	fix-36794	Shell after a spline Image Relief takes about 20 seconds
+37769	CLOSED	fix-37663	Project to Surface past the edge: extra piece or missing tip at a very tight turn of a spline
+37768	MERGED	fix-36934	Split Body: Keep One Piece lists its pieces in designs with placed components
+37766	MERGED	fix-37732	Measure: an axis or sketch line touching a cylinder reads zero, not a small gap
+37765	OPEN	fix-37734	Section Analysis: the cut face keeps the body's colour as the camera turns
+37764	MERGED	fix-37750	Inspect Holes: list and compare every stage of a stepped bore
+37761	MERGED	fix-37727	Viewport: a tiny sketch profile keeps its blue fill inside its outline
+37760	CLOSED	fix-37611	Combine: some cuts by a coil that touches a rod's surface from inside are still refused
+37759	CLOSED	fix-37609	Chamfer: a chamfer at the foot of a wall with a dipping top is refused on main; 0.70.0 builds it right
+37758	CLOSED	fix-37636	Combine: a side that touches the tool's flat face and crosses it a little further on is refused (0.69.0 builds it)
+37757	MERGED	fix-36539	Shell: a hole that widens and breaks out through a sloped wall builds at thicker walls
+37747	MERGED	fix-37613	Delete Face: taking off one of two rounds that meet leaves a closed body that later cuts work on
+37746	CLOSED	fix-37653	Boolean: a cone that just touches a prism's flats leaves some corners uncut, with no warning
+37745	MERGED	fix-37630	Fillet: a corner setback stays on its corner when a parameter moves it
+37744	MERGED	fix-37723	Surface Extend keeps a narrow slit in the surface
+37743	MERGED	fix-37674	Fillet: say when a larger round removes a picked edge, with every section
+37742	MERGED	fix-37684	Drawings: dimension a filleted head's flat top from its side view
+37714	MERGED	fix-37409	Heal of a finely shaped edge: less time spent sorting solutions
+37707	MERGED	fix-37688	Loft: refuse a turned groove or slot whose flat wall turns round between sections
+37698	CLOSED	fix-37496	Cut: a cut moved 0.0000005 to 0.000005 mm into the body removes nothing below a twisted face (with a warning)
+37697	CLOSED	fix-37587	Fillet: a round along a boss's foot leaves a gap at a second boss standing only 0.1 mm out of its side
+37689	MERGED	fix-37602	Fillet: a round that cuts into a hole on a surface body is refused instead of removing the other faces
+37685	OPEN	fix-37600	Join, cut and intersect keep a torus when a cylinder reaches a hair past its outer edge
+37683	CLOSED	fix-37597	Offset Face: a rounded top moved down until it cuts open a side hole is refused (0.69.0 builds it)
+37676	CLOSED	fix-37305	Fillet: rounds build where a flat meets the end of an extruded arc (the NIST CTC-05 bar)
+37661	MERGED	fix-36418-split	Split Body: a cut refused at a wall of no thickness now says where it is
+37652	MERGED	fix-36082	Insert Fastener: one click on a countersunk hole's rim puts in one screw, on the hole's axis
+37650	CLOSED	fix-36909	Delete Face with Heal on a modelled thread takes about 20 seconds
+37648	MERGED	fix-36979	Surface Extrude: start at an offset or From Object, and keep the start when a feature is edited
+37643	MERGED	fix-36321	STEP import: a bent pipe with a branch at the outside of the bend keeps its torus face
+37642	MERGED	fix-37442	Rib and Web: a pattern or mirror with a buried copy now makes the other copies
+37641	MERGED	fix-37589	Extrude: a plate keeps the piece between holes that touch or cross all the way round
+37640	CLOSED	fix-37049	Patch: a round on a side can move to another edge when the 3D sketch is edited
+37639	MERGED	fix-37152	Patch: a round hole in a curved sheet can be filled tangent to the sheet
+37637	MERGED	fix-37170	Stitch: two extended and trimmed sheets no longer refuse with "Bad Gap" over a tiny leftover edge
+37638	OPEN	web-start-programs	Web app: the first picture comes sooner, as graphics programs are linked when first needed
+37631	MERGED	fix-37012	Offset Face: the end of a prism with arcs that meet at a few degrees can be moved
+37627	MERGED	fix-37497	File dialogs: when macOS cannot open one, the message says how to go on without losing work
+37625	CLOSED	fix-37304	solidcore: a variable round of a half cylinder's rim is refused with sections square to the edge; the rolling ball builds since #34847
+37624	CLOSED	fix-37287	solidcore: joining parts of a ball through solidcore-ops leaves a loop the wrong way round and one face too many
+37623	CLOSED	fix-37321	Cutting an oloid in half at its middle is refused: "an intersection was missed"
+37622	MERGED	fix-37174	Split Face: a 3D curve that stops just short of the edge no longer leaves a tiny edge
+37617	MERGED	fix-37172	Boundary Surface: G2 between cut spline sheets builds instead of being refused
+37616	CLOSED	fix-37414	Intersection Curve: two sheets that touch along nearly coincident curved edges fail with "empty parameter interval"
+37612	MERGED	fix-37150	Split Face and Surface Trim: on flat faces, a cut along a spline or ellipse is one edge, not one per span
+37606	MERGED	fix-37500	A cut across two breaks a hair apart in an imported spline wall is no longer refused
+37605	CLOSED	fix-37458	Patch: a crown on a curved opening gives a lumpy ring instead of a smooth bulge
+37603	MERGED	fix-37156	A joined offset of a flat and a spline face can be measured
+37601	MERGED	fix-37149	Thicken: a skewed stitched corner builds when thickened into the corner
+37594	CLOSED	fix-37289	Save: a design with large sketches takes much less memory to save
+37592	MERGED	fix-37357-rim	Chamfer: a cylinder and cone rim of two arcs keeps a short setback at any radius
+37591	MERGED	fix-37023	Thicken: keep every wall where three sheets meet or stand in a T
+37590	MERGED	fix-37144	An included or projected edge stays on its edge when a sheet's proportions change
+37588	MERGED	fix-37541	Surface Extend and Patch: a point near the end of an edge picks that edge, not its neighbour
+37575	MERGED	fix-37573	STEP import: an edge curve that stops short of its vertex is carried on to it, so the body meshes and exports
+37574	CLOSED	fix-37566	Boolean: a ball 0.00001 mm inside a round post's wall can lose the post in a join, without an error
+37569	MERGED	fix-37535	Surface Sweep: a path that comes back beside a sharp corner keeps its walls
+37568	MERGED	fix-37554	Draft: a drafted face that cuts into a through hole is not refused for a rounding miss
+37567	MERGED	fix-37558	Delete Face takes off all the chamfer faces of a hex bolt head at once
+37561	CLOSED	fix-35985	Move/Offset Faces: putting back a chamfer with a Chamfer corner re-solves it as mitred
+37559	CLOSED	fix-37294	Shell: a box 230 m from the origin with a wall 0.01 mm thinner than its rounds is refused, 0.69.0 hollows it
+37553	MERGED	store-cancelled-restart	Graphics settings: in the Mac App Store build, quitting after a cancelled restart no longer starts SolidCraft again
+37549	CLOSED	fix-37494	Variable fillet: a notched cylinder's rim builds wherever the cylinder's seam lies (#37494)
+37547	CLOSED	fix-37176	Fillet: four edges of a body stitched from spline sheets round at exactly 1 mm (#37176)
+37543	MERGED	fix-36706	Move/Copy: a turn about a body's centre stays on it when an earlier step moves the body
+37531	OPEN	fix-37422	Shell: refusing a wall that folds over itself can take up to 9 seconds
+37530	CLOSED	fix-37063	Shell: an imported rounded cube is refused after a minute, 0.69.0 refuses it in 8 seconds
+37525	CLOSED	fix-37515	Fillet: the foot of a low boss with a rounded top edge can't be rounded by more than the boss's height
+37522	MERGED	fix-36996	Kernel: a swept solid says where it may have closed a hair-thin slit
+37521	OPEN	fix-36737	Shell: open a round with a thick wall instead of refusing it
+37518	MERGED	fix-37510	Saving a design to a network folder now writes its STL, 3MF and STEP copies there too
+37517	MERGED	fix-37506	Open: a body with the same shape but other faces opens as rebuilt
+37508	CLOSED	fix-37431	Combine: a cut with an offset is refused when a hole in the tool leaves a wall of 0.00001 to 0.00002 mm
+37507	MERGED	fix-36482	Thicken, Stitch and Trim take a steeply crowned surface instead of saying it folds
+37505	MERGED	fix-37460	Sending an inspected axis back through timeline.redefine no longer turns the feature in a moved component
+37504	CLOSED	fix-37439	Cut, Intersect: a box a hair off a block's edge under a twisted loft removes nothing or is refused in 0.70.0; 0.69.0 builds it
+37503	OPEN	fix-37449	Chamfer and Fillet: two blends that cross over an unpicked edge are trimmed where they cross
+37501	CLOSED	fix-37479	Variable fillet: a cylinder's rim with two round notches side by side is refused on main, 0.70.0 builds it
+37499	MERGED	fix-37481	Chamfer: rims picked together on one bar come out the size asked, as they do one at a time
+37492	MERGED	fix-37302	Shell: the inner wall along the edge between two loft sides no longer comes out too thick
+37487	OPEN	fix-36570	Fillet: rounding a narrow strip and its end no longer cuts a boss on the strip loose
+37485	CLOSED	fix-37171	Patch: fill a leaning four-sided hole with G1 instead of refusing with singular equations
+37484	MERGED	fix-37281	Offset: grow a turned solid that comes to a point at both ends, such as a lemon
+37483	CLOSED	fix-37169	Chamfer or fillet on an inner edge removes a boss beside it without a warning
+37477	MERGED	fix-37445	Surfaces: an offset of a lofted sheet no longer reads as trimmed, so Edit Face and Rebuild Surface take it
+37476	CLOSED	fix-36616	Boolean cut refused ('wrong sector') when a rail loft runs along the curved side of the body it cuts
+37474	MERGED	fix-37459	Opening a design whose Combine is now refused no longer shows the used-up tool body again
+37473	CLOSED	fix-37016	Solid Sweep: a block cut into a swept ball is refused ("Edge endpoints within face domain")
+37472	CLOSED	fix-36699	Revolve cut: rounding a cylinder's edge is refused when the arc is 0.00005 mm off tangent to the top face
+37469	MERGED	fix-36698	Sketch: an arc tangent to a line at a fixed end partway along it now comes out exact
+37467	MERGED	fix-37389	Show tool at cursor no longer covers the 3D Line drawing-plane name
+37463	MERGED	fix-37399	3D sketch: Line started again from the Sketch tab keeps its drawing plane and Tab
+37462	CLOSED	fix-29312	Boolean: a stack of plates that touch, each with a slightly smaller outline, joins without a wrong face (#29312)
+37461	CLOSED	fix-31408	Fillet: the edge where a flat face runs into a round it is tangent to can be filleted (#31408)
+37456	MERGED	fix-36448	Cuts with flat walls leaning very slightly against a cylinder's axis now build
+37454	MERGED	fix-36483	A point above a turned body is no longer classified as inside it
+37453	MERGED	fix-37418	A coil with a spline section lying along a rod is no longer left out of a join or cut
+37452	CLOSED	fix-37387	Combine: joining two parts of a turned ball can give an empty shell with no warning
+37451	MERGED	fix-37406	Shell: tests for the short flat past a taper
+37448	MERGED	fix-37412	Sheet metal: a hole beside a sharply folded bend no longer cuts a slit in the bend
+37438	MERGED	fix-36547	Pattern on Path: a full turn of a closed path leaves out the copy on the original, and says so
+37436	MERGED	fix-34079	Sheet metal: edge flange profiles can taper from the bend line
+37435	OPEN	fix-36428	Fillet and chamfer: tapered, variable and chord rounds and two-size chamfers open a closed cavity they reach
+37433	MERGED	fix-36702	Loft: refuse a groove or slot whose flat wall turns round between sections
+37432	MERGED	fix-34080	Sheet metal: a flange can fill a hole's whole edge, cut free along its sides
+37429	MERGED	fix-36994	Holes: `body` now picks the body that solid.hole drills
+37428	MERGED	fix-36968	Surface Trim: keeping several regions no longer drops a corner face on a large sheet
+37427	MERGED	fix-36434	Fillet: a wide round on a low step no longer notches what stands off the step's side
+37426	CLOSED	fix-36477	Solid Sweep and move until contact: a cylinder with a rounded rim can be swept
+37421	MERGED	fix-36969	Thicken: a sheet with a cone tip on its rim now builds, away from the fold
+37407	MERGED	fix-36645	Chamfer: say when keep_edges cannot keep the edge and the chamfer cuts past it
+37405	MERGED	fix-36820	Shell keeps the rim of a split dome whichever half was picked first
+37403	MERGED	fix-36571	Draft a round boss on an ellipsoid dome
+37401	CLOSED	fix-37248	Loft: joining a second loft band onto the first is refused ("the point classification could not be inserted into the classification") since 0.56.0
+37400	CLOSED	fix-37247	Combine: cutting an octagonal body with a cone-ended wedge is refused at SMLib export ("a UV trim on [0, 1], its edge on [0.8078, 1]") since 0.65.0
+37394	MERGED	fix-37328	Convert Mesh unites a mesh's parts that pass right through each other
+37393	MERGED	fix-37240	Rib and Web: a mirrored copy of a wall along the sketch normal now grows to the same side as the wall
+37391	MERGED	fix-36877	Combine cuts extruded blocks whose curved tops touch along one edge with a tiny gap
+37390	MERGED	fix-37280	Growing a bevelled box with rounded edges refuses instead of returning a tiny leftover piece
+37388	MERGED	fix-37034	Assistant: asks before an agent replaces a design that has unsaved changes
+37382	CLOSED	fix-37198	Fillet: a failed round names the picked edge that has no room
+37381	MERGED	fix-37056	Extract to File: greyed out, with the reason, when another feature depends on the component
+37377	MERGED	fix-34581	Sheet metal: a lap tab lying on a wall is joined to it, so holes cut only what they reach
+37376	MERGED	fix-37105	Surface Sweep: a sharp path corner no longer removes walls further along the path
+37375	MERGED	fix-36945	Fillet: a box corner on a sphere's pole rounds the same whichever way it points
+37373	MERGED	fix-37064	Emboss: a sketch square to a cylinder's axis is refused instead of stacking shapes
+37372	MERGED	fix-37045	Mirror and Pattern: a copied fillet no longer rounds a different edge
+37368	MERGED	fix-36725	Edit Face: Convert to freeform moves a corner of a flat wall, whichever way its edges run
+37366	CLOSED	fix-37200	Boundary Surface: a crown over a circle of four arcs comes out smooth (#37200)
+37365	MERGED	fix-36719	Surfaces: Edit Face and Rebuild Surface keep a lofted face's u, v, and sense
+37362	MERGED	fix-37253	Join: the largest piece keeps the body's name, and it stays there when sizes change
+37361	MERGED	fix-37180	Edit Face follows an offset whose control net changed, so saved edits of one of its sides open again
+37360	MERGED	fix-36930	Use Rebuilt Body: a sketch follows a moved face after a save and reopen too
+37358	MERGED	fix-36665	Fillet: rounds of opposite edges that run into each other are refused as too large
+37357	MERGED	fix-37260	Chamfer: a small distance-and-angle chamfer beside a cone removes the right amount
+37356	MERGED	fix-36546	Naming: a saved design keeps its features when a join merges two fillet faces
+37354	MERGED	fix-37013	Opening a design: an edit made while an older design rebuilds stays in the model
+37349	MERGED	web-languages	Web app: Arabic, Hebrew, and Hindi text takes less of the download
+37341	MERGED	fix-37283	Spheres: joining two turned balls cut through their poles builds again
+37340	MERGED	plugin-sketch-notify	Plugins: a panel that follows the design hears when a sketch is opened or finished
+37337	MERGED	fix-37324	Fillet: a low boss's foot rounds after its top edge at every radius that fits
+37322	CLOSED	fix-36720	Surfaces: an edited offset face stays untrimmed, so Edit Face and Rebuild Surface work again
+37296	MERGED	fix-37293	Fillet: no picked edge is left sharp when a fillet is built in two steps
+37292	MERGED	fix-37290	STEP import: a tiny round no longer opens a solid whose file states a coarser tolerance
+37276	OPEN	fix-37224	STEP import: construction planes no longer come in as extra part bodies
+37274	MERGED	fix-37225	Edge outlines: an S-shaped spline edge now stays within the requested chord distance
+37268	MERGED	fix-37184	Update Links: a changed STEP assembly loses the placements and parts its file no longer has
+37138	CLOSED	fix-37090	Combine: Intersect and Join say when they missed a crossing instead of returning one body unchanged
+37003	MERGED	fix-34158	Convert Mesh: Reconstruct converts meshes with a narrow step instead of refusing them
+37000	MERGED	web-files-missing	Browser: the page says when its files didn't arrive, instead of loading forever
+36999	MERGED	plugin-answer-frame	Plugins: a panel shows a finished listener's answer without waiting for the mouse to move
+36978	MERGED	web-recent-saved	Browser: a design you just saved stays in Recent when you close the page
+36925	MERGED	fix-32351	Fillet: a top round whose edge falls a hair from a bore's rim no longer fails the final check
+36914	MERGED	web-saved-backup	Web app: a design you just saved is no longer offered for recovery
+36908	CLOSED	fix-6065	Sweep: a cut whose profile has an edge along the axis of a bend leaves out the wall with no area
+36907	MERGED	fix-32499	Boolean: a ball whose pole lies on a round post's wall joins on every side
+36905	MERGED	fix-32156	Boolean tests: cylinders that overlap another body by 0.00002 are cut, joined, and intersected
+36904	MERGED	fix-32209	Boolean: two cubes that overlap by a hair along an edge join far from the origin too
+36888	MERGED	fix-12030	Fillet: a round too large for a leaning slot's end is refused with the limit, not a bare failure
+36871	OPEN	fix-23244-b	Sweep: guide rails parallel to the path keep the exact walls, so a body can be joined to them
+36870	OPEN	fix-31835	Boolean: a rod that touches a thin tube a hair deep builds in more cases instead of being refused
+36868	MERGED	fix-29712	Variable fillet: a cylinder's rim with a square notch builds at 1 → 2 → 1 mm
+36867	MERGED	fix-31849	Sheet metal: a cut that just touches the bend line goes through
+36859	OPEN	fix-15509	Fillet, Chamfer: an edge that ends between two sloped end faces builds
+36858	MERGED	fix-29648	Variable fillet: a cone's top rim builds with a small radius that grows and shrinks again
+36857	CLOSED	fix-29806	Join: two edges that cross 0.00001 mm deep join after the bodies are turned
+36856	CLOSED	fix-16866-b	Offset Face: some chamfered threaded holes and rods can now be moved as a whole
+36827	MERGED	fix-19255	Boolean: tests keep a round pocket near a spline corner building
+36826	CLOSED	fix-14639	Fillet: a round at the foot of a hexagon under a narrow collar is refused with the size that fits
+36822	MERGED	fix-19104	Mirror: a sketch or feature on a mirrored piece still works after the piece merges into its source
+36819	MERGED	rib-exact-faces	Rib and Web: the wall runs to the exact face it meets, not to the display mesh
+36815	MERGED	fix-6438	Patterns: chamfered holes that stand clear are chamfered together at any turn
+36805	OPEN	fix-31446	Sketch: outlines that nearly touch are cut where their curves cross, so joined letters extrude whole
+36801	MERGED	fix-15082	Chamfer: an edge that ends beside a rounded wall builds when the chamfer passes its straight part
+36800	MERGED	fix-15403	Fillet, Chamfer: a lost edge is named by the features it came from, not by its saved id
+36798	MERGED	fix-20018	Fillet: a round past a short edge of its tangent chain builds instead of being refused
+36793	MERGED	fix-32233	Fillet: a very large round that just reaches into a hole builds instead of being refused
+36792	MERGED	fix-32254	Revolve: a narrow gap round an axis far from the origin builds instead of being refused
+36783	OPEN	fix-31840	Boolean: a small sphere and a cylinder tangent inside it intersect far from the origin
+36782	MERGED	fix-31189	Booleans: a side that leaves a shared corner at a shallow angle no longer stops a join
+36781	MERGED	fix-29672	Shell: a threaded rod whose wall uses up the whole thread gets its cavity
+36772	MERGED	fix-19551	Shell: a wall thicker than half the bridge between two in-line slots builds
+36771	MERGED	fix-29630	Boolean: a cylinder cut that grazes a flat face is made instead of refused
+36765	MERGED	fix-12979	Fillet: a tangent chain that runs on from a plate's edge into a wall's edge builds
+36764	MERGED	fix-16806-loft-corner	Sketch: a projected corner of an old loft keeps its point where the wall is no longer split
+36763	MERGED	fix-36249	Recognize Sheet Metal: a hem that follows a bend is refused with its place, not dropped without a word
+36762	MERGED	fix-36729	Fillet: round an edge and the foot of a wall beside it in one go where a hole is near
+36761	MERGED	fix-11377	Offset Face: the helical walls of a spring longer than half a turn can be moved
+36760	MERGED	fix-10736	Revolve: a half turn of an arc that ends on the axis builds instead of being refused
+36759	MERGED	fix-24206	Chamfer: a spline surface keeps the knots it was built with, so two close breaks no longer merge into one invalid knot
+36750	MERGED	fix-31935	Sheet metal: Mirror and Pattern copy an Edge Flange
+36749	MERGED	fix-36248	Hem: one that runs on through an edge flange's bend says so
+36747	MERGED	fix-32173	Combine: a boolean with an imported STEP part builds when a face boundary runs just past its edge
+36746	CLOSED	fix-19949	Fillet: a round too wide for a concave face on its chain is refused with the radius that limits it
+36745	MERGED	fix-15301	Extrude: letters traced from an SVG with a very short curve handle build
+36744	MERGED	fix-15891	Opening a design: faces and edges 0.30.1 named after a later extrude are found again where they were picked
+36743	OPEN	fix-22150-swallowed-face	Fillet: a round wider than the narrow face beside it builds on a boss's top and in a bore
+36742	MERGED	fix-14741	Shell: a second shell says which picked face or wall thickness is the problem
+36741	MERGED	fix-13480	Agent commands: a feature computed beside the window isn't built again on the window's thread
+36740	MERGED	fix-29931	Rib: an end drawn exactly on a round wall meets it across the whole thickness
+36736	MERGED	fix-36732	STEP import: a vertex 0.67 to 1 mm off its curve no longer drops the faces around it
+36731	MERGED	fix-36728	STEP import: a solid with a long, finely shaped edge curve is no longer left out
+36727	CLOSED	fix-36724	Fillet: an edge ending at a narrow wall rounds beside and across round holes
+36723	MERGED	fix-36717	Fillet: an outside edge and the inside edge close beside it round together
+36690	CLOSED	fix-31632-label	Fillet: an arc wall next to a rounded cap edge stays a cylinder, in the app and in STEP files
+36680	MERGED	fix-panels-replaced-design	Panels: the Browser, History, and plugin panels stay after many designs opened in one tab
+36597	MERGED	issue-36196	Web app: embedded licences and render catalogues are compressed, to fit a private window's cache
+36111	MERGED	fix-19756	STEP import: say how far edges lie off their faces, and what to change in the file
+36106	MERGED	issue-31336	Extrude: fill the twice-covered corners of a self-crossing outline
+36102	MERGED	planar-openings-fuel-test	KiCad solder mask: a test that running out of fuel stops the grouped openings
+36039	OPEN	learn-4j-optional-capabilities	Plugins: a plugin can ask for capabilities it can do without
+36032	OPEN	learn-4d-point-at	Plugins: a guided panel can point at a host control
+35996	OPEN	learn-4c-view-read	Plugins: a panel can read the camera and hear when the view settles
+35991	OPEN	learn-4o-deferred-folder	Plugins: a lesson pack can ask for a folder only when a lesson first needs it
+35989	OPEN	learn-4l-run-files	Plugins: an entry can ask for one file for one run, and folder approvals can be changed after install
+35987	MERGED	fix-35911-ribbon-placement	Command list: say where the ribbon actually shows each command
+35972	MERGED	touch-radius-band-cull	Bodies: the touch search skips face pairs that can't reach a cylinder's surface
+35948	MERGED	learn-4m-on-show	Plugins: a panel can fill its data when it opens
+35932	OPEN	learn-4p-command-namespaces	Plugins: a manifest may ask for a whole command namespace, shown as one line in the install review
+35913	OPEN	learn-4b-rich-text	Plugin panels: paragraphs, headings, and package pictures
+35897	OPEN	fix-35875-plugin-read-drawing	Plugins: read entries may list drawings, and drawing.inspect answers when no drawing is open
+35896	MERGED	kicad-stackup-dielectrics	KiCad import: an option takes the board's thickness and inner copper heights from the stackup's dielectric layers
+35890	MERGED	fix-35864-view-labels	Drawings: commands that act on a view accept its label as well as its id
+35881	OPEN	learn-4a-controls-wit	Plugins: compiled plugins can build and replace panels from the UI kit's controls
+35879	OPEN	learn-4n-granted	Plugins: a plugin can read which of its own permissions were approved
+35877	MERGED	fix-35803-review-entry-titles	Plugins: the install review lists entries by title and description, not by id
+35832	MERGED	fix-35804-panel-press-after-edit	Plugin panels: a press right after a feature finishes runs instead of being refused
+35818	OPEN	learn-4i-plugin-undo	Plugins: a lesson can undo the step it made itself, never the user's
+35811	OPEN	learn-4e-panel-timers	Plugins: timers that run only while a plugin's panel is open
+35809	OPEN	learn-4h-featured	Plugins: a featured list in Preferences › Plugins that installs through the usual review
+35767	MERGED	docs-plugin-menu-path	Docs: the plugin manager opens from File › Settings › Plugins…
+35761	OPEN	rfc0015-guided-panels	Plugins RFC: what a guided panel plugin still needs (RFC 0015 amendment 4)
+35755	CLOSED	fix-fold-test-after-097	Tests: the older-fold sheet test builds a format 96 file, since 0.69.0 folded its change
+35721	MERGED	mcp-port-race	MCP tests: the app-moved-port test no longer fails at random when its two ports collide
+35577	CLOSED	rfc-plugin-net-tiers	Plugins RFC: network access in every tier, with a louder approval for plugins nobody reviewed
+35530	MERGED	fix-face-names-click	Keep the face naming tests' fixtures unnamed
+35515	MERGED	fix-disclosure-render	Forms: measure undo history before starting the disclosure test preview
+35399	OPEN	web-embed-narrow	Web app: an embedded viewer on a phone starts with its side panels closed
+35398	MERGED	web-open-import	Web app: a link to a STEP or IGES file opens it through import
+35389	MERGED	fix-33498-refold-renumber	Sheet metal: projected notch edges survive refolding and width changes
+35357	MERGED	step-import-missing-faces	STEP import: a ring whose seam sits half way round its spline surface gets its right volume
+34779	OPEN	fix-31608	Check Drawing: the findings are listed in a report window
+34280	MERGED	fix-30969	Loft: a loft whose straight wall would pass through itself between sections is refused, with a message saying so
+34227	MERGED	fix-34081-sheet-unsuppress	Sheet metal: unsuppressing an extrude that a later cut would lose is refused
+34210	MERGED	fix-33727-brep-sweeps	Sweep: refuse a profile that crosses itself, and keep the volume of a face rotated through a negative angle
+34208	MERGED	feat-28674-step-corner-blend	Fillet and Chamfer: build the step where selected edges run on with different sections
+34153	MERGED	fix-34135-far-chamfer-shell	Shell: a test for the narrow inner chamfer on a large cylinder far from the origin, which main now builds
+34143	OPEN	shell-fold-trim-pr	Shell: some inward walls slightly over a spline tip's radius build, instead of 'does not fit'
+34035	MERGED	fix-33868-emboss-across-axis	Emboss: an emboss that changes nothing warns, and a sketch plane across a cylinder's axis says so
+33994	CLOSED	fix-29740	Chamfer: a distance-and-angle chamfer goes all round a slanted pocket mouth with rounded corners
+33954	MERGED	midsurface-24333	Midsurface: distant blend faces no longer leave every wall pair for review
+33872	CLOSED	fix-32821-clippy	Mesh-free face profile: merge main and fix the SolidCore clippy check (for #32821)
+33861	MERGED	fix-33240-shell-round-collapse	Shell: a round whose support vanishes at the wall thickness keeps its exact offset instead of refusing
+33855	MERGED	ship-shell-thread-8509	Shell: a refusal says when the wall size wasn't the reason, instead of claiming a largest wall
+33787	MERGED	draft-text-7794	Draft: the side walls of a spline or conic outline, such as a letter, can be drafted where they meet
+33701	OPEN	fix-29649-variable-rims	Fillet: a variable round follows the closed rim of a sphere cut flat (#29649)
+33695	MERGED	fix-component-pattern-failures	Component patterns: one that fails no longer stops the others from updating
+33666	OPEN	plugin-ribbon-tab	Plugins: a plugin can put its commands on one ribbon tab of its own
+33583	MERGED	sketch-exact-sections	Sketch: Intersect and cylinder curves follow the exact faces, not the triangles
+33581	MERGED	offset-doc-refs	Offset docs: the coaxial cylinder paragraphs name code and tests, not issue numbers
+33576	MERGED	fix-33201-extrude-one-body	Extrude, Revolve, and Sweep: touching "one_body" keeps a new feature's separate profiles in one body
+33477	CLOSED	fix-29892	Boolean: two stacked tori that overlap by 0.00002 mm join and intersect again
+33439	MERGED	fix-32985	Boolean: a cut whose shared line lies a hair off a split face finds every intersection (#32985)
+33402	MERGED	kicad-solder-mask	KiCad import: an option brings in the solder mask as layers, open at pads and bare vias
+33401	MERGED	kicad-exact-components	KiCad import: an option brings STEP component models in as exact solids, not meshes
+33328	MERGED	mesh-thread-volumes	Thread: modelled threads, open holes and unified threads read exact faces, not the mesh
+33226	MERGED	fix-32362-sweep-round-centre	Sweep: build profiles that touch the centre of a rounded path
+33157	MERGED	mesh-body-edges	Resolve body edge names from exact topology
+33151	MERGED	mesh-resolve-edges	Fillet and Chamfer: re-find selected edges on their exact curves
+33079	OPEN	mesh-lineage	Opening designs: name legacy pieces from their exact faces
+33075	MERGED	mesh-offset-backend	Offset: assign face names from exact surfaces
+33071	MERGED	mesh-joint-origin	Choose round joint origin ends from exact geometry
+33070	OPEN	mesh-edge-joint	Joints: place edge origins on exact curves and corners
+33069	CLOSED	mesh-joint-faces	Joints: named cylindrical faces and their rim neighbours use exact geometry
+33068	MERGED	fix-31632	Fillet: a round's end keeps the neighbouring arc wall a cylinder
+33058	MERGED	mesh-min-radius	Minimum Radius: stop estimating radii from display meshes for B-rep faces
+33057	MERGED	mesh-surface-cut	Use B-rep geometry to decide single-face surface trims
+33048	MERGED	mesh-shell-groups	Kernel: decide whether bodies meet from exact geometry
+33043	MERGED	mesh-plastic-eval	Lip and Groove: recognise shallow rims from exact face boundaries
+33042	MERGED	mesh-helix-sweep	Kernel: recognise that production helix sweeps already use exact geometry
+33041	CLOSED	mesh-faces-near	Holes and extrusions: choose nearby faces from exact geometry
+33040	MERGED	mesh-unrecorded-touches	Bodies: recognise unrecorded contact from exact faces
+33027	MERGED	mesh-face-plane	Sketch: find an attached flat face from its exact geometry
+33024	CLOSED	mesh-rib-tool	Rib and Web: choose direction and extent from exact body geometry
+33023	MERGED	mesh-tapped-wall	Hole threads: find tapped walls from exact geometry
+33021	MERGED	mesh-hole-reference	Hole: reference edges follow exact geometry at every display quality
+33020	MERGED	mesh-cam-profile	Cam joints: choose profiles and follower sides from exact geometry
+32989	CLOSED	fix-32985	Boolean: a cut whose shared line lies a hair off a split face finds every intersection (#32985)
+32980	MERGED	fix-22150	Fillet: a round past a narrow shoulder builds when holes were drilled there first
+32978	MERGED	kicad-via-barrel	KiCad import: modelled copper includes each via's plated barrel
+32948	MERGED	web-smoke-fail-fast	Web smoke test: stop at once with the reason when the app fails to start
+32943	MERGED	mesh-lip-face-at	Lip: pick the face from exact geometry
+32942	MERGED	mesh-thread-end	Thread: ends follow the exact cylindrical face
+32590	MERGED	library-generators	Parts Library: installing a library makes its part generators available to Insert From Ordering Code
+32365	MERGED	step-cubic-extrusion	STEP import: add a safety guard for cubic extrusion circle recognition
+32286	OPEN	managed-config-doc	Managed deployments: one configuration document at a URL sets up every computer the same
+32285	OPEN	managed-plugins	Managed deployments: the configuration document can install a list of plugins at set versions
+32284	OPEN	managed-view-navigator	Managed deployments: the configuration document can set a custom view navigator from a URL
+32282	MERGED	update-max-version	Managed updates: an organisation can hold every computer at an approved version
+32277	MERGED	policy-recommended	Apply Recommended managed preferences as changeable defaults
+31964	OPEN	ribbon-group-tab-31941	Plugins: a ribbon group can name the Design tab it goes in
+30970	OPEN	parts-library-find	Parts Library: find and install community parts libraries from the panel
+30658	MERGED	reopen-11196	Opening a design: an old round-wall rim beside a qualified pocket floor is found again
+30657	MERGED	reopen-10803	Opening a design: a centre, axis or plane on an old half-cylinder edge name finds the whole edge
+30654	MERGED	reopen-10868	Opening a design: a sketch on a sheet face saved under the old panel name finds its face
+30652	MERGED	reopen-9267	Opening a design: an edge on a round wall once split into pieces is found on the whole wall
+30651	MERGED	reopen-9596	Opening a design: a mirrored chamfer edge saved in the old spelling is found again
+30649	MERGED	reopen-8966	Opening a design: a projected edge between two faces that meet twice is found by its saved point
+30648	MERGED	reopen-7595	Opening a design: an old numbered cap edge is found by its saved pick, not its number
+30644	MERGED	reopen-5553	Opening a design: an axis on a shelled cylinder's old half name finds its wall
+30643	MERGED	reopen-4361	Opening a design: a tangent plane follows its wall after a join merged it into the same cylinder
+30642	MERGED	reopen-9350	STEP import: a spline with an extra unused end control point is read exactly instead of dropped
+30641	MERGED	fix-30529	Loft: two sections of a spline and a line each pair up by their pieces, whatever the spline's knot span
+30638	MERGED	iges-open-12194	IGES import: faces that write a shared edge with different parameters sew into one solid
+30637	MERGED	fix-30532	Sew: faces further apart than the requested tolerance are no longer sewn shut
+30636	MERGED	fix-30536	STEP import: a cylinder with a cross hole that solidcore wrote reads back, its trims rebuilt from the kernel's own pcurves
+30635	MERGED	reopen-12749	Opening a design: recover projected arcs of a revolve's rim saved under old half names
+30633	MERGED	text-sharp-corners	Text: a letter curve tighter than the kernel allows gets a sharp corner, so letters like A, H and U extrude
+30631	MERGED	fix-30531	Kernel: the nearest point on a cylinder's seam is the near one, not the one opposite
+30628	MERGED	fix-30535	Revolve: a whole turn of a circle about an axis square to its plane is refused, instead of returning an empty body
+30627	MERGED	reopen-11645	Opening a design: a projected circle keeps its saved arcs when only its seam moved
+30626	MERGED	fix-30554	Open: a design passed on the command line that is refused keeps its warning on screen after the splash
+30625	MERGED	reopen-11588	Opening a design: recover a round wall's old half name inside a chamfer's edge
+30624	MERGED	fix-30472	Render: in a CLI script, render.preflight and render.start say they need an image host and where they work, instead of 'invalid parameters'
+30622	MERGED	fix-30572	Tests: Move/Copy Point to Point with a component's origin picked as From
+30621	MERGED	fix-30564	Save: a design with only sketches saves without the 'no evaluated bodies to cache' warning
+30619	MERGED	fix-29803	3D sketches: the midpoint constraint works on 3D lines and points, and between 3D and 2D sketch entities
+30618	MERGED	retest-b60	Tests: split a face with a sketched line or a surface
+30617	MERGED	fix-30198	Plugins: a face or edge point from a plug-in on a linked, moved part is taken in the design's axes, as from a script
+30616	OPEN	fix-22706	Plugins: model.mesh hands over a large body in pages instead of refusing it
+30614	MERGED	fix-29792	Sketch: a 3D point picked for a constraint gets the selection circle, and constraints on 3D lines and points show a marker you can click and delete
+30609	MERGED	retest-b59	Tests: extrude a corner bounded by a conic, and refill a hex pocket beside a side hole
+30604	OPEN	fix-28814	Sketch: trimming a dimensioned ellipse keeps its size and attachments, as an elliptical arc
+30603	MERGED	retest-b56	Tests: two stacked rectangles revolve with one step face
+30602	MERGED	revolve-centerline-11664	Revolve: a centreline picked as the axis closes the profile it bounds
+30595	MERGED	retest-b53	Tests: a surface from a line extrudes to a solid, and the flange and hinge samples split and chamfer
+30592	MERGED	retest-b51	Tests: cylinders join the cut ends of a half torus without hanging
+30591	MERGED	retest-b52	Tests: 11 mm chamfers on the inside corners of a shelled box
+30589	MERGED	retest-b50	Tests: the band between an ellipse and its offset keeps whole walls and takes a chamfer
+30586	MERGED	retest-b49	Tests: a downward cut from the top face of a cylinder with a rounded rim
+30584	CLOSED	fillet-tangent-end-9451	Fillet: end at a corner where a line turns just off tangent into an arc
+30581	OPEN	top-cap-9050	Sketches: an older sketch on an extrusion's top face inside a part reopens
+30580	MERGED	retest-b47	Tests: shell two cylinders joined by a short Loft
+30579	MERGED	fix-26060	Loft: a single-rail loft through two equal sections and a smaller one no longer pinches between the equal ones
+30578	MERGED	retest-b46	Tests: Offset Face beside a tangent round body, and two rounded edges on a block
+30574	MERGED	thread-flat-7596	Thread: on a flat face, the message points to Hole with a thread
+30573	MERGED	retest-b43	Tests: a sketch on a revolved tube's end, and a wider shallow hole over an existing hole
+30571	MERGED	retest-b41	Tests: an M8 thread on a screw's shaft stops at the head
+30570	MERGED	loft-apex-7707	Loft: a click on a face no longer picks the hidden sketch origin as an apex
+30566	MERGED	retest-b40	Tests: a boss follows its face through a parameter change, and a pipe goes round a closed gasket outline
+30565	MERGED	retest-b39	Tests: a sketch attaches to the flat walls of a sweep that turns a corner
+30563	MERGED	thread-ref-6810	Thread: a thread keeps its face after the shaft's diameter is edited
+30561	MERGED	retest-b36	Tests: a cylinder's rim rounds after a boss is added on its top
+30560	MERGED	retest-b35	Tests: a cylinder set to Cut through a sphere leaves a hemisphere
+30559	MERGED	retest-b34	Tests: a cut from a sketch on a cube's face, and a pattern of a parameter-length extrusion
+30557	MERGED	retest-b33	Tests: a closed sketch mirrors about an origin axis
+30553	MERGED	retest-b31	Tests: Mirror takes a Revolve with its pattern, and a hole with its earlier mirror
+30552	MERGED	retest-b30	Tests: a fillet in an offset sketch outline, and a chamfer after a modelled thread
+30551	MERGED	hemisphere-shell-5848	Tests: a revolved ball shells into a hollow sphere, and hemispheres shell open at either face
+30548	MERGED	extrude-hang-2495	Cut: a pattern of hundreds of separate pockets cuts in one step, a third faster
+30547	MERGED	retest-b29	Tests: a pipe follows a sketched line on a moved and turned sketch plane
+30545	MERGED	retest-b28	Tests: a 45° draft on the outside wall of a hollow rectangular section builds
+30544	MERGED	fillet-riser-overlap	Fillet: equal rounds on both edges of a step with a narrow riser build where one round alone doesn't fit its tread
+30543	MERGED	fillet-ref-5228	Timeline: rolling back and forward keeps a fillet on an old numbered shell-wall edge
+30541	MERGED	fix-29820	3D sketches: moving a constrained 3D line moves it as far as its constraints allow, instead of failing
+30540	MERGED	retest-b27	Tests: a thicker shell can be applied after deleting a thin one on a triangular prism
+30539	MERGED	retest-b26	Tests: a flange picked on a notch edge is built on that edge, not the plate's outer edge
+30538	MERGED	retest-b25	Tests: sketch Extend reaches the next curve again, and works from a joined corner
+30524	MERGED	retest-b24	Tests: mirroring a feature together with its own mirror makes all four copies
+30523	MERGED	sketch-fillet-circle-4336	Sketch: fillet a circle with a line; the circle becomes an arc on the side you picked
+30522	CLOSED	fix-30056	SpaceMouse: after calibration each axis moves the view the way the calibration says, instead of RX and RZ swapping
+30521	MERGED	revolve-shell-4567	Tests: shelling a bottle revolved from a spline opens its flat cap and keeps the wall
+30518	MERGED	fix-29557b	Loft: a spline can be the centreline, as lines and arcs already can
+30517	MERGED	retest-b23	Tests: a modelled thread in one hole leaves the next hole round and ready for its own thread
+30515	MERGED	retest-b22	Tests: two holes in a plate take modelled threads one after the other
+30514	MERGED	retest-b21	Tests: a modelled thread on a shaft leaves the rounded head as curved faces
+30513	MERGED	fillet-fit-3982	Fillet: a refusal blocked by a small corner round says the largest radius the geometry allows
+30509	MERGED	fix-30172	STEP: a part number and revision survive our own export and import, and placeholders like UNKNOWN are not taken as part numbers
+30507	OPEN	open-with-converter	Plugins: a plugin can run a program installed on the computer, once the user approves it
+30505	MERGED	multi-face-extrude-3703	Extrude: regression tests for joining several non-coplanar faces (#3703)
+30504	MERGED	retest-b19	Tests: an automatic modelled thread on a 7 mm shaft picks M7
+30503	MERGED	retest-b18	Tests: a 2 mm shell opens the bottom of a box with rounded top edges
+30502	OPEN	fix-26406	Plugins: an exporter plugin can write a sheet metal flat pattern DXF and a STEP without changing the design
+30498	MERGED	retest-b17	Tests: a plane tangent to the side of an extruded circle is made
+30497	MERGED	fix-19979b	Plugins docs: a dialog can start from data the plugin saved in an earlier run
+30496	MERGED	fix-27001	Plugins: a panel's toolbar button can be greyed out until the panel's data says it applies
+30495	MERGED	g2-fillet-3342	Fillet: a refused G2 fillet next to an earlier G2 fillet names the geometric limit on its radius
+30492	MERGED	retest-b16	Tests: a 16-copy circular pattern of grip flutes finishes with the right volume
+30491	MERGED	fix-29077	Plugins: a plugin's entry dialog has Restore defaults, as importer dialogs do
+30488	OPEN	fix-29080	Plugins: a number field in a plugin's entry dialog can be a slider
+30486	MERGED	fix-27920	Plugins: a running plugin can read how much of its fuel, host calls and time it has used
+30485	MERGED	cone-sheet-2963	Boolean: a face with nothing solid on either side is removed from the result instead of left as a sheet
+30484	MERGED	retest-b15	Tests: a fillet on an offset sketch's corner rounds it, and three M5 tapped holes keep their bores when threaded
+30483	MERGED	redefine-ref-3180	Fillet: redefining with edge picks just off the body keeps them, instead of saying the edges no longer exist
+30481	MERGED	sample-thumb-warn	Start page: a sample whose picture is the wrong size says why in the log, and its test names the sample
+30478	MERGED	retest-b14	Tests: shelling a box with two opposite faces removed leaves a tube of the right volume
+30476	MERGED	retest-b13	Tests: Offset Face and Press Pull resize a spherical pocket for clearance
+30471	MERGED	sheet-attach-2399	Opening an old sheet metal design reattaches a sketch on a flange panel's verified face instead of reporting it lost
+30469	MERGED	retest-b11	Tests: a pill sketch revolves to a capsule, and the grill sample survives suppressing its fillet after an extrusion
+30468	MERGED	fix-22914b	macOS: a file dialog that cannot open saves your design to recovery and says so, instead of closing the app
+30467	MERGED	fix-23508b	Sketch: say that equation curves read degrees, the cause of an older involute script giving three profiles
+30465	MERGED	retest-b10	Tests: extruding three faces of a box inward with Join leaves the box unchanged
+30462	OPEN	fix-23590b	Plugins: a dialog's Preview can place parts from the plugin's approved read folders
+30461	MERGED	fix-23886b	Screw sweep: a disc swept square to the axis gets a valid wall, its seam moved off the flat corner
+30459	MERGED	reference-lost-2268	Surface Offset: an old numbered piece of a Cylinder's side is found again as its whole wall
+30456	MERGED	retest-b9	Tests: sketches start anywhere on a raised ring's top after a boss is added to it
+30455	MERGED	retest-b8	Tests: a 1 mm fillet around an outline with small and large corner arcs gives the hand-worked volume
+30454	MERGED	projection-lost-2081	Opening a design keeps a sketch's projection of a face that a Move left unchanged, instead of reporting it lost
+30450	MERGED	retest-b7	Tests: a plane hinged on a model edge splits a box and follows a height edit
+30447	MERGED	dxf-drawing-import	DXF: test elliptical arcs, text and tiny lines inside blocks, and say what Drawing Bounds counts
+30446	MERGED	step-import-memory	STEP import: copies of one part share its geometry until it is read, instead of each loading a full copy
+30445	MERGED	retest-b6	Tests: Shell after an extrusion with a negative taper gives the hand-worked volume
+30444	MERGED	fix-24814	Shell: a piece the shell leaves standing on its own becomes its own body, as a cut's pieces do
+30440	OPEN	open-zip	Open a .zip directly: SolidCraft opens the supported file inside, with a picker when there are several
+30439	MERGED	projected-face-rebuild	Opening an old design keeps a sketch's automatic face projection instead of reporting it lost
+30438	MERGED	fix-25713b	Draft: a wall chain with an S-bend of two tangent rounds drafts instead of being refused
+30425	MERGED	retest-b5	Tests: a rectangular pattern of a joined boss and its chamfer chamfers every copy, in either pick order
+30423	MERGED	fix-29970	Fillet: a round on a cone's rim can end on the rim of a bore
+30422	MERGED	retest-b4	Tests: joining a tube and a quarter of it that share both cylindrical walls gives one exact solid
+30419	MERGED	retest-b3	Tests: a coil intersected and cut from the same cylinder splits it exactly
+30407	CLOSED	offset-bound	Offset Face: moving a cylinder's top beside a boss that overhangs the rim by a hair builds instead of being refused
+30406	MERGED	retest-corpus	Tests: a closed shell of a block with touching pads of different heights keeps both pads solid
+30405	MERGED	fix-25632c	Combine: a spline tool whose rim lies in the box's face cuts to a closed solid
+30393	MERGED	fix-30012	Boolean: a boss overhanging a block's edge by a hair joins instead of being refused
+30390	MERGED	retest-old	Tests: a half-overlapping revolved cut, a hole through a shelled rim and a rounded floor pull keep their volumes
+30338	OPEN	torus-notch-seam	Boolean: a notch beside a half torus's seam keeps its trim on one side of the seam
+30336	MERGED	fix-30038	Split Body: a plane just below a small block's top face cuts it into two bodies
+30287	MERGED	fix-29635	STEP import: a solid whose trim crosses its seam a hair after its edge's start imports again
+30274	CLOSED	fix-30054	Revolve: a circle turned 359.995° to 359.9999° builds, keeping its narrow slit
+30213	MERGED	boolean-near-cylinders	Tests: joining almost-overlapping cylinders builds
+30162	MERGED	blend-judge-no-thread	solidcore: a blend's finish judge the system gives no thread is a judge that cannot say
+30159	MERGED	shell-spline-wall	Tests: a cut along a sketch spline keeps one wall, and Shell builds it
+30138	MERGED	step-torus-seam	Tests: a trimmed torus sector across its seam imports as a closed solid
+30120	MERGED	fix-29923	STEP import: a small surface of revolution far from the origin reads back
+30091	MERGED	vanes-nested-copy	Symmetric Thicken: skin names on nested copies survive reopening
+30089	MERGED	update-links-asked-design	Update Links: a network question answers only for the design it was asked for
+30088	OPEN	rfc0028-prototype	Plugins: open a plugin's file types from the file manager (RFC 0028 prototype)
+30087	MERGED	solidcore-edgeuse-loopless-refused	solidcore: an edge use outside a loop has no convex sector and is refused, not called convex
+30082	MERGED	navigator-simplify	Custom view navigator: thin a body of more than 10,000 triangles to fit instead of refusing it
+30048	MERGED	step-rational-patch-drop	STEP import: faces that run a little past their spline patch are kept
+30011	MERGED	vanes-current-skin-names	Tests: the twisted-vanes join test uses today's symmetric Thicken face names, so it reaches the join again
+30002	MERGED	launch-open-plugin-files	Open: a file named at launch goes to the importer plugin that claims it, with --read-only too
+29991	MERGED	app-geometry-det	Checks: the app-geometry check sees the kernel's det_ maths methods again, so main's 25 stale warnings go
+29968	MERGED	drawing-rename-dims	Drawings: renaming a body keeps its dimensions
+29788	MERGED	pcurve-knot-multiplicity	Import: keep solids whose splines repeat a knot too often
+29783	CLOSED	generator-maths	Generators: scripts can use deterministic trigonometry and powers
+29782	OPEN	rfc0028-plugin-file-types	Docs: RFC 0028 proposal for opening plugin file types from the file manager and the command line
+29750	OPEN	rfc0017-navigators	Docs: RFC 0017 proposal for sharing view navigators in plugins and on the Workshop
+29748	MERGED	sheet-junction-relief	Sheet metal: a relief at the junction of two flange segments
+29747	MERGED	loft-keep-near-straight-vertices	Loft: a section vertex where the lines turn by less than half a degree stays a vertex (#29313)
+29744	OPEN	rfc0002-plugin-locales	Docs: RFC 0002 proposal for translating plugin names, labels and forms into the app's language
+29729	MERGED	fix-29727	Shell: a closed shell that comes out with no cavity is refused, not returned unchanged (#29727)
+29714	MERGED	fix-29713	Fillet and chamfer: a rim blend beside a notch touching the hollow keeps the hollow (#29713)
+29666	OPEN	rfc0015-play	Docs: RFC 0015 proposal for plugin characters that ride the pointer, hide in the model and turn the view while you're away
+29663	OPEN	rfc0002-plugin-features	Docs: RFC 0002 proposal for plugin features stored as two versions of the same design, editable and plain
+29483	MERGED	import-progress-card	Opening a file with a plugin: show the plugin's own step, its progress and the time so far
+29471	MERGED	plugin-install-not-a-package	Install plugin: a large file that isn't a plugin package says so, instead of "file too large"
+29451	MERGED	known-failing-vanes-shell	Known failing tests: the twisted-vanes join now fails at its Shell, not at the join
+29439	MERGED	docs-plugin-slot-labels	Docs: how a plugin gives its ribbon buttons and menu items readable labels
+29378	MERGED	home-recent-no-import	Home: recent STEP files too big for the memory are no longer imported for their cards
+29377	MERGED	chamfer-dead-names	Chamfer: a chamfer whose stored edge names no longer resolve fails quickly again
+28946	MERGED	step-revolution-halves	STEP import: a spline revolution's trim box uses the knot domain of the profile it keeps
+28825	MERGED	fix-28675	Save: a plain-JSON save of a design with images is refused before it starts
+28772	MERGED	vanes-reopen-migration-m	Thicken: designs saved before the skin rename reopen with their skin picks
+28640	CLOSED	network-prompt-design	Network files: a pending network question answers only for the design it was asked about
+28523	MERGED	gen-script-wall-backstop	Generators: a busy machine no longer refuses valid ordering codes (operation limit decides; wall time is a 5 s backstop)
+28437	MERGED	api-burn/sc-13721	solidcore: a full cylinder wall given a coaxial cylinder of another radius is built, not refused
+28433	CLOSED	solidcore-retire-knife-edge-rounds	solidcore: knife edges always round, while a sheet's edge or a closed face's seam stays a degenerate corner
+28430	MERGED	api-burn/sc-21890	solidcore: a ray that hits at its own start is one error, with its distance, for shells and B-reps
+28363	MERGED	update-links-row-bg	Browser: Update Links from a row's menu runs in the background, like the toolbar
+27936	MERGED	total-length-24645	Rectangular Pattern: set the count and the total length the instances occupy
+27935	MERGED	fix-27573	Patterns: a patterned chamfer or fillet skips copies whose edges don't match, instead of beveling nearby edges
+27914	MERGED	serde-json-1.0.157	Dependencies: serde_json 1.0.157, for two new security advisories
+27798	OPEN	rfc0015-overlays	Docs: RFC 0015 proposal for plugin overlays that draw over the view, see the pointer and take one click
+27670	MERGED	fix-27365	Sheet metal: a corner relief between two flanges follows their bend offset
+27652	MERGED	fix-27309	Loft: three or four guide rails accept sections drawn with different lines and arcs
+27472	MERGED	belt-memory	Undo history: unchanged sketches share their points and curves, so large sketches no longer use memory per command
+27408	MERGED	fix-27113	Combine: a rounded cut's corner patches keep their own face names, so designs saved in 0.55 reopen
+27314	MERGED	config-table-memory	Configurations: config.row can reply with just the row, so scripts building large tables no longer run out of memory
+27034	OPEN	plugin-dialog-locale	Plugins: a dialog hook is told the app's language
+27033	MERGED	import-dialog-tooltip	Tooltips: long help opens above its field instead of covering the dialog's buttons
+27032	MERGED	linked-update-here	Browser: a changed linked component offers Update Links on its row
+27031	MERGED	linked-face-split	Linked parts: sketches and joints stay on the picked piece when Update Links splits their face
+27030	MERGED	fix-24636	Join: a test keeps the rod joined under its ring building at 30°
+27029	CLOSED	fix-25484	Join: bodies that touch only along an edge or at a point skip the face intersections
+26713	MERGED	fix-endplate-texture	Tests: the end-plate sketch test no longer panics on its unused font texture update
+26706	MERGED	fix-26442	Text: letters whose curve handles collapse onto a point extrude without failing the solid check (#26442)
+26699	MERGED	fix-16624-half2	Fillet: the blend intersection asks for first derivatives only, about 18% faster on the #16624 design
+26697	MERGED	fix-24466	Combine: joining a one-side thickened twisted strip and its quarter-turn copy gives one valid body (#24466)
+26696	MERGED	fix-23316	Sketch: a test proves a hidden Origin plane can be picked in the Browser as a new sketch's plane (#23316)
+26695	CLOSED	fix-25073	Graphics: a test that the Windows window and safe mode share the bundled shader compiler check (#25073)
+26694	MERGED	fix-25281	Graphics: a refused window setup skips drawing instead of ending the app, now covered by a test (#25281)
+26693	MERGED	fix-23722	Sketch: a test keeps typed sizes going into the first field of a new line, rectangle, circle or arc
+26681	MERGED	fix-23311	Chat: wait for disconnected background processes to stop before quitting (#23311)
+26673	MERGED	fix-23180	Convert Mesh: a closed mesh past the fitting budget becomes a faceted solid instead of being refused (#23180)
+26335	MERGED	fix-23240	Tests: a Mirror on a parameter-driven extrusion's end face follows it after reopening (#23240)
+26294	MERGED	fix-22697	Tests: Sketch Offset accepts circles and slot caps (#22697)
