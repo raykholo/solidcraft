@@ -1402,4 +1402,24 @@ mod tests {
         let beside = boolean(cone, block, BooleanOp::Union).unwrap().unwrap();
         assert_eq!(lines(&beside), [None, None]);
     }
+
+    /// A flat far out on a cone, where the faces meet at very different angles along the edge: the reach
+    /// of the chamfer is over the whole part, so no point is out of it. It has its own lines all the same, and
+    /// they cut one face.
+    #[test]
+    fn a_chamfer_with_no_point_out_of_its_reach_is_planned_by_its_lines() {
+        let cone = crate::body::make_cone([0.0; 3], 11.555_702_1, 9.622_625_72, 14.155_233_3);
+        let part = cut(
+            &cone.unwrap(),
+            &make_box([-99.0, -99.0, -9.0], [198.0, 89.836_4, 40.0]).unwrap(),
+        );
+        let faces = face_count(&part);
+        let edges = [edge_at(&part, [5.306_489_174, -9.163_6, 7.077_616_65])];
+        let planned = plan(&part, two_distances(&edges, [2.058_938_22, 2.523_695_16]));
+        let planned = planned.unwrap().unwrap();
+        assert!(planned.watch.far.is_empty() && planned.lines.is_some());
+        let made = cut_by_its_lines(&part, &planned, Contract::Closed).unwrap();
+        assert_eq!(made.map(|faces| faces.len()), Some(1));
+        assert_eq!(face_count(&part), faces + 1);
+    }
 }

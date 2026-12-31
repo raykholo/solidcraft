@@ -51354,7 +51354,9 @@ fn an_equal_chamfer_beside_a_narrow_leaning_flat_has_its_distance() {
 
 /// Flats on cones where both edges in one command, or one of the two, came out too large with nothing said
 /// (tangency-labs/solidcraft#42377): 90.0129, 4.5954, 74.8314, 6.7476 and 23.1827 mm3 off for both, and on the
-/// second 2.2977 for the edge at -X. The distances are along the round side and along the flat.
+/// second 2.2977 for the edge at -X. The last two are deep chamfers, where the reach is over the whole part: on
+/// "deep" the edge at +X was refused and both came out 5.3714 mm3 short, on "deep, far out" all three were
+/// refused. The distances are along the round side and along the flat.
 ///
 /// The volumes are by the integral at [`NARROW_FLATS`] with the cone's normal of [`FLATTED_CONES`]. With
 /// `k = (top - radius) / height`, the contact `Q` at the angle `t` is at the height
@@ -51362,8 +51364,8 @@ fn an_equal_chamfer_beside_a_narrow_leaning_flat_has_its_distance() {
 /// the height agree with 18 or more to 1e-10 mm3 (on the second, 16 with 32), and the same steps give the
 /// volumes of the first of [`NARROW_FLATS`] and of [`BOTH_EDGES`] to the last digit given there. Both edges take
 /// off twice what one does, by symmetry: at the top, where the flat is narrowest, the contacts on it are 1.39,
-/// 0.254, 2.09, 1.28 and 2.38 from its middle.
-const LEANING_ON_CONES: [NarrowFlat; 5] = [
+/// 0.254, 2.09, 1.28, 2.38, 1.18 and 0.86 from its middle.
+const LEANING_ON_CONES: [NarrowFlat; 7] = [
     NarrowFlat {
         name: "cone, wide",
         radius: 7.898_063_03,
@@ -51419,6 +51421,28 @@ const LEANING_ON_CONES: [NarrowFlat; 5] = [
         whole: 783.486_132_7,
         taken: 11.397_131_4,
     },
+    NarrowFlat {
+        name: "cone, deep",
+        radius: 11.393_762_7,
+        top: 5.813_568_94,
+        height: 27.557_13,
+        flat: 4.698_236_72,
+        lean: 0.000_405_348_869,
+        sizes: [1.746_981_86, 2.551_954_58],
+        whole: 5_420.268_799_2,
+        taken: 55.215_255_7,
+    },
+    NarrowFlat {
+        name: "cone, deep, far out",
+        radius: 11.555_702_1,
+        top: 9.622_625_72,
+        height: 14.155_233_3,
+        flat: 9.163_622_5,
+        lean: -0.000_349_862_543,
+        sizes: [2.058_938_22, 2.523_695_16],
+        whole: 4_845.728_045_5,
+        taken: 23.235_960_1,
+    },
 ];
 
 /// The `i`-th of [`LEANING_ON_CONES`]: the edge at +X, that at -X, and both in one command.
@@ -51436,10 +51460,14 @@ fn chamfers_by_a_wide_flat_on_a_cone_have_their_distances_alone_and_together() {
     check_leaning_on_cone(0);
 }
 
-/// Also as one distance, both edges at once.
 #[test]
 fn chamfers_by_a_flat_narrow_at_the_top_have_their_distances_alone_and_together() {
     check_leaning_on_cone(1);
+}
+
+/// The same shaft with one distance, both edges at once.
+#[test]
+fn chamfers_by_a_flat_narrow_at_the_top_have_one_distance_on_both_edges() {
     let part = &LEANING_ON_CONES[1];
     let (body, edges) = part.part(-1.0);
     let [size, _] = part.sizes;
@@ -51462,6 +51490,16 @@ fn chamfers_by_a_flat_leaning_back_on_a_cone_have_their_distances_alone_and_toge
 #[test]
 fn chamfers_by_a_flat_on_a_short_cone_have_their_distances_alone_and_together() {
     check_leaning_on_cone(4);
+}
+
+#[test]
+fn chamfers_by_a_deep_flat_on_a_cone_have_their_distances_alone_and_together() {
+    check_leaning_on_cone(5);
+}
+
+#[test]
+fn chamfers_by_a_deep_flat_far_out_on_a_cone_have_their_distances_alone_and_together() {
+    check_leaning_on_cone(6);
 }
 
 /// Both edges of the flat of the fourth of [`LEANING_ON_CONES`] together with an edge far from them: one of a post
