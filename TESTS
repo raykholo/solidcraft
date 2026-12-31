@@ -1,0 +1,7 @@
+solidcraft-engine tube_under_a_fillet
+solidcraft-engine thin_wall_fillet_saved
+solidcore-blend carried_face
+solidcore-ops ends_in_a_thin_wedge
+solidcore-ops 41569
+solidcore-ops slot_25_mm
+solidcraft-kernel-solidcore blend
