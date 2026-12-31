@@ -133,7 +133,7 @@ pub const OCCURRENCES: Accept = 131072;
 /// Sampled points of a visible point cloud (#8933).
 pub const CLOUD_POINTS: Accept = 262144;
 /// Named saved joint origins, offered by the Browser.
-pub const JOINT_ORIGINS: Accept = 2_097_152;
+pub const JOINT_ORIGINS: Accept = 16_777_216;
 /// The place on a sketch curve where it is clicked, picked as a point of no body (#37017).
 pub const CURVE_PLACES: Accept = 524288;
 /// Dimensions of annotation planes, picked by their value text in the view: a `SketchConstraint`
