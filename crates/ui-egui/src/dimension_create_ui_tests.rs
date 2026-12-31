@@ -112,6 +112,28 @@ fn dimensioning_another_sketchs_curve_projects_it() {
     crate::dim_view::cancel();
 }
 
+/// A click on a line's end instead of the line: the next click says what to do and lets go of the
+/// point, so the line can be measured right after.
+#[test]
+fn one_point_alone_says_to_click_the_line_and_is_let_go() {
+    let mut h = line([10.0, 0.0]);
+    h.step(&json!({"start":"sketch.dimension"})).unwrap();
+    h.step(&json!({"click":{"world":[10,0,0]}})).unwrap();
+    assert_eq!(h.app.tool.as_ref().unwrap().picks.len(), 1, "the end point is picked");
+    // (5, 6) is 6 mm above the line and 5 mm right of the y axis: empty space.
+    h.step(&json!({"click":{"world":[5,6,0]}})).unwrap();
+    assert!(!crate::dim_view::editing());
+    assert!(h.app.tool.as_ref().is_some_and(|t| t.picks.is_empty()), "the tool stays on without the point");
+    let (said, _, error) = h.app.status.clone().unwrap();
+    assert!(error, "{said}");
+    assert_eq!(said, tr!("sketch.dimension_one_point"));
+    // 2 mm short of the line's middle and 3 mm from its start, so the click is on the line itself.
+    h.step(&json!({"click":{"world":[3,0,0]}})).unwrap();
+    assert_eq!(h.app.tool.as_ref().unwrap().picks, ["l1"], "the line alone is picked");
+    assert!(crate::dim_view::editing(), "the line is measured");
+    crate::dim_view::cancel();
+}
+
 /// Two dimensioned lines, editing `d2` with `typed` in its value field.
 fn editing_d2(typed: &str) -> Harness {
     let mut h = line([20., 0.]);
