@@ -3632,9 +3632,10 @@ pub(crate) mod tests {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
         h.frames(2);
-        for (method, params) in
-            [("engine.execute", json!({"command":"view.front","params":{}})), ("ui.camera", json!({"target":[1,2,3],"distance":120,"yaw":0.3,"pitch":0.7}))]
-        {
+        for (method, params) in [
+            ("engine.execute", json!({"command":"view.front","params":{}})),
+            ("ui.camera", json!({"target":[1,2,3],"distance":120,"yaw":0.3,"pitch":0.7})),
+        ] {
             let before = h.app.cam;
             let turned = h.call(method, params);
             assert_eq!(turned["ok"], true, "{turned}");

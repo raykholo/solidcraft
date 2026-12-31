@@ -233,6 +233,8 @@ pub(crate) fn observe(app: &mut SolveApp) {
         app.plugins.events.observed_uid = Some(app.session.uid);
         app.plugins.events.pending = None;
         app.plugins.events.view_due = None;
+        // Another design's panels have not heard of this view, even when it looks the same way.
+        app.plugins.events.observed_view = None;
         app.plugins.events.opened.clear();
         app.plugins.events.observed_links = Default::default();
         app.plugins.events.observed_sketch = app.session.active_sketch;
@@ -584,6 +586,34 @@ mod tests {
         };
         completed(&mut app, job, state);
         assert!(app.plugins.events.take_due(1.0).is_none(), "nothing is left to ask for");
+    }
+
+    /// Render draws with its camera's own angle of view; the model view with its perspective setting.
+    #[test]
+    fn plugins_read_the_angle_of_view_the_window_draws_with() {
+        let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        app.cam.fov = 0.5;
+        app.ui.perspective = false;
+        observe(&mut app);
+        assert_eq!(app.session.plugin_state.view_camera.unwrap().fov, 0.0, "the model view is parallel");
+        app.ui.tab = "RENDER".into();
+        observe(&mut app);
+        assert_eq!(app.session.plugin_state.view_camera.unwrap().fov, 0.5, "Render keeps its own");
+    }
+
+    /// Two designs seen from the same side: the panels of the one that comes to the front still
+    /// hear of its view, since they were told nothing about it yet.
+    #[test]
+    fn a_design_that_comes_to_the_front_is_a_new_view() {
+        let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        let view_waits = |app: &SolveApp| app.plugins.events.pending.as_ref().is_some_and(|(pending, _)| pending.view_changed);
+        observe(&mut app);
+        while app.plugins.events.take_notification(1.0).is_some() {}
+        observe(&mut app);
+        assert!(!view_waits(&app), "a view at rest is no news");
+        app.session = solidcraft_engine::Session::default();
+        observe(&mut app);
+        assert!(view_waits(&app));
     }
 
     #[test]
