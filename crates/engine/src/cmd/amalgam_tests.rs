@@ -2057,6 +2057,108 @@ fn a_missing_amalgam_seed_does_not_stop_other_component_patterns() {
     assert!((volume(&s, "Cube") - 8.0).abs() < 1e-6);
 }
 
+/// A place lost in one tool, as in a design reopened without it, leaves other commands working:
+/// the 2 mm cube comes in with its 8 mm³ and the size-4 nut finds its own place. The command
+/// that loses the place itself is still refused.
+#[test]
+fn a_lost_amalgam_place_refuses_only_the_command_that_lost_it() {
+    use crate::cmd::amalgam_new::{sync, unplaced};
+    let dir = crate::tests::Folder::new("amalgamate-lost-place");
+    let file = dir.path("nut.sc");
+    new_body_tool(&file, false);
+    let mut s = target();
+    let lost = run(&mut s, "solid.amalgamate", json!({"path": file, "seeds": [seed("a")]}))["feature"].as_u64().unwrap();
+    assert!(unplaced(&s).is_empty());
+    if let FeatureKind::Amalgamate { seeds, .. } = &mut s.doc_mut().feature_mut(lost).unwrap().kind {
+        *seeds = vec![solidcraft_doc::amalgam::AmalgamSeed::SavedOrigin { origin: u64::MAX, name: String::new() }];
+    }
+    s.refresh();
+    let error = sync(&mut s, &[]).unwrap_err().to_string();
+    assert!(error.to_lowercase().contains("joint origin"), "{error}");
+    let already = unplaced(&s);
+    assert_eq!(already.len(), 1);
+    sync(&mut s, &already).unwrap();
+    run(&mut s, "solid.box", json!({"length": 2, "width": 2, "height": 2, "corner": [200, 0, 0], "body_name": "Cube", "operation": "new"}));
+    assert!((volume(&s, "Cube") - 8.0).abs() < 1e-6);
+    let placed = run(&mut s, "solid.amalgamate", json!({"path": file, "parameters": {"Size": 4}, "seeds": [seed("b")]}))["feature"].as_u64().unwrap();
+    assert_eq!(new_places(&s, placed).1.len(), 1);
+    // The lost place's nut stays where it was, and its feature says what is missing.
+    assert_eq!(s.doc.occurrences.len(), 2);
+    assert!(s.model.result(lost).unwrap().error.is_some());
+    assert!(s.model.result(placed).unwrap().error.is_none());
+}
+
+/// Values another Amalgamate uses take its copy of the tool, though the file changed since: both
+/// nuts are 5*5*2 less a bore of radius 1.5 through 2 mm, so 50 - 4.5*pi each, of one component.
+#[test]
+fn an_amalgamate_edited_to_values_in_use_shares_their_definition() {
+    let dir = crate::tests::Folder::new("amalgamate-edit-to-shared");
+    let file = dir.path("nut.sc");
+    let mut tool = new_body_tool(&file, false);
+    let mut s = target();
+    let mut owners = Vec::new();
+    for (size, point) in [(3, "a"), (4, "b")] {
+        let p = json!({"path": file, "parameters": {"Size": size}, "seeds": [seed(point)]});
+        owners.push(run(&mut s, "solid.amalgamate", p)["feature"].as_u64().unwrap());
+    }
+    run(&mut tool, "timeline.edit", json!({"feature": "Nut blank", "set": {"height": "3 mm"}}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    run(&mut s, "timeline.edit", json!({"feature": owners[1], "set": {"parameters": {"Size": 3}}}));
+    let component = new_places(&s, owners[0]).0;
+    assert_eq!(new_places(&s, owners[1]).0, component);
+    let nuts: Vec<_> = s.model.state().bodies.iter().filter(|b| s.doc.model_body_component(b) == component).map(|b| b.name.clone()).collect();
+    assert_eq!(nuts.len(), 2, "{nuts:?}");
+    for nut in nuts {
+        assert!((volume(&s, &nut) - (50.0 - 4.5 * PI)).abs() < 1e-3, "{nut}: {}", volume(&s, &nut));
+    }
+}
+
+/// A tool nothing places any more holds no old copy: placed again, it is read as its file is now.
+/// The blank is 3 mm thick by then and its bore still 2 mm deep: 5*5*3 - 4.5*pi.
+#[test]
+fn a_tool_placed_again_after_its_last_place_is_deleted_takes_the_changed_file() {
+    let dir = crate::tests::Folder::new("amalgamate-place-again");
+    let file = dir.path("nut.sc");
+    let mut tool = new_body_tool(&file, false);
+    let mut s = target();
+    let first = run(&mut s, "solid.amalgamate", json!({"path": file, "seeds": [seed("a")]}))["feature"].as_u64().unwrap();
+    run(&mut s, "timeline.delete", json!({"feature": first}));
+    run(&mut tool, "timeline.edit", json!({"feature": "Nut blank", "set": {"height": "3 mm"}}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    let second = run(&mut s, "solid.amalgamate", json!({"path": file, "seeds": [seed("b")]}))["feature"].as_u64().unwrap();
+    let component = new_places(&s, second).0;
+    assert_eq!(s.doc.amalgam_new.len(), 1);
+    assert_eq!(s.doc.occurrences.len(), 1);
+    let nut = s.model.state().bodies.iter().find(|b| s.doc.model_body_component(b) == component).unwrap().name.clone();
+    assert!((volume(&s, &nut) - (75.0 - 4.5 * PI)).abs() < 1e-3, "{}", volume(&s, &nut));
+}
+
+/// Two cutters 7*5*4 take 280 mm³. The file widens to 9 mm and an edit gives only the first the new
+/// copy: 180 + 140. Update Links still finds the second one old, and then both take 180.
+#[test]
+fn update_links_reaches_an_older_copy_behind_an_up_to_date_one() {
+    let dir = crate::tests::Folder::new("amalgamate-mixed-copies");
+    let file = dir.path("tool.sc");
+    let mut tool = sized_amalgam_tool(&file);
+    let mut s = target();
+    let mut owners = Vec::new();
+    for point in ["a", "b"] {
+        let p = json!({"path": file, "parameters": {"Depth": "4 mm"}, "seeds": [seed(point)], "remove_from": "Plate"});
+        owners.push(run(&mut s, "solid.amalgamate", p)["feature"].as_u64().unwrap());
+    }
+    assert!((volume(&s, "Plate") - (100_000.0 - 280.0)).abs() < 1e-6);
+    run(&mut tool, "timeline.edit", json!({"feature": "Cutter blank", "set": {"length": "9 mm"}}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    run(&mut s, "timeline.edit", json!({"feature": owners[0], "set": {"parameters": {"Depth": "4 mm"}}}));
+    assert!((volume(&s, "Plate") - (100_000.0 - 320.0)).abs() < 1e-6);
+    let reply = run(&mut s, "component.update_links", json!({}));
+    assert_eq!(reply["updated"].as_array().unwrap().len(), 1, "{reply}");
+    assert!((volume(&s, "Plate") - (100_000.0 - 360.0)).abs() < 1e-6);
+    let again = run(&mut s, "component.update_links", json!({}));
+    assert!(again["updated"].as_array().unwrap().is_empty(), "{again}");
+    assert_eq!(again["unchanged"].as_array().unwrap().len(), 1, "{again}");
+}
+
 /// A scoped update keeps the row and overrides of each group. M3's nut grows to
 /// 5*5*3-2*pi*1.5²=75-4.5*pi, while M4 stays 6*6*2-2*pi*2²=72-8*pi.
 /// Both New-only tools leave the ordinary 100000 mm³ plate unchanged.

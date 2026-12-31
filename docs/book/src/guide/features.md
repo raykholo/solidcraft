@@ -1344,7 +1344,9 @@ are refused. Each placement keeps its values and exact geometry independently.
 
 Use `timeline.edit {feature, set: {parameters: {Depth: "6 mm"}}}` to change the values.
 This reads the tool again and refuses the edit if the file is missing or invalid. An empty
-map or `null` clears the overrides and uses the configuration row again. Other edits and
+map or `null` clears the overrides and uses the configuration row again. A tool with New
+bodies whose new values another Amalgamate already uses takes that one's copy, so both share
+one component; Update Links refreshes both. Other edits and
 ordinary rebuilds use the embedded tool records without rereading its source.
 
 ### Amalgam dialogs

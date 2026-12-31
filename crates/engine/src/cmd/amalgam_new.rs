@@ -383,10 +383,20 @@ pub(super) fn update_links(s: &mut Session, p: &Value, components: Option<&[u64]
     Ok(out)
 }
 
+/// Whether `holds` is true of the copy of `tool` in every Amalgamate that uses it. Those placed at
+/// different times can hold different copies, so one being up to date says nothing of the others.
+fn every_use(doc: &Document, tool: &AmalgamTool, holds: impl Fn(&AmalgamTool) -> bool) -> bool {
+    doc.features.iter().all(|f| match &f.kind {
+        FeatureKind::Amalgamate { tool: held, .. } => !same_tool(held, tool) || holds(held),
+        _ => true,
+    })
+}
+
 fn update_tool(s: &mut Session, previous: &AmalgamTool) -> Result<bool> {
     let cmd = "component.update_links";
     if super::amalgam_builtin::is_builtin(&previous.source.path)
-        && super::amalgam_builtin::digest(&previous.source.path).is_some_and(|digest| Some(&digest) == previous.source.file_sha256.as_ref())
+        && super::amalgam_builtin::digest(&previous.source.path)
+            .is_some_and(|digest| every_use(&s.doc, previous, |held| Some(&digest) == held.source.file_sha256.as_ref()))
     {
         return Ok(false);
     }
@@ -397,7 +407,12 @@ fn update_tool(s: &mut Session, previous: &AmalgamTool) -> Result<bool> {
     let file = super::design_link::resolve(s.path.as_deref(), &previous.source.path);
     let mut tool = super::amalgam::read_tool(s, &params, &file.to_string_lossy(), Some(&previous.tag), cmd)?;
     tool.new = previous.new;
-    if &tool == previous {
+    let current = |held: &AmalgamTool| {
+        let mut held = held.clone();
+        held.new = tool.new;
+        held == tool
+    };
+    if every_use(&s.doc, previous, current) {
         return Ok(false);
     }
     let mut trial = s.scratch();
