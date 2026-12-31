@@ -1625,9 +1625,10 @@ impl Body {
     /// refuses here, so a caller that can do without the record says so in one place.
     ///
     /// # Errors
-    /// None in this build.
+    /// A body stored in a design whose bytes cannot be read.
     #[track_caller]
     pub fn try_record(&self) -> Result<&Brep> {
+        self.stored_read("reading a body's record")?;
         Ok(self.record())
     }
 
