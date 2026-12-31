@@ -34,6 +34,11 @@
 //! The angle goes by even steps of `asinh(tan)` from the line of the cone nearest the flat, where the two
 //! edges would meet. Those are close together where the edge bends most and spread out where it
 //! runs straight.
+//!
+//! The sections are looked for from the edge's own angles at its ends. A contact lies on another line of the
+//! cone than the edge beside it, though, and along a flat nearly parallel to the axis the edge keeps to so few
+//! of them that no section from its angles comes near the part. Then the search starts from the sections
+//! whose contact on the cone is as high as each end of the edge ([`Supports::measure_at_height`]).
 
 use crate::blend::chamfer_side::outward;
 use crate::blend::fillet_solver::p5::is_concave_edge;
@@ -99,6 +104,19 @@ struct Supports {
     normal: Vec3,
     /// The distance along the cone, `c`, and along the flat, `f`.
     sizes: [f64; 2],
+}
+
+/// From where to where a tool's sections run.
+#[derive(Debug, Clone, Copy)]
+struct Run {
+    /// The measures of the first and the last section.
+    from: f64,
+    to: f64,
+    /// The normal of the section the search started from, and which way along it the sections go.
+    along: Vec3,
+    sense: f64,
+    /// A point of each end of the edge and the way out there, the one at `from` first.
+    ends: [(Point3, Vec3); 2],
 }
 
 /// The chamfer's section at one angle.
@@ -241,6 +259,67 @@ impl Supports {
         beyond
     }
 
+    /// The measure of the section whose contact on the cone is as high along the axis as `end`, on the side of
+    /// `end`. `None` where there is none within a quarter turn of the line the angle is measured from.
+    ///
+    /// At that height the cone's radius is `r` and the flat is `k` out along `m`. A point of the cone `u` out
+    /// along `m` for each unit of `r` is `k - r u` in from the flat, which a contact is by `c S`. With `g` the
+    /// length of the cone's normal before it is made a unit, and `h` how far that normal's part along the axis
+    /// goes out along `m`, `d` is `(u - h) / g`, so
+    ///
+    /// `(k - r u)^2 = c^2 (1 - (u - h)^2 / g^2)`,
+    ///
+    /// whose smaller root is inside the flat.
+    fn measure_at_height(&self, end: Point3) -> Option<f64> {
+        let [along_cone, _] = self.sizes;
+        let up = (end - self.origin).dot(self.axis);
+        let r = self.radius + self.slope * up;
+        let k = (self.flat - self.origin - self.axis * up).dot(self.normal);
+        let h = self.slope * self.axis.dot(self.normal);
+        let g2 = 1.0 + self.slope * self.slope;
+        let c2 = along_cone * along_cone;
+        let square = r * r + c2 / g2;
+        let half = k * r + c2 * h / g2;
+        let rest = k * k - c2 + c2 * h * h / g2;
+        let under = half * half - square * rest;
+        if !(r > 0.0 && under >= 0.0) {
+            return None;
+        }
+        let u = (half - det::sqrt(under)) / square;
+        // `m` leans along the axis, so only this much of a unit out is along `towards`
+        let cos = u / self.towards.dot(self.normal);
+        if !(cos > 0.0 && cos <= 1.0 && k > r * u) {
+            return None;
+        }
+        let side = (end - self.origin).dot(self.across).signum();
+        Some(side * det::asinh(det::sqrt(1.0 - cos * cos) / cos))
+    }
+
+    /// The run of sections past both ends of the edge by `clear`, looked for from the measures `starts` in
+    /// at the ends `ends`. `None` where the two are one, or [`Self::past`] finds no end.
+    fn run(&self, starts: [f64; 2], ends: [(Point3, Vec3); 2], clear: f64) -> Option<Run> {
+        let ([from, to], [near, far]) = (starts, ends);
+        // by rising measure
+        let (from, near, to, far) = if from < to {
+            (from, near, to, far)
+        } else {
+            (to, far, from, near)
+        };
+        let (low, high) = (self.at(from)?, self.at(to)?);
+        let step = (to - from) / EDGE_STEPS;
+        if step <= 0.0 || !step.is_finite() {
+            return None;
+        }
+        let sense = (high.cross - low.cross).dot(low.along).signum();
+        Some(Run {
+            from: self.past(from, -step, sense, near, clear)?,
+            to: self.past(to, step, sense, far, clear)?,
+            along: low.along,
+            sense,
+            ends: [near, far],
+        })
+    }
+
     /// The tool's sections between the measures `from` and `to`, close enough together that a cubic through
     /// them is within `tol` of the chamfer half way between, or `None`: where they fold, or where no
     /// number of steps tried is enough.
@@ -284,8 +363,9 @@ pub struct OwnLines {
     /// The chamfer's lines at even steps of the angle, from the contact on the flat to that on the cone, where
     /// both are short of the faces at the ends.
     pub between: Vec<[Point3; 2]>,
-    /// The smaller of the two distances asked.
+    /// The smaller and the larger of the two distances asked.
     smaller: f64,
+    larger: f64,
 }
 
 impl OwnLines {
@@ -303,6 +383,12 @@ impl OwnLines {
     #[must_use]
     pub fn part_of_the_smaller(&self, part: f64) -> f64 {
         part * self.smaller
+    }
+
+    /// The length that is `part` of the larger distance asked.
+    #[must_use]
+    pub fn part_of_the_larger(&self, part: f64) -> f64 {
+        part * self.larger
     }
 }
 
@@ -466,25 +552,29 @@ pub fn own_lines(
     if (half - from) * (to - half) <= 0.0 {
         return Ok(None);
     }
-    // by rising measure
-    let ((from, near), (to, far)) = if from < to {
-        ((from, (p, out_start)), (to, (q, out_end)))
-    } else {
-        ((to, (q, out_end)), (from, (p, out_start)))
-    };
-    let (Some(low), Some(high)) = (supports.at(from), supports.at(to)) else {
-        return Ok(None);
-    };
-    let sense = (high.cross - low.cross).dot(low.along).signum();
-    let step = (to - from) / EDGE_STEPS;
+    let ends = [(p, out_start), (q, out_end)];
     let clear = PAST_THE_END * (one + two);
-    let (Some(from), Some(to)) = (
-        supports.past(from, -step, sense, near, clear),
-        supports.past(to, step, sense, far, clear),
-    ) else {
+    let beside_the_ends = || {
+        let starts = [
+            supports.measure_at_height(p)?,
+            supports.measure_at_height(q)?,
+        ];
+        supports.run(starts, ends, clear)
+    };
+    let Some(run) = supports
+        .run([from, to], ends, clear)
+        .or_else(beside_the_ends)
+    else {
         return Ok(None);
     };
-    if !supports.fits(from, to, [near, far]) {
+    let Run {
+        from,
+        to,
+        along,
+        sense,
+        ends,
+    } = run;
+    if !supports.fits(from, to, ends) {
         return Ok(None);
     }
     let Some(mut tool) = supports.sections(from, to, sense, OFF_THE_LINES * b.tolerance()) else {
@@ -493,8 +583,7 @@ pub fn own_lines(
     // (the contacts lie on other lines of the cone than the edge at their height: on a slim cone all
     // those between the ends can be past the edge's own angles, so all the tool's are gone through)
     let short_of_the_ends = |x: &Point3| {
-        [near, far]
-            .iter()
+        ends.iter()
             .all(|(at, out)| (*x - *at).dot(*out) < 0.0)
     };
     let between = (1..LINES)
@@ -505,7 +594,7 @@ pub fn own_lines(
     // to the left about the way the sections go
     let left = tool
         .first()
-        .is_some_and(|&[p, q, corner]| (q - p).cross(corner - p).dot(low.along) * sense > 0.0);
+        .is_some_and(|&[p, q, corner]| (q - p).cross(corner - p).dot(along) * sense > 0.0);
     if !left {
         // the same triangles from the other end of the chamfer's line
         for [p, q, _] in &mut tool {
@@ -516,6 +605,7 @@ pub fn own_lines(
         tool,
         between,
         smaller: one.min(two),
+        larger: one.max(two),
     }))
 }
 
@@ -618,5 +708,63 @@ mod tests {
         let step = (to - from) / EDGE_STEPS;
         let sense = (foot - top).dot(s.at(from).unwrap().along).signum();
         assert_eq!(s.past(from, -step, sense, (top, Vec3::Z), 0.1), None);
+    }
+
+    /// A flat 3.5 wide that leans by 3 in 1000 on a cylinder of radius 5.73, 8.64 high. Its edge keeps between
+    /// 17.7 and 18.5 degrees round from the middle of the flat. A contact 0.97 along the cylinder is `0.97 sin` in
+    /// from the flat, 0.295 there, and the flat is that much further out only 98 below the foot. As high as the
+    /// foot, a
+    /// contact at the angle `a` is `5.459 - 5.73 cos a` in, and that is `0.97 sin a` at 29.667 degrees (0.4801).
+    /// The sections from there run past both ends and hold both distances.
+    #[test]
+    fn a_flat_nearly_along_a_cylinder_has_its_sections_beside_its_ends() {
+        for side in [1.0, -1.0] {
+            let lean = det::hypot(1.0, 0.003);
+            let s = Supports {
+                origin: Vec3::ZERO,
+                axis: Vec3::Z,
+                radius: 5.73,
+                slope: 0.0,
+                towards: -Vec3::Y,
+                across: Vec3::X * side,
+                flat: Vec3::new(0.0, -5.459, 0.0),
+                normal: Vec3::new(0.0, -1.0 / lean, 0.003 / lean),
+                sizes: [0.97, 0.593],
+            };
+            let point = |z: f64| {
+                let y = -5.459 + 0.003 * z;
+                Vec3::new(side * (5.73 * 5.73 - y * y).sqrt(), y, z)
+            };
+            let [foot, top] = [0.0, 8.64].map(point);
+            let ends = [(foot, -Vec3::Z), (top, Vec3::Z)];
+            let own = [foot, top].map(|p| s.measure(p).unwrap());
+            assert!(s.run(own, ends, 0.08).is_none());
+            let beside = [foot, top].map(|p| s.measure_at_height(p).unwrap());
+            let angle = det::atan(det::sinh(beside[0])).to_degrees();
+            assert!((angle - 29.667).abs() < 1e-3, "{angle}");
+            for (measure, z) in beside.into_iter().zip([0.0, 8.64]) {
+                assert!((s.at(measure).unwrap().feet[1].z - z).abs() < 1e-9);
+            }
+            let run = s.run(beside, ends, 0.08).unwrap();
+            assert!(s.fits(run.from, run.to, run.ends));
+            let sections = s.sections(run.from, run.to, run.sense, 1e-7).unwrap();
+            assert!(sections.first().unwrap().iter().all(|x| x.z < -0.08));
+            assert!(sections.last().unwrap().iter().all(|x| x.z > 8.72));
+            let [p, q] = s.at(beside[0]).unwrap().feet;
+            assert!((p.x * side - 1.4003).abs() < 1e-4 && (q.x * side - 2.8361).abs() < 1e-4);
+        }
+    }
+
+    /// On a cone too, a section is found by the height of its contact.
+    #[test]
+    fn a_section_is_found_by_the_height_of_its_contact() {
+        for side in [1.0, -1.0] {
+            let s = shaft(side);
+            for z in [0.0, 6.5, 13.0] {
+                let measure = s.measure_at_height(edge_point(side, z)).unwrap();
+                let [_, q] = s.at(measure).unwrap().feet;
+                assert!((q.z - z).abs() < 1e-9 && q.x * side > 0.0);
+            }
+        }
     }
 }
