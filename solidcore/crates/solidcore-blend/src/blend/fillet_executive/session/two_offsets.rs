@@ -18,19 +18,20 @@
 //! `FilletSession::set_chamfers_as_before`). No recursion.
 //! A one-offset retry of two unequal setbacks along an open edge is refused where the one pair of offsets makes a
 //! setback more than a tenth off the one asked somewhere along the edge
-//! ([`one_pair_changes_the_sizes`]): a retry that builds must still be the chamfer asked for.
+//! ([`one_pair_changes_the_sizes`], and beside a cylinder [`one_pair_misses_a_cylinder`]): a retry that
+//! builds must still be the chamfer asked for.
 
 use super::own_sections::{own_sections, Member, OffsetLaws, OwnOffsets};
 use super::{FilletBody, FilletObject, FilletSession, FilletSurfaceGenerator};
 use crate::blend::blend_refusal::{chains_among, setback_below_resolution, BlendRefusal};
 use crate::blend::chamfer_section;
 use crate::blend::chamfer_side::{
-    narrowest_wedge_station, widest_wedge_at_points, widest_wedge_bound, widest_wedge_station,
-    MAX_WEDGE_PIECES,
+    narrowest_wedge_station, outward, widest_wedge_at_points, widest_wedge_bound,
+    widest_wedge_station, MAX_WEDGE_PIECES,
 };
 use crate::blend::fillet_executive::p2::FilletParametersAccess;
 use crate::blend::fillet_geom::p1::{FilStatus, FilletErrorType};
-use crate::blend::fillet_solver::p5::is_knife_edge;
+use crate::blend::fillet_solver::p5::{is_concave_edge, is_knife_edge};
 use crate::curve::curve::Curve;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::tol::zone_tol3d;
@@ -833,6 +834,116 @@ fn one_pair_changes_the_sizes(size: ChamferSize, measured: f64, along: &[f64]) -
                 .any(|(made, asked)| (made - asked).abs() > (1.0 - NARROW_RIM) * asked)
         })
     })
+}
+
+/// Whether the one pair of offsets that `size`, its first distance along `along`, has at `wedge` makes
+/// one of its setbacks more than a tenth larger or smaller than asked on edge `id` between a flat and the
+/// outside of a cylinder. False for other faces.
+///
+/// [`one_pair_changes_the_sizes`] reads the pair on the straight section at each wedge, as if the
+/// cylinder were its tangent plane at the edge. On a narrow flat it is far from that: the wedge hardly
+/// changes along a flat that leans by 3 in 1000, and so passes there, while the faces' normals, 18 degrees
+/// apart at the edge, are 56 apart at the contacts. A flat 3.5 wide on a cylinder of radius 5.73 loses 14.9 for the 0.94 that
+/// the distances asked take off (tangency-labs/solidcraft#42377). Beside a cone the pair is measured on
+/// the cone's own section ([`beside_a_cone`]), and a flat along a cylinder's axis has an exact one
+/// ([`exact_section`]) and is never held station by station.
+///
+/// The pair stands off the flat by `f` and off the cylinder, of radius `R`, by `r`. Where the flat is `k`
+/// out from the axis, the line both offsets share is `k - f` out along the flat's normal and `R - r` from the
+/// axis, so the two faces' normals at the contacts have the dot `d = (k - f) / (R - r)`, and the setbacks
+/// are those of [`ChamferDefinition::of_offsets`] at that wedge. `k` is read at the edge's ends and middle.
+///
+/// # Errors
+///
+/// Those of the topology reads and of the evaluations at the edge.
+fn one_pair_misses_a_cylinder(
+    k: &Kernel,
+    b: &mut crate::Brep,
+    id: EdgeId,
+    along: Along,
+    size: ChamferSize,
+    wedge: f64,
+) -> Result<bool> {
+    let u0 = edge::blend_edgeuse(k, b, id)?
+        .ok_or_else(|| defect(OP_ALONG, "the edge's blend edge use was found above"))?;
+    let u1 = eu1::radial(b, u0)?.ok_or_else(|| defect(OP_ALONG, RADIAL_OF_BLENDABLE))?;
+    let mut on = [None; 2];
+    for (slot, u) in on.iter_mut().zip([u0, u1]) {
+        let Some(face) = eu1::face(b, u)? else {
+            return Ok(false);
+        };
+        *slot = crate::topology::face::p2::surface(b, face)?
+            .and_then(AnalyticSupport::of)
+            .map(|a| a.implicit());
+    }
+    let (flat_first, plane, round) = match on {
+        [Some(plane @ Implicit::Plane { .. }), Some(round)] => (true, plane, round),
+        [Some(round), Some(plane @ Implicit::Plane { .. })] => (false, plane, round),
+        _ => return Ok(false),
+    };
+    let (
+        Implicit::Plane { origin: flat, .. },
+        Implicit::Cone {
+            origin,
+            axis,
+            radius,
+            tan_angle,
+        },
+    ) = (plane, round)
+    else {
+        return Ok(false);
+    };
+    if tan_angle != 0.0 {
+        return Ok(false);
+    }
+    let interval = b.edge(id)?.interval;
+    let middle = interval.evaluate(0.5);
+    let (on_flat, on_round) = if flat_first { (u0, u1) } else { (u1, u0) };
+    let (_, normal) = outward(k, b, on_flat, middle)?;
+    let (_, out) = outward(k, b, on_round, middle)?;
+    let o = BinormalOptions::default();
+    let at_middle = evaluate_binormal(k, b, on_flat, middle, false, &o)?.point;
+    let from_axis = at_middle - origin;
+    // the outside of a cylinder at a corner that sticks out: a hole's wall bends the other way, and so
+    // does the chamfer that fills a hollow corner
+    if (from_axis - axis * from_axis.dot(axis)).dot(out) <= 0.0 || is_concave_edge(k, b, id)? {
+        return Ok(false);
+    }
+    // the first size is along the flat
+    let first_on_flat = first_on_second(b, id, [u0, u1], along)? != flat_first;
+    let Ok(asked) = ChamferDefinition::new(size, wedge) else {
+        return Ok(true);
+    };
+    let Ok(offsets) = asked.offsets() else {
+        return Ok(true);
+    };
+    let flat_then_round = |[a, b]: [f64; 2]| if first_on_flat { [a, b] } else { [b, a] };
+    let offsets = flat_then_round(offsets);
+    let asked = flat_then_round(asked.setbacks());
+    for t in [interval.min(), middle, interval.max()] {
+        let at = evaluate_binormal(k, b, on_flat, t, false, &o)?.point;
+        let foot = origin + axis * (at - origin).dot(axis);
+        let from_the_axis = (flat - foot).dot(normal);
+        if pair_is_off(offsets, asked, from_the_axis, radius) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the offsets `[f, r]` from a flat `out` from a cylinder's axis and from the cylinder of `radius`
+/// make a setback more than a tenth off its one of `asked`, the flat's first
+/// ([`one_pair_misses_a_cylinder`]).
+fn pair_is_off([f, r]: [f64; 2], asked: [f64; 2], out: f64, radius: f64) -> bool {
+    let d = (out - f) / (radius - r);
+    if !(radius > r && d.abs() < 1.0) {
+        return true;
+    }
+    let sine = det::sqrt(1.0 - d * d);
+    [(r - f * d) / sine, (f - r * d) / sine]
+        .into_iter()
+        .zip(asked)
+        .any(|(made, asked)| (made - asked).abs() > (1.0 - NARROW_RIM) * asked)
 }
 
 /// How closely [`note_narrow_rim`] bounds a rim's least width, as a part of it.
@@ -2560,6 +2671,7 @@ impl FilletSession<'_> {
                 let tol = 0.5 * target.tolerance();
                 let mut low = [f64::INFINITY; 2];
                 let mut high = [f64::NEG_INFINITY; 2];
+                let first_along = along;
                 let mut along = Vec::new();
                 // a wedge the size has no positive offsets at: the faces tangent (the chain runs
                 // out into a tangent end, where no setback can be held: its offsets grow
@@ -2658,7 +2770,19 @@ impl FilletSession<'_> {
                         // One pair of offsets makes other sizes along the edge. The retry is still
                         // the chamfer asked for where they stay near those asked, and is refused
                         // where they do not, however sound the body it would build.
-                        if one_pair_changes_the_sizes(size, wedge, &along) {
+                        let mut other_sizes = one_pair_changes_the_sizes(size, wedge, &along);
+                        for &other in &on_chain {
+                            if other_sizes {
+                                break;
+                            }
+                            let id = edges.get(other).copied().ok_or_else(|| {
+                                defect(OP_ALONG, "the chain's members are indices of the edges")
+                            })?;
+                            let first = value(OP_ALONG, first_along, other)?;
+                            other_sizes =
+                                one_pair_misses_a_cylinder(k, target, id, first, size, wedge)?;
+                        }
+                        if other_sizes {
                             return Err(SolidError::Unsupported {
                                 operation: OP_ALONG,
                                 reason: super::OTHER_SIZES_ON_ONE_PAIR,
@@ -3196,6 +3320,30 @@ mod tests {
             right,
             &[179.9_f64.to_radians()]
         ));
+    }
+
+    /// Beside a cylinder the pair is read on its circle. The cylinder of radius 5.73 with a flat 5.459 out
+    /// has the cosine 5.459 / 5.73 between its normals at the edge, and so a wedge of 162.31 degrees. 0.593 along
+    /// the flat and 0.97 along the cylinder have the offsets 5.0509 and 4.9922 there, by
+    /// `(0.97 - 0.593 cos) / sin` and `(0.593 - 0.97 cos) / sin`. Those stand 0.4081 out and 0.7378 from the
+    /// axis, a cosine of 0.5531 and a sine of 0.8331, and make 2.639 for the 0.593 and 2.748 for the 0.97.
+    /// With the flat 3 out the wedge is 121.57 degrees and the offsets are 1.5029 and 1.2921: 0.834 for
+    /// 0.593, 41 % too much. A tenth of both distances there comes out as 0.0613 and 0.0982, 3 % and 1 %
+    /// too much: near enough.
+    #[test]
+    fn one_pair_beside_a_cylinder_is_read_on_its_circle() {
+        for (out, size, off) in [
+            (5.459, [0.593, 0.97], true),
+            (3.0, [0.593, 0.97], true),
+            (3.0, [0.0593, 0.097], false),
+        ] {
+            let wedge = det::acos(-out / 5.73);
+            let chamfer = ChamferDefinition::new(ChamferSize::Distances(size), wedge).unwrap();
+            // the straight section keeps them, whatever the cylinder does
+            assert!(!one_pair_changes_the_sizes(chamfer.size, wedge, &[wedge]));
+            let made = pair_is_off(chamfer.offsets().unwrap(), size, out, 5.73);
+            assert_eq!(made, off, "{out} {size:?}");
+        }
     }
 
     /// The preparations' refusals of their values are typed, with the status of the bare
