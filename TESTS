@@ -1,0 +1,10 @@
+solidcraft-kernel-solidcore end_bends
+solidcraft-engine bend_beside
+solidcraft-engine sharply_beside
+solidcraft-engine tight_curve
+solidcraft-engine sketch_modify
+solidcore-kernel b_spline_curve
+solidcore-ops sweep
+solidcraft-doc text
+solidcraft-engine text
+solidcraft-engine saved
