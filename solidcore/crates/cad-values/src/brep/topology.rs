@@ -148,6 +148,9 @@ pub(super) fn check(b: &Brep) -> Result<()> {
                             * (1f64)
                                 .max(edge.interval[0].abs())
                                 .max(edge.interval[1].abs());
+                        if (p[0] - edge.interval[0]).abs() > scale || (p[1] - edge.interval[1]).abs() > scale {
+                            println!("PROBE edge {} {:?} vertices {:?} pcurve {:?} curve {:?}", u.edge, edge.interval, edge.vertices, u.pcurve, edge.curve);
+                        }
                         require(
                             (p[0] - edge.interval[0]).abs() <= scale
                                 && (p[1] - edge.interval[1]).abs() <= scale,

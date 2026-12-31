@@ -2237,3 +2237,35 @@ fn a_ball_that_just_crosses_a_long_sheets_edge_cuts_off_its_corners() {
         assert_ball_cuts_disc(r, near, below, above);
     }
 }
+
+#[test]
+fn zz_turned_contact_probe() {
+    let frames = [
+        [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+        [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [11.0, -7.0, 13.0, 1.0]],
+        [[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+        [[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [11.0, -7.0, 13.0, 1.0]],
+    ];
+    for (i, f) in frames.iter().enumerate() {
+        for (radius, width, height, whole) in [(5.0, 8.0, 10.0, false), (5.0, 8.0, 10.0, true), (8.0, 40.0, 30.0, true)] {
+            let (flat, pipe, _) = flat_and_pipe(radius, width, height, whole, 0.0);
+            println!("PROBE frame {i} R{radius} whole {whole}: transform");
+            flat.transform(f).unwrap();
+            pipe.transform(f).unwrap();
+            println!("PROBE moved pipe record {:?}", pipe.to_record().err());
+            println!("PROBE moved pipe edges {:?}", pipe.to_record().map(|(r, _)| r.edges.iter().map(|e| (e.interval, e.vertices)).collect::<Vec<_>>()).ok());
+            let q = if i == 0 || i == 1 { [0.0, height / 2.0, 0.0] } else { [0.0; 3] };
+            let _ = q;
+            match solidcore_ops::boolean::imprint_edges(pipe, flat) {
+                Ok((b, changed)) => println!("PROBE imprint changed {changed} counts {:?} record {:?}", b.counts().ok(), b.to_record().err()),
+                Err(e) => println!("PROBE imprint refused {e:?}"),
+            }
+            let (flat, pipe, _) = flat_and_pipe(radius, width, height, whole, 0.0);
+            flat.transform(f).unwrap();
+            pipe.transform(f).unwrap();
+            println!("PROBE pipe by flat {:?}", trim_sheet(&pipe, &flat, &[[12.0, -4.0, 18.0]]).err());
+            println!("PROBE flat by pipe {:?}", trim_sheet(&flat, &pipe, &[[11.0, -5.0, 18.0]]).err());
+        }
+    }
+    panic!("probe done");
+}
