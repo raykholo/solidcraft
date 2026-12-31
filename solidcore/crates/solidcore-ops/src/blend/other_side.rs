@@ -177,15 +177,21 @@ pub(super) fn on_its_lines_first<T>(
         || in_a_last_try()
         || matches!(rim_chamfers(), RimChamfers::Only | RimChamfers::Asked)
     {
+        eprintln!("DIAG held {:?} estimated {} last {} : run as it is", HELD_TO.with(Cell::get) == HeldTo::Unasked, estimated_sizes(), in_a_last_try());
         return run();
     }
+    eprintln!("DIAG on its lines first, edges {edges:?}");
     let named = NamedEdge::all(body, order, edges);
     let (note, failed) = (crate::session::note(), crate::session::failed_so_far());
     let before = off_lines();
     match holding(HeldTo::Lines, &run) {
         Err(e) if off_lines() != before && !stops_the_work(&e) => {}
-        made => return made,
+        made => {
+            eprintln!("DIAG first pass kept, ok {} noted {}", made.is_ok(), off_lines() != before);
+            return made;
+        }
     }
+    eprintln!("DIAG none on its lines, again roughly");
     if NamedEdge::all(body, order, edges) != named {
         return Err(Error::ChangedMeanwhile);
     }
@@ -272,7 +278,9 @@ fn known_lines(
         let Some(first) = first else {
             continue;
         };
-        match own_lines(k, b, e, first, size) {
+        let found = own_lines(k, b, e, first, size);
+        eprintln!("DIAG known_lines edge {e:?} {:?}", found.as_ref().map(|l| l.as_ref().map(|l| l.tool.len())));
+        match found {
             Err(e) if e.is_cancelled() => return Err(e),
             Ok(Some(lines)) => known.push((e, lines)),
             Ok(None) | Err(_) => {}
@@ -530,6 +538,7 @@ impl Watch {
         if !self.lost(k, b) {
             let far_off = self.lines.iter().any(|marks| marks.lost(k, b));
             let off = !far_off && self.off_its_lines(k, b);
+            eprintln!("DIAG pass: far_off {far_off} off {off} closely looked at {}", self.close.len());
             if off {
                 note_off_lines();
             }
