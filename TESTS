@@ -1,0 +1,12 @@
+solidcore-ops narrow_leaning_flat
+solidcore-ops narrow_flats
+solidcore-ops both_edges_of
+solidcore-ops share_a_corner
+solidcore-ops chamfers_in_turn
+solidcore-blend cone_flat_band
+solidcore-blend two_offsets
+solidcraft-engine chamfer_beside
+solidcraft-engine chamfer_kept_the_corner
+solidcore-ops other_side
+solidcore-ops beside_a_flat
+solidcore-ops chamfer
