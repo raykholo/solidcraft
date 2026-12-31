@@ -149,6 +149,7 @@ mod band_features;
 mod bore_cone;
 mod carry_on;
 mod consume;
+mod edges_in_turn;
 mod exact_round;
 mod fill_past_flat;
 mod fill_to_mitre;
@@ -4936,6 +4937,53 @@ fn blend_impl(
     if made.is_ok() && PAST_A_RIM.with(std::cell::Cell::get) {
         ROUNDS_ROLLED_PAST.with(|n| n.set(n.get().wrapping_add(1)));
     }
+    let made = match made {
+        // several separate edges that no pass chamfers together, one after another
+        // (tangency-labs/solidcraft#42377)
+        Err(refused)
+            if kind == Blend::Chamfer
+                && edges.len() > 1
+                && edge_turns.is_empty()
+                && setbacks.is_empty()
+                && corners == Corners::Filled =>
+        {
+            let each: Vec<[f64; 2]> = sizes.iter().map(|&d| [d, d]).collect();
+            let asked = edges_in_turn::Asked {
+                order,
+                edges,
+                along: None,
+                sizes: &each,
+                contract: options.contract,
+                judge: options.judge,
+            };
+            // the caller's check was of the body before the edges ahead were chamfered
+            let options = BlendOptions {
+                input_checked: false,
+                ..options
+            };
+            edges_in_turn::or_in_turn(body, asked, named.as_deref(), refused, |body, one| {
+                let [size, _] = one.size;
+                blend_impl(
+                    body,
+                    None,
+                    kind,
+                    &[one.edge],
+                    &[size],
+                    &[],
+                    &[],
+                    corners,
+                    options,
+                )
+                .map(|blended| blended.made)
+            })
+            .map(|made| Blended {
+                dropped: vec![false; edges.len()],
+                holes: Vec::new(),
+                made,
+            })
+        }
+        made => made,
+    };
     op.end(&made);
     made
 }
@@ -16799,7 +16847,8 @@ enum Along<'a> {
 }
 
 /// [`chamfer_sides`]' work, `in_turn` saying whether it builds a turn of
-/// [`sides_turned_over_in_turns`]; refused, built once more as [`or_with_swept_walls`] does.
+/// [`sides_turned_over_in_turns`]; refused, built once more as [`or_with_swept_walls`] does, and several
+/// separate edges at the very last one after another ([`edges_in_turn`]).
 #[allow(clippy::too_many_arguments)]
 fn chamfer_sides_impl(
     body: &Body,
@@ -16820,7 +16869,42 @@ fn chamfer_sides_impl(
         });
         turns.or_refused_as_its_turns(made)
     };
-    match build(body, order, distance) {
+    // what the picks name as the chamfer is asked for: they are indices into the body's lists
+    let named = (in_turn == InTurn::No && edges.len() > 1)
+        .then(|| NamedEdge::all(body, order, edges))
+        .flatten();
+    let made = match (build(body, order, distance), second) {
+        // several separate edges that no pass chamfers together, one after another
+        // (tangency-labs/solidcraft#42377)
+        (Err(refused), ChamferSecond::Distance(second)) if named.is_some() => {
+            let asked = edges_in_turn::Asked {
+                order,
+                edges,
+                along: Some(along),
+                sizes: &[[distance, second]],
+                contract,
+                judge: None,
+            };
+            edges_in_turn::or_in_turn(body, asked, named.as_deref(), refused, |body, one| {
+                let [distance, second] = one.size;
+                chamfer_sides_impl(
+                    body,
+                    None,
+                    &[one.edge],
+                    Along::Facing(one.normal),
+                    distance,
+                    ChamferSecond::Distance(second),
+                    contract,
+                    InTurn::No,
+                )
+                // (this way of asking tells no faces made)
+                .map(|()| Vec::new())
+            })
+            .map(|_| ())
+        }
+        (made, _) => made,
+    };
+    match made {
         Err(e @ Error::TooLarge { .. })
             if in_turn == InTurn::No
                 && matches!(second, ChamferSecond::Angle(_))

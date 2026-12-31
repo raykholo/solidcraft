@@ -52,7 +52,7 @@ const FAR_FROM_ITS_LINES: f64 = 0.25;
 
 /// How far a piece that comes off the part may be from the chamfer's own lines, as a part of the smaller
 /// distance asked ([`keeps_its_lines`]): well over what a trace is fitted to, well under what is seen.
-const NEAR_ITS_LINES: f64 = 1e-3;
+pub(super) const NEAR_ITS_LINES: f64 = 1e-3;
 
 /// The same for a piece made with one pair of offsets: the tenth up to which such a chamfer stands on its
 /// right side too (`one_pair_changes_the_sizes` in the kernel's `two_offsets`).
@@ -242,7 +242,7 @@ impl OwnMarks {
 ///
 /// # Errors
 /// The kernel's from the topology reads.
-fn meets_another(b: &Brep, e: EdgeId, edges: &[EdgeId]) -> solidcore::Result<bool> {
+pub(super) fn meets_another(b: &Brep, e: EdgeId, edges: &[EdgeId]) -> solidcore::Result<bool> {
     let ends = |e| {
         solidcore::topology::edge::start_end_vertices(b, e)
             .map(|(start, end)| [start, end].into_iter().flatten())
@@ -678,12 +678,22 @@ fn without(
 /// piece's boundary: a piece too small does not come to it, one too large has the middle inside. A
 /// part that is hollow there has nothing to cut. True where the lines are not known.
 fn keeps_its_lines(planned: &Planned, taken: &Body, near: f64) -> Result<bool> {
-    let Some(lines) = &planned.lines else {
-        return Ok(true);
-    };
+    match &planned.lines {
+        Some(lines) => lies_along(lines, &planned.snapshot, taken, near),
+        None => Ok(true),
+    }
+}
+
+/// Whether both ends and the middle of each of a chamfer's own `lines` are on the boundary of `cut`, to within
+/// `near` of the smaller distance asked, wherever `part`, the part before the chamfer, has them. `cut` is what
+/// the chamfer takes off the part, or the part it leaves: the chamfer bounds both.
+///
+/// # Errors
+/// The kernel's errors from the reads.
+pub(super) fn lies_along(lines: &OwnLines, part: &Body, cut: &Body, near: f64) -> Result<bool> {
     let points: Vec<[f64; 3]> = lines.marks().iter().map(|x| [x.x, x.y, x.z]).collect();
     let room = lines.part_of_the_smaller(near);
-    let there = with_body("other_side", &planned.snapshot, |k, b| {
+    let there = with_body("other_side", part, |k, b| {
         let hollow = |at: &std::result::Result<Located, _>| {
             matches!(
                 at,
@@ -704,7 +714,7 @@ fn keeps_its_lines(planned: &Planned, taken: &Body, near: f64) -> Result<bool> {
         .filter(|&(_, there)| there)
         .map(|(p, _)| (p, room))
         .collect();
-    with_body("other_side", taken, |k, b| {
+    with_body("other_side", cut, |k, b| {
         let at = locate_points_with_tolerances(k, b, &wanted);
         Ok(Ok::<_, Error>(
             at.iter().all(|at| matches!(at, Ok(Located::OnBoundary))),
