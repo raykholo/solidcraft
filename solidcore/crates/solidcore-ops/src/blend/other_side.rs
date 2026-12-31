@@ -317,17 +317,19 @@ fn lay_out(body: &Body, asked: Asked<'_>) -> Result<LaidOut> {
         );
         Ok(Ok::<_, Error>((wider, Some(laid_out))))
     })??;
-    let planned = laid_out.map(|(size, reach, watch, middle, between, lines, expect)| Planned {
-        snapshot,
-        seen,
-        size,
-        reach,
-        watch,
-        middle,
-        between,
-        lines,
-        expect,
-    });
+    let planned = laid_out.map(
+        |(size, reach, watch, middle, between, lines, expect)| Planned {
+            snapshot,
+            seen,
+            size,
+            reach,
+            watch,
+            middle,
+            between,
+            lines,
+            expect,
+        },
+    );
     Ok(LaidOut { wider, planned })
 }
 

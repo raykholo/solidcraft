@@ -1002,7 +1002,9 @@ mod tests {
             panic!("sections");
         };
         assert!(first.iter().all(|x| x.z < -0.076 && x.z > -2.0));
-        assert!(last.iter().all(|x| far.past(*x) > 0.076 && far.past(*x) < 2.0));
+        assert!(last
+            .iter()
+            .all(|x| far.past(*x) > 0.076 && far.past(*x) < 2.0));
         for i in 0..=40 {
             let here = s.at(from + (to - from) * f64::from(i) / 40.0).unwrap();
             let [p, q] = here.feet;
