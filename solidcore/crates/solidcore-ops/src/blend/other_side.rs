@@ -4,6 +4,11 @@
 //! points of a part a chamfer cannot get to ([`solidcore::blend::chamfer_reach`]); here every pass of
 //! a chamfer is held to them ([`Watch`]), and the part is built from what is known to come off it
 //! ([`other_side`]).
+//!
+//! A chamfer can also keep the right side and cut far too much or too little of it, as a sound solid
+//! (tangency-labs/solidcraft#42377). Between a flat and the outside of a cone or a cylinder the chamfer's own
+//! lines are known without a trace ([`own_lines`]), so there every pass is held to them too, roughly: a
+//! chamfer that comes near none of them is refused ([`OwnMarks`]).
 
 use std::cell::RefCell;
 
@@ -15,6 +20,8 @@ use solidcore::blend::fillet_executive::session::{
 use solidcore::blend::fillet_geom::p2::edges_apart_on_the_same_faces;
 use solidcore::geom::attribute::{Attribute, Behavior};
 use solidcore::query::api_queries::face_internal_point;
+use solidcore::surface::procedural_blend::chamfer::ChamferSize;
+use solidcore::surface::surface::SurfaceKind;
 use solidcore::topology::brep::p3::brep_copy;
 use solidcore::topology::{EdgeId, FaceId};
 use solidcore::{Brep, EntityRef, Kernel, Point3};
@@ -34,6 +41,14 @@ use crate::{BooleanOp, ChamferSecond, Error, PointClass, Result};
 
 /// Why a chamfer that lost the part's far side is not kept.
 const WRONG_SIDE: &str = "the chamfer kept the corner it should cut off, not the part";
+
+/// Why a chamfer that is nowhere near its own lines is not kept.
+const WRONG_SIZE: &str = "the chamfer came out at other distances than the two asked";
+
+/// How far a pass's chamfer may be from its own lines, as a part of the larger distance asked
+/// ([`OwnMarks`]). Far over what is left to chance by a way of measuring that differs along the edge, or by one
+/// pair of offsets kept for all of it: this refuses a chamfer that is another one, not one a tenth off.
+const FAR_FROM_ITS_LINES: f64 = 0.25;
 
 /// How far a piece that comes off the part may be from the chamfer's own lines, as a part of the smaller
 /// distance asked ([`keeps_its_lines`]): well over what a trace is fitted to, well under what is seen.
@@ -105,12 +120,177 @@ pub(super) fn seen_a_wrong_side() -> bool {
     SEEN.with(|s| matches!(*s.borrow(), Seen::WrongSide(_)))
 }
 
-/// The points of a part that one pass's chamfer cannot get to.
-pub(super) struct Watch(Vec<Witness>);
+/// What one pass's chamfer is held to: the points of the part it cannot get to, and the lines it lies along.
+pub(super) struct Watch {
+    far: Vec<Witness>,
+    lines: Vec<OwnMarks>,
+}
+
+/// Some of the own lines ([`own_lines`]) of the chamfer of one edge of a pass, each by its two ends and its
+/// middle, all on the part before the pass: the ends on its boundary, the middle inside it.
+///
+/// The chamfer is kept where it has one of them. Its ends, a cut across it or another feature may take some
+/// away, but nothing else in the pass takes all. What this finds is a chamfer that cuts far too much. One
+/// that cuts too little leaves the ends of its lines on the part's faces, so it is found only where the
+/// middle is deep under them: [`keeps_its_lines`] and the kernel's own check of one pair of offsets
+/// are the close ones.
+struct OwnMarks {
+    lines: Vec<[[f64; 3]; 3]>,
+    /// How near the part's boundary is to each point of a line it has.
+    near: f64,
+}
+
+impl OwnMarks {
+    /// Those of each of `edges` for a pass of `section`, on the part `b`. An edge has none where its lines are
+    /// not known, where it meets another picked edge at a corner (the two chamfers end each other there), and
+    /// where the chamfer beside it on the same face reaches over all of them.
+    ///
+    /// # Errors
+    /// A cancellation. Lines that cannot be worked out are no reason to refuse a chamfer.
+    fn of(
+        k: &Kernel,
+        b: &mut Brep,
+        edges: &[EdgeId],
+        section: Section<'_>,
+    ) -> solidcore::Result<Vec<OwnMarks>> {
+        let Section::Chamfer { sizes, along } = section else {
+            return Ok(Vec::new());
+        };
+        let mut known = Vec::new();
+        for (i, &e) in edges.iter().enumerate() {
+            let Some(&size) = sizes.get(i).or_else(|| sizes.first()) else {
+                continue;
+            };
+            let first = match (along.get(i), size) {
+                (Some(&first), _) => Some(first),
+                // (equal distances: either face is the first)
+                (None, ChamferSize::Distances([one, two])) if one == two => {
+                    solidcore::topology::edge::faces(b, e, None)?
+                        .first()
+                        .copied()
+                }
+                (None, _) => None,
+            };
+            let Some(first) = first else {
+                continue;
+            };
+            match own_lines(k, b, e, first, size) {
+                Err(e) if e.is_cancelled() => return Err(e),
+                Ok(Some(lines)) => known.push((e, lines)),
+                Ok(None) | Err(_) => {}
+            }
+        }
+        let mut out = Vec::new();
+        for (e, lines) in &known {
+            if meets_another(b, *e, edges)? {
+                continue;
+            }
+            let mut beside = Vec::new();
+            for (other, theirs) in known.iter().filter(|(other, _)| other != e) {
+                if let Some(on_flat) = shares_a_face(b, *e, *other)? {
+                    beside.push((theirs, on_flat));
+                }
+            }
+            let count = lines.between.len();
+            // a quarter, half, and three quarters of the way along
+            let some = [count >> 2, count >> 1, count - (count >> 2)]
+                .into_iter()
+                .filter_map(|i| lines.between.get(i))
+                .filter(|line| {
+                    !beside
+                        .iter()
+                        .any(|(theirs, on_flat)| reached_over(line, theirs, *on_flat))
+                })
+                .map(|&[p, q]| [p, p + (q - p) * 0.5, q].map(|x| [x.x, x.y, x.z]))
+                .filter(|line| {
+                    let at = locate_points(k, b, line);
+                    matches!(
+                        at.as_slice(),
+                        [
+                            Ok(Located::OnBoundary),
+                            Ok(Located::InRegion {
+                                material: Some(true),
+                                ..
+                            }),
+                            Ok(Located::OnBoundary)
+                        ]
+                    )
+                })
+                .collect::<Vec<_>>();
+            if !some.is_empty() {
+                out.push(OwnMarks {
+                    lines: some,
+                    near: lines.part_of_the_larger(FAR_FROM_ITS_LINES),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether `b`, the part after the pass, has none of them.
+    fn lost(&self, k: &Kernel, b: &Brep) -> bool {
+        !self.lines.iter().any(|line| {
+            let points = line.map(|p| (p, self.near));
+            locate_points_with_tolerances(k, b, &points)
+                .iter()
+                .all(|at| matches!(at, Ok(Located::OnBoundary)))
+        })
+    }
+}
+
+/// Whether `e` has a vertex in common with another of `edges`.
+///
+/// # Errors
+/// The kernel's from the topology reads.
+fn meets_another(b: &Brep, e: EdgeId, edges: &[EdgeId]) -> solidcore::Result<bool> {
+    let ends = |e| {
+        solidcore::topology::edge::start_end_vertices(b, e)
+            .map(|(start, end)| [start, end].into_iter().flatten())
+    };
+    let own: Vec<_> = ends(e)?.collect();
+    for &other in edges.iter().filter(|&&other| other != e) {
+        if ends(other)?.any(|v| own.contains(&v)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `one` and `other` have a face in common, and whether a flat one is.
+///
+/// # Errors
+/// The kernel's from the topology reads.
+fn shares_a_face(b: &Brep, one: EdgeId, other: EdgeId) -> solidcore::Result<Option<bool>> {
+    let theirs = solidcore::topology::edge::faces(b, other, None)?;
+    let mut shared = None;
+    for f in solidcore::topology::edge::faces(b, one, None)? {
+        if theirs.contains(&f) {
+            let flat = b
+                .face(f)?
+                .surface
+                .as_ref()
+                .is_some_and(|s| matches!(s.kind(), SurfaceKind::Plane(_)));
+            shared = Some(flat || shared == Some(true));
+        }
+    }
+    Ok(shared)
+}
+
+/// Whether the chamfer of the lines `theirs` reaches over the end of `line` on the face the two share: the flat
+/// where `on_flat`, else the round one.
+fn reached_over(&[p, q]: &[Point3; 2], theirs: &OwnLines, on_flat: bool) -> bool {
+    let (own, inward) = if on_flat { (p, p - q) } else { (q, q - p) };
+    theirs
+        .between
+        .iter()
+        .map(|&[p, q]| if on_flat { p } else { q })
+        .min_by(|a, b| a.distance(own).total_cmp(&b.distance(own)))
+        .is_some_and(|nearest| (nearest - own).dot(inward) <= 0.0)
+}
 
 impl Watch {
-    /// Those of `b` for a pass of `edges` with `section`; `None` for one that is no chamfer, or whose reach the
-    /// kernel does not bound. `b` is left as it was, trim curves included.
+    /// That of `b` for a pass of `edges` with `section`; `None` for one that is no chamfer, or that is held
+    /// to nothing: its reach is not bounded by the kernel, and its lines are not known. `b` is left as it was, trim curves included.
     ///
     /// # Errors
     /// A cancellation. A point that cannot be read is no reason to refuse a chamfer: the pass then
@@ -124,26 +304,24 @@ impl Watch {
         let Section::Chamfer { sizes, .. } = section else {
             return Ok(None);
         };
-        let watched = b.with_rollback(
-            |b| {
-                let Some(reach) = ChamferReach::of(k, b, edges, sizes)? else {
-                    return Ok(None);
-                };
-                reach.beyond(k, b, edges).map(Some)
-            },
+        let far = |b: &mut Brep| {
+            let Some(reach) = ChamferReach::of(k, b, edges, sizes)? else {
+                return Ok(Vec::new());
+            };
+            reach.beyond(k, b, edges)
+        };
+        let (far, lines) = b.with_rollback(
+            |b| Ok((far(b), OwnMarks::of(k, b, edges, section))),
             |_| false,
-        );
-        match watched {
-            Ok(points) => Ok(points.filter(|p| !p.is_empty()).map(Watch)),
-            Err(e) if e.is_cancelled() => Err(e),
-            Err(_) => Ok(None),
-        }
+        )?;
+        let (far, lines) = (unless_cancelled(far)?, unless_cancelled(lines)?);
+        Ok((!far.is_empty() || !lines.is_empty()).then_some(Watch { far, lines }))
     }
 
-    /// Whether a point is gone from the boundary of `b`, the part after the pass.
+    /// Whether a point out of the chamfer's reach is gone from the boundary of `b`, the part after the pass.
     fn lost(&self, k: &Kernel, b: &Brep) -> bool {
         let unnamed: Vec<[f64; 3]> = self
-            .0
+            .far
             .iter()
             .filter(|w| !w.still_named(k, b))
             .map(|w| [w.at.x, w.at.y, w.at.z])
@@ -155,13 +333,14 @@ impl Watch {
     }
 
     /// The refusal of the pass's result `b` where it lost a point the chamfer cannot get to, noted
-    /// for [`watching`].
+    /// for [`watching`], or where the chamfer of an edge has none of its own lines.
     ///
     /// # Errors
     /// Those of the copy that is noted.
     pub(super) fn refused(&self, k: &mut Kernel, b: &Brep) -> solidcore::Result<Option<Error>> {
         if !self.lost(k, b) {
-            return Ok(None);
+            let other = self.lines.iter().any(|marks| marks.lost(k, b));
+            return Ok(other.then_some(Error::Unsupported(WRONG_SIZE)));
         }
         if SEEN.with(|s| matches!(*s.borrow(), Seen::None)) {
             let chip = Chip {
@@ -171,6 +350,17 @@ impl Watch {
             SEEN.with(|s| s.replace(Seen::WrongSide(Box::new(chip))));
         }
         Ok(Some(Error::Unsupported(WRONG_SIDE)))
+    }
+}
+
+/// `found`, or nothing where it could not be read: no reason to refuse a chamfer.
+///
+/// # Errors
+/// A cancellation.
+fn unless_cancelled<T>(found: solidcore::Result<Vec<T>>) -> solidcore::Result<Vec<T>> {
+    match found {
+        Err(e) if !e.is_cancelled() => Ok(Vec::new()),
+        found => found,
     }
 }
 
@@ -264,7 +454,11 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
         Ok(Ok::<_, Error>(Some((
             (distance, second),
             reach,
-            Watch(far),
+            // (its own lines are looked at more closely here: [`keeps_its_lines`])
+            Watch {
+                far,
+                lines: Vec::new(),
+            },
             middle,
             between,
             lines,
@@ -614,7 +808,6 @@ fn less(
 mod tests {
     use super::*;
     use crate::blend::{blend, Blend, Corners};
-    use solidcore::surface::procedural_blend::chamfer::ChamferSize;
 
     /// The top front edge of the box 10 by 10 by 10 at the origin.
     const EDGE: [f64; 3] = [5.0, 0.0, 10.0];
@@ -822,6 +1015,47 @@ mod tests {
             let left = part.volume(1e-10).unwrap();
             assert!((left - 6_646.326_289).abs() < 1e-3, "{one_pair}: {left}");
         }
+    }
+
+    /// A pass that cuts the shaft at the picked edge, but to far other distances than asked, is refused though
+    /// all that is out of its reach is still there: here to twice both. The contacts are then between 0.43 and
+    /// 0.81 inside what was cut off, and the middle 0.58 or more, and a quarter of the larger distance is
+    /// 0.425. A few parts in a hundred off is not looked at here.
+    #[test]
+    fn a_pass_far_from_its_own_lines_is_refused() {
+        let part = shaft();
+        let edge = edge_at(&part, ON_THE_SHAFT);
+        let watch = with_body("other_side", &part, |k, b| {
+            let e = b.edge_list()[edge];
+            let along = Along::Facing([0.0, 1.0, 0.0]);
+            let along = first_faces(k, b, None, &[e], along)?.unwrap();
+            let section = Section::Chamfer {
+                sizes: &[ChamferSize::Distances([1.7, 1.38])],
+                along: &along,
+            };
+            Ok(Ok::<_, Error>(Watch::of(k, b, &[e], section)?))
+        })
+        .unwrap()
+        .unwrap()
+        .unwrap();
+        assert_eq!(watch.lines.len(), 1);
+        assert_eq!(watch.lines[0].lines.len(), 3);
+        let refused = |sizes| {
+            let left = cut(&shaft(), &corner_of(sizes));
+            with_body("other_side", &left, |k, b| {
+                Ok(Ok::<_, Error>(watch.refused(k, b)?))
+            })
+            .unwrap()
+            .unwrap()
+        };
+        for sizes in [[1.7, 1.38], [1.75, 1.42]] {
+            assert!(refused(sizes).is_none(), "{sizes:?}");
+        }
+        let error = refused([3.4, 2.76]);
+        assert!(
+            matches!(error, Some(Error::Unsupported(WRONG_SIZE))),
+            "{error:?}"
+        );
     }
 
     /// Of two corners cut off, one with its sizes kept goes before one made with one pair of offsets, and
