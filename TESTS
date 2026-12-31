@@ -1,0 +1,8 @@
+craft-plugin own_undo
+solidcraft-engine own_undo
+solidcraft-engine undoes_its_own_step
+solidcraft-engine made_every_step
+solidcraft-ui-egui made_every_step
+solidcraft-ui-egui own_undo
+solidcraft-ui-egui undo_merge
+solidcraft-ui-egui merge_undo
