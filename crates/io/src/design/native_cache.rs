@@ -583,6 +583,25 @@ fn same_mesh(a: &solidcraft_kernel::Body, b: &solidcraft_kernel::Body) -> bool {
         && a.paint() == b.paint()
 }
 
+/// The bodies of a model cache as [`encode_model_with_budget`] wrote it, for the parts written
+/// beside it: the unpacked bodies, and where each distinct one is in them.
+pub(super) fn written_bodies(manifest: &[u8], payload: &[u8]) -> Option<(Vec<u8>, Vec<std::ops::Range<usize>>)> {
+    #[derive(serde::Deserialize)]
+    struct Slices {
+        slices: Vec<[usize; 2]>,
+        unpacked: usize,
+    }
+    let slices: Slices = serde_json::from_slice(manifest).ok()?;
+    let data = repeats::unpack(payload, slices.unpacked)?;
+    let places = slices.slices.iter().map(|[offset, length]| Some(*offset..offset.checked_add(*length)?)).collect::<Option<_>>()?;
+    Some((data, places))
+}
+
+/// Whether a stored body is a mesh body, which has no exact body.
+pub(super) fn is_mesh_body(bytes: &[u8]) -> bool {
+    bytes.starts_with(MESH_TAG)
+}
+
 /// A body of the cache's payload, mesh or B-rep by the slice's tag.
 fn decode_cached_body(bytes: &[u8]) -> Option<solidcraft_kernel::Body> {
     if bytes.starts_with(MESH_TAG) { decode_mesh_body(bytes) } else { solidcraft_kernel::decode_native_body(bytes).ok() }
@@ -1281,7 +1300,7 @@ pub(super) fn read_bodies<R: Read + Seek>(reader: &mut PackageReader<R>, payload
 /// payload.
 pub(super) fn decode_geometry<R: Read + Seek>(reader: &mut PackageReader<R>, mut manifest: Value) -> Result<SavedModel> {
     let part = |k: &str| manifest.get(k).unwrap_or(&Value::Null);
-    let data = read_bodies(reader, part("payload"), part("unpacked"))?;
+    let data = Arc::new(read_bodies(reader, part("payload"), part("unpacked"))?);
     let count = |v: Option<&Value>| v.and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).ok_or_else(|| invalid("model cache number"));
     let slices = manifest
         .get("slices")
@@ -1290,6 +1309,7 @@ pub(super) fn decode_geometry<R: Read + Seek>(reader: &mut PackageReader<R>, mut
         .ok_or_else(|| invalid("cached bodies"))?;
     let mut end = 0usize;
     let mut parts = Vec::with_capacity(slices.len());
+    let mut places = Vec::with_capacity(slices.len());
     for s in slices {
         let (offset, length) = (count(s.get(0))?, count(s.get(1))?);
         if offset != end {
@@ -1297,11 +1317,17 @@ pub(super) fn decode_geometry<R: Read + Seek>(reader: &mut PackageReader<R>, mut
         }
         end = end.checked_add(length).ok_or_else(|| invalid("cached body length"))?;
         parts.push(data.get(offset..end).ok_or_else(|| invalid("truncated cached body"))?);
+        places.push((places.len(), offset..end));
     }
     if end != data.len() {
         return Err(invalid("trailing cached data"));
     }
-    let decoded = solidcraft_kernel::map_on_threads(&parts, 16, |bytes| decode_cached_body(bytes));
+    // A body stored with its finished mesh and a summary is decoded when something first asks for
+    // its geometry; every other body is decoded here.
+    let stored = super::reference_meshes::find(reader, &parts);
+    let decoded = solidcraft_kernel::map_on_threads(&places, 16, |(index, place)| {
+        stored.unread_body(*index, &data, place.clone()).or_else(|| decode_cached_body(data.get(place.clone())?))
+    });
     let unique = decoded.into_iter().map(Option::flatten).collect::<Option<Vec<_>>>().ok_or_else(|| invalid("cached body"))?;
     let body = |v: Option<&Value>| unique.get(count(v)?).ok_or_else(|| invalid("cached body index"));
     let shares = manifest
@@ -1331,7 +1357,7 @@ pub(super) fn decode_geometry<R: Read + Seek>(reader: &mut PackageReader<R>, mut
     if solidcraft_kernel::persistent_cache_backend().is_none() {
         return Err(invalid("model cache disabled after an explicit kernel override"));
     }
-    let references = super::reference_meshes::read(reader, &unique, &parts);
+    let references = stored.references(&unique);
     Ok(SavedModel { references, records, bodies })
 }
 

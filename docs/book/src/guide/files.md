@@ -614,7 +614,9 @@ made and remains separate from the model.
 For a design published on the web, scripts can save with `reference_meshes: true` on
 `file.save` or `file.save_as`. The CLI's `run --save` and `exec --save` accept
 `--reference-meshes`. This makes missing reference meshes and keeps each body definition once,
-so the browser can publish them before starting mesh workers. It adds save work and file size;
+so the browser can publish them before starting its mesh worker, and shows the design without
+reading its exact bodies: each one is read when you first measure, edit, or export it. It adds
+save work and file size;
 the default is false. A later ordinary save drops these optional meshes. Changed definitions,
 incompatible mesh versions and damaged chunks use the normal mesher. Reference meshes are
 display data, never a replacement for native bodies. See [Design containers](../../../design-container.md#finished-reference-meshes)

@@ -146,30 +146,38 @@ their document and container bytes are unchanged. This is separate from the warm
 
 Each Deflate-compressed `cache/reference/<64 lowercase SHA-256 digits>.bin` contains one
 reference mesh. Its name hashes the exact native-body bytes already used by the saved model
-(or that model's lossless source-mesh encoding for a mesh body). The uncompressed header is
-`SCREF001` (8 bytes), `REFERENCE_MESHER_VERSION` (u32 little-endian), then the native hash
-(32 bytes). This constant lives beside the mesher's tolerances in `solidcore-tess`; raise it
-when reference results change, including normals, edge samples and flags. Fixed-body canaries
-in `display_mesh_tests.rs` fail with instructions to raise it and update their expectations.
+(or that model's lossless source-mesh encoding for a mesh body). The uncompressed header is 80
+bytes: `SCREF002` (8 bytes), `REFERENCE_MESHER_VERSION` (u32 little-endian), the native hash
+(32 bytes), the length of the body's summary (u32) and the SHA-256 of that summary (32 bytes).
+The summary follows, then the mesh. `REFERENCE_MESHER_VERSION` lives beside the mesher's tolerances
+in `solidcore-tess`; raise it when reference results change, including normals, edge samples and
+flags. Fixed-body canaries in `display_mesh_tests.rs` fail with instructions to raise it and
+update their expectations.
 
-The rest is the lossless worker encoding, implemented once in `solidcraft-geom::mesh_wire`:
+The summary answers what is asked of a body before it is drawn (see
+[Opening without the exact bodies](#opening-without-the-exact-bodies)). It is absent (length 0)
+for a mesh body, for a body another kernel holds, and for one that reads back with a note. A
+body only an earlier step of the timeline has is never drawn: its part holds a summary and no
+mesh.
+
+The mesh is in the lossless worker encoding, implemented once in `solidcraft-geom::mesh_wire`:
 u32 counts; f64 position and normal triples; triangle index triples plus a u32 face label;
 edge polylines; three byte-boolean lists (seams, smooth and sharp); and edge-face lists. All
 numbers are little-endian. The edge count's high bit records `display_only_edges` for source
 mesh outlines; native worker packets have that bit clear and retain their original encoding.
 No f32 conversion or quantisation is used. One mesh packet is at most 16 MiB, excluding the
-44-byte stored header; the worker's count and buffer limits remain in force. An unsupported
+stored header and the summary (itself at most 16 MiB); the worker's count and buffer limits remain in force. An unsupported
 or over-budget definition is omitted and follows the existing mesher on open.
 
 When adopting a saved model, IO hashes each distinct native slice once, without encoding
 bodies again. Matching display chunks stay compressed in lazy loaders attached to immutable
 body identities. The browser publishes at most one definition per frame through
-`accept_reference`, including all of its rigid occurrences, before admitting a mesh worker.
-Workers receive only sources still missing afterwards. Without an adoptable model, the
+`accept_reference`, including all of its rigid occurrences, before starting its mesh worker.
+The worker receives only sources still missing afterwards. Without an adoptable model, the
 browser checks one definition per frame by encoding its native bytes; the file must supply
 both the native identity and the mesh to avoid this work. Files with no reference chunks keep
-the existing worker scheduling and small-design fallback. Closing or cancelling the open drops
-its loaders and workers. Desktop warm-up also publishes matching chunks from adopted models;
+the existing worker and small-design fallback. Closing or cancelling the open drops
+its loaders and worker. Desktop warm-up also publishes matching chunks from adopted models;
 Normal-quality display uses the stored triangles directly; higher quality and view-dependent
 refinement can still require planning.
 
@@ -180,7 +188,45 @@ bytes and the worker limits. Decompression stops one byte beyond the declared bo
 The outer file, entry-count, path and authoritative-part limits still apply. These chunks stay
 outside signatures, like every other `cache/` part. They introduce no authored JSON field or
 document-format migration: older readers ignore them. Only explicit display publication reads
-them; measurement, export and modelling gain no new cache readers.
+them; measurement, export and modelling read the exact body, never a stored mesh or box.
+
+### Opening without the exact bodies
+
+A body whose part holds a valid summary is opened *known but not loaded*: its bytes stay as they
+are in the unpacked `cache/bodies.bin`, and its exact record is decoded the first time something
+reads it, once for the body and all its placed copies. From then on the record answers
+everything. A body without such a part is decoded while the design opens, as in a design saved
+without these parts. The summary holds the topology (regions, shells, faces with their loops,
+edges with their ends), the record's tolerance, its size in memory, the box of its vertices and
+edges, the box its edge points lie in, whether and how it can be moved without being rebuilt, the
+faces that are blends by definition, the body's size, and what the body carries (colour, paint,
+split lines, face sources, history). It is worked out from the very bytes stored, read back.
+
+What asks for a body between opening a design and showing it, and where the answer comes from:
+
+| Asked by | What it needs | Answered by |
+|---|---|---|
+| Reading `cache/bodies.bin` | every body | the summary; no body is decoded |
+| Restoring fitted rounds and the history | counts and history | the summary |
+| Checking the saved model's records (rim anchors, sketch frames, unchecked faces) | face and edge counts | the summary |
+| The model's memory budget | topology and record size | the summary |
+| Marking fast blend faces when Certify geometry is off | which faces are blends | the summary |
+| Fingerprints and cache keys | the body's identity | no record needed |
+| Placing components | whether the body moves as it is, distance from the origin, topology for the history | the summary |
+| The tree (solid or surface, open or closed) | edge uses and regions | the summary |
+| Names in the tree and colours | the model's records, paint, and the face count | `cache/model.json` and the summary |
+| Accepting a stored mesh | face and edge counts | the summary |
+| Drawing at Normal quality, face to triangle ranges | triangles with a face label each | the stored mesh |
+| Camera fit | the mesh's box, or the outline box before it is ready | the stored mesh, the summary |
+
+These still decode the bodies they ask about: a pick or a pointer over the model that asks the
+kernel, a measure, an edit, an export, a save, a rebuild (also the one behind a model another
+version saved), a display quality other than Normal, the finer mesh of a part zoomed in on, a
+mirrored placement, and a part placed farther from the origin than the kernel's safe distance.
+
+The payload stays in memory until every body read from it is decoded or dropped. A body whose
+bytes cannot be decoded when they are first needed refuses the operation and says why: it is not
+measured or saved as an empty body.
 
 ## Seekable reader (phase 2, first increment)
 

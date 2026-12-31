@@ -825,7 +825,9 @@ fn write_container(
         }
         None => None,
     };
+    let mut saved_bodies = None;
     if let Some((manifest, data)) = cache {
+        saved_bodies = reference_meshes::saved_bodies(&manifest, &data);
         native_cache::take_last_cache_refusal();
         let [manifest_entry, payload_entry] = native_cache::ENTRIES;
         // Deflated whatever the policy: the encoded bodies shrink about fourfold to tenfold, faster
@@ -841,7 +843,7 @@ fn write_container(
         // well, so a design grows by much less than the meshes' raw size.
         writer.part("cache/preview.bin", &data, true)?;
     }
-    reference_meshes::write(&mut writer, budget)?;
+    reference_meshes::write(&mut writer, budget, saved_bodies.as_ref())?;
     if let Some(png) = thumbnail {
         thumbnail::write(&mut writer, png, &metadata)?;
     }
@@ -9365,6 +9367,73 @@ mod tests {
         assert!(parts(&write_design_container(&reopened).unwrap()).keys().all(|name| !name.starts_with("cache/reference/")));
     }
 
+    /// Opening a design with finished meshes and drawing it decodes no body: a part, and the same
+    /// part placed 20 mm along y, get their meshes and boxes from the file. Measuring the box
+    /// decodes that one body, once, and it measures as in the design saved without the meshes:
+    /// a 2 x 3 x 4 box has the volume 2 x 3 x 4 = 24 and the area 2 x (6 + 8 + 12) = 52.
+    #[test]
+    fn a_design_with_finished_meshes_is_drawn_undecoded_and_measuring_decodes_one_body() {
+        let (mut doc, geometry, world, _) = reference_mesh_design();
+        let component = doc.add_component(Some("Part"), 0).unwrap();
+        doc.body_components.insert("Body0".into(), component);
+        let mut moved = solidcraft_doc::IDENTITY;
+        moved[3][1] = 20.;
+        doc.add_occurrence(component, 0, moved).unwrap();
+        let bytes =
+            with_reference_meshes(Some(world), || write_design_container_with_cache(&doc, DesignCompression::Fast, None, Some(&geometry))).unwrap();
+        let plain = write_design_container_with_cache(&doc, DesignCompression::Fast, None, Some(&geometry)).unwrap();
+        let (opened, today) = (read_design_geometry(&bytes).unwrap(), read_design_geometry(&plain).unwrap());
+        assert!(today.bodies.iter().all(|b| b.body.stored_decodes().is_none()), "without the parts every body is decoded at opening");
+        let decoded = |state: &solidcraft_doc::ModelState| state.bodies.iter().map(|b| b.body.stored_decodes()).collect::<Vec<_>>();
+
+        let placed = solidcraft_doc::world_state(&doc, &opened).unwrap();
+        let placed_today = solidcraft_doc::world_state(&doc, &today).unwrap();
+        assert_eq!(placed.bodies.len(), 3);
+        for (b, other) in placed.bodies.iter().zip(&placed_today.bodies) {
+            assert!(b.publish_stored_reference(), "{}", b.name);
+            assert_eq!((b.body.face_count(), b.body.edge_count()), (other.body.face_count(), other.body.edge_count()), "{}", b.name);
+            assert_eq!(b.body.outline_bounds(), other.body.outline_bounds(), "{}", b.name);
+            assert_eq!(b.mesh_bounds(), other.mesh_bounds(), "{}", b.name);
+            assert_eq!(b.mesh_in_place().1, other.mesh_in_place().1, "{}", b.name);
+            assert_eq!(b.mesh_in_place().0.triangle_count(), other.mesh_in_place().0.triangle_count(), "{}", b.name);
+        }
+        assert_eq!(decoded(&opened), [Some(0), Some(0)]);
+        assert_eq!(decoded(&placed), [Some(0); 3]);
+
+        for _ in 0..2 {
+            let (now, then) =
+                (solidcraft_kernel::measure(&opened.bodies[0].body).unwrap(), solidcraft_kernel::measure(&today.bodies[0].body).unwrap());
+            assert!((now.volume - 24.).abs() < 1e-9 && (now.area - 52.).abs() < 1e-9, "{} {}", now.volume, now.area);
+            assert_eq!((now.volume.to_bits(), now.area.to_bits(), now.bbox), (then.volume.to_bits(), then.area.to_bits(), then.bbox));
+            assert_eq!(decoded(&opened), [Some(1), Some(0)], "the box alone, once");
+        }
+    }
+
+    /// A body only an earlier step of the timeline has is not drawn, so it is stored with its
+    /// summary and no mesh: opening the design does not decode it either.
+    #[test]
+    fn a_body_of_an_earlier_step_is_stored_with_its_summary_alone() {
+        let (doc, mut geometry, _, _) = reference_mesh_design();
+        // The model shown holds the box; the cylinder is in the saved bodies only.
+        geometry.records["states"][0]["bodies"] = json!([[0, 1]]);
+        let world = geometry.final_state().unwrap();
+        assert_eq!(world.bodies.len(), 1);
+        let bytes =
+            with_reference_meshes(Some(world), || write_design_container_with_cache(&doc, DesignCompression::Fast, None, Some(&geometry))).unwrap();
+        let parts = parts(&bytes);
+        let mut meshes: Vec<usize> = parts
+            .iter()
+            .filter(|(name, _)| name.starts_with("cache/reference/"))
+            // The 80 bytes of the header, then the summary, then the mesh.
+            .map(|(_, part)| part.len() - 80 - u32::from_le_bytes(part[44..48].try_into().unwrap()) as usize)
+            .collect();
+        meshes.sort_unstable();
+        assert_eq!(meshes.len(), 2);
+        assert!(meshes[0] == 0 && meshes[1] > 0, "{meshes:?}");
+        let opened = read_design_geometry(&bytes).unwrap();
+        assert_eq!(opened.bodies.iter().map(|b| b.body.stored_decodes()).collect::<Vec<_>>(), [Some(0)]);
+    }
+
     #[test]
     fn an_edited_native_definition_loses_only_its_stored_reference() {
         let (doc, mut geometry, _, before) = reference_mesh_design();
@@ -9409,6 +9478,10 @@ mod tests {
         let original = parts(&bytes);
         let name = original.keys().find(|name| name.starts_with("cache/reference/")).unwrap().clone();
         let payload = &original[&name];
+        // The header is the magic 8, the mesher's version 4, the body's digest 32, the summary's
+        // length 4 and its digest 32: 80 bytes. The mesh follows the summary.
+        let mesh = 80 + u32::from_le_bytes(payload[44..48].try_into().unwrap()) as usize;
+        assert!(mesh > 80, "the box has a summary");
         for case in [
             "magic",
             "version",
@@ -9422,27 +9495,30 @@ mod tests {
             "face index",
             "flag",
             "empty mesh",
+            "summary length",
+            "summary digest",
+            "summary",
         ] {
             let mut entries = original.clone();
             let mut damaged = payload.clone();
             match case {
                 "magic" => damaged[0] ^= 1,
                 "empty mesh" => {
-                    damaged.truncate(44);
+                    damaged.truncate(mesh);
                     damaged.extend([0; 32]);
                 }
                 "version" => damaged[8..12].copy_from_slice(&u32::MAX.to_le_bytes()),
                 "native hash" => damaged[12] ^= 1,
-                "counts" => damaged[44..48].copy_from_slice(&u32::MAX.to_le_bytes()),
+                "counts" => damaged[mesh..mesh + 4].copy_from_slice(&u32::MAX.to_le_bytes()),
                 "truncated" => {
                     damaged.pop();
                 }
-                "oversized" => damaged.resize(45 + solidcraft_geom::mesh_wire::LIMIT, 0),
+                "oversized" => damaged.resize(81 + (16 << 20) + solidcraft_geom::mesh_wire::LIMIT, 0),
                 "trailing" => damaged.push(0),
-                "nonfinite" => damaged[48..56].copy_from_slice(&f64::NAN.to_le_bytes()),
+                "nonfinite" => damaged[mesh + 4..mesh + 12].copy_from_slice(&f64::NAN.to_le_bytes()),
                 "triangle index" | "face index" | "flag" => {
                     let word = |at| u32::from_le_bytes(payload[at..at + 4].try_into().unwrap_or_else(|e| panic!("{case}: {e}"))) as usize;
-                    let normals = 48 + word(44) * 24;
+                    let normals = mesh + 4 + word(mesh) * 24;
                     let triangles = normals + 4 + word(normals) * 24;
                     if case == "triangle index" {
                         damaged[triangles + 4..triangles + 8].copy_from_slice(&u32::MAX.to_le_bytes());
@@ -9459,13 +9535,27 @@ mod tests {
                         damaged[at + 4] = 2;
                     }
                 }
+                "summary length" => damaged[44..48].copy_from_slice(&u32::MAX.to_le_bytes()),
+                "summary digest" => damaged[48] ^= 1,
+                "summary" => damaged[90] ^= 1,
                 _ => panic!("unknown row {case}"),
             }
             entries.insert(name.clone(), damaged);
             let file = package(&entries);
             let opened = read_design_geometry(&file).unwrap_or_else(|| panic!("{case}: native model still opens"));
+            // The mesh of a part whose summary alone is damaged is still the body's.
+            let meshes = if matches!(case, "summary digest" | "summary") { 2 } else { 1 };
             let accepted = opened.bodies.iter().filter(|b| b.publish_stored_reference()).count();
-            assert_eq!(accepted, 1, "{case}: only the damaged chunk is ignored");
+            assert_eq!(accepted, meshes, "{case}: only the damaged chunk is ignored");
+            // Damage before the mesh is found when the design is opened: that body is decoded then.
+            let whole = matches!(case, "counts" | "truncated" | "trailing" | "nonfinite" | "triangle index" | "face index" | "flag" | "empty mesh");
+            let unread = opened.bodies.iter().filter(|b| b.body.stored_decodes().is_some()).count();
+            assert_eq!(unread, if whole { 2 } else { 1 }, "{case}: a body without its summary is decoded at opening");
+            for (body, volume) in opened.bodies.iter().zip([24., 20. * std::f64::consts::PI]) {
+                // The box is 2 x 3 x 4 and the cylinder's volume is pi x 2^2 x 5.
+                let found = solidcraft_kernel::measure(&body.body).unwrap().volume;
+                assert!((found - volume).abs() < 1e-6, "{case}: volume {found}");
+            }
             assert!(crate::read_design(&file).is_ok(), "{case}: document still opens");
         }
     }
