@@ -17191,7 +17191,9 @@ fn between_walls_first<T>(
     attempt: impl Fn() -> Result<T>,
 ) -> Result<Option<BuiltFirst<T>>> {
     use other_side::BetweenWalls;
-    use solidcore::blend::fillet_executive::session::with_traces_ending_at_the_edge;
+    use solidcore::blend::fillet_executive::session::{
+        noting_narrow_rims, with_traces_ending_at_the_edge,
+    };
 
     if matches!(rim_chamfers(), RimChamfers::Only | RimChamfers::Asked) {
         return Ok(None);
@@ -17216,7 +17218,9 @@ fn between_walls_first<T>(
         }
     }
     let traced = crate::attempts::run("ops.blend.chamfer_traces_ending_at_the_edge", || {
-        crate::body::expecting_unchanged(body, edits, || with_traces_ending_at_the_edge(attempt))
+        crate::body::expecting_unchanged(body, edits, || {
+            with_traces_ending_at_the_edge(|| noting_narrow_rims(attempt))
+        })
     });
     match traced {
         Ok(made) => Ok(Some(BuiltFirst::Traced(made))),
