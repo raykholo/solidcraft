@@ -1,0 +1,10 @@
+solidcraft-kernel-solidcore nearest
+solidcraft-kernel-solidcore held
+solidcraft-kernel-solidcore loopback
+solidcraft-doc appearance
+solidcraft-engine appearance
+solidcraft-engine face_at
+solidcraft-engine face_name
+solidcraft-engine inspect
+solidcraft-engine split_face
+solidcraft-engine delete_face
