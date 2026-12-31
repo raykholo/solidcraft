@@ -1287,6 +1287,12 @@ its occurrences, and undo restores them. Mirror refuses an Amalgamate that inclu
 New bodies: a reflected part cannot be represented by a placement of the same
 component without a symmetry check. Use `new: false` to mirror only Remove and Add.
 
+An independent copy of a part (Paste New) places its own New bodies, once, as further
+occurrences of the same linked component. Pasted into another design, the part brings that
+component along. A packaged design keeps New bodies with the Amalgamate that places them.
+A joint to a New occurrence is not copied: the reply says so, and pasting into another
+design is refused while the copied part has one.
+
 `component.update_links` refreshes the whole tool: Remove, Add and New together, in
 every Amalgamate using the same file, tag, row and parameters, including its pattern
 and mirror copies, as one undo step. With

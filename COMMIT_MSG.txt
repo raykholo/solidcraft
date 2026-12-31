@@ -1,0 +1,21 @@
+Place press-in nuts, studs, and standoffs from one dialog
+
+Assemble › Components has two new buttons, Amalgam Tag and Amalgamate.
+
+- Amalgam Tag marks the bodies of a design as Remove, Add, or New and sets
+  where the tool sits, so the design can be placed in others.
+- Amalgamate places such a tool at sketch points, circle centres, or saved
+  joint origins. It always cuts first and joins second. New bodies come in
+  as linked components, one definition with one placement for each place.
+- Press-in nuts, flush nuts, studs, and blind standoffs are built in, with a
+  size to choose. The sheet thickness is filled in from the picked sheet, and
+  the holes stay in the flat pattern.
+- Rectangular, Circular, and Path Pattern copy the holes and the parts. Mirror
+  copies tools without New bodies.
+- Update Links refreshes the holes and the parts of a tool together. Until
+  then, nothing changes when the tool's file is edited.
+- A copied part places its own nuts once, and a packaged design keeps its
+  nuts with the holes they belong to.
+
+A tool that cuts or joins needs the bodies to do it to. Only New can be left
+out, so a nut never comes without its hole.
