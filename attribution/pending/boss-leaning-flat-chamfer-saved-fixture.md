@@ -1,0 +1,1 @@
+| `crates/engine/src/tests/fixtures/boss_leaning_flat_chamfer_0_78_0.sc` | SolidCraft | made for the test, not from anyone's model: A round boss on a plate with a flat that leans 1 in 40, and a chamfer on one edge of the flat, saved by SolidCraft 0.78.0 | MIT OR Apache-2.0 |
