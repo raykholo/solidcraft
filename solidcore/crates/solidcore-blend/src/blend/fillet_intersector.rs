@@ -2528,6 +2528,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             let built = match self.build_flush_geometry(solver, k, pseudo, &pnts, &knots, out) {
                 Ok(built) => built,
                 Err(error) => {
+                    eprintln!("DIAG build failed {error:?}");
                     if !matches!(
                         error.blend_failure(),
                         Some(BlendFailure::Trace(TraceFailure::SkinningFailed))
@@ -2698,6 +2699,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
         original: &mut Option<Vec<TsectPnt>>,
         failed: &[[f64; 2]],
     ) -> Result<Option<(Vec<TsectPnt>, Vec<f64>)>> {
+        eprintln!("DIAG cut_unused_run_on failed={failed:?} taken={}", original.is_none());
         let Some(original) = original.take() else {
             return Ok(None);
         };

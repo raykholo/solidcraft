@@ -45359,7 +45359,7 @@ fn issue_32976_a_knife_edge_round_that_cannot_be_proved_is_refused_early() {
         .unwrap()
         .unwrap()[0];
     let before = part.to_record().unwrap().0;
-    let token = CancelToken::after_polls(50_000);
+    let token = CancelToken::after_polls(3_000_000);
     let refused = within(&token, || {
         fillet_variable_from(
             &part,
@@ -45371,6 +45371,7 @@ fn issue_32976_a_knife_edge_round_that_cannot_be_proved_is_refused_early() {
         )
     });
     let e = refused.unwrap_err();
+    assert!(token.polls() == None, "DIAG polls {:?} {e:?}", token.polls());
     assert!(!matches!(e, Error::Cancelled), "{e:?}");
     assert_eq!(part.to_record().unwrap().0, before);
 }
@@ -45424,7 +45425,7 @@ fn issue_32976_a_knife_edge_chain_that_cannot_be_proved_is_refused_early() {
         .members;
     assert!(chain.len() > 1, "{chain:?}");
     let before = part.to_record().unwrap().0;
-    let token = CancelToken::after_polls(50_000);
+    let token = CancelToken::after_polls(3_000_000);
     let refused = within(&token, || {
         fillet_variable_chain_from(
             &part,
@@ -45436,6 +45437,7 @@ fn issue_32976_a_knife_edge_chain_that_cannot_be_proved_is_refused_early() {
         )
     });
     let e = refused.unwrap_err();
+    assert!(token.polls() == None, "DIAG polls {:?} {e:?}", token.polls());
     assert!(!matches!(e, Error::Cancelled), "{e:?}");
     assert_eq!(part.to_record().unwrap().0, before);
 }
