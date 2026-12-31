@@ -30,6 +30,8 @@ struct Open {
     serial: u64,
     world: Arc<ModelState>,
     schedule: schedule::Schedule,
+    stored: schedule::Stored,
+    archive: Option<solidcraft_engine::io::ReferenceMeshArchive>,
     workers: Vec<Worker>,
     build: Option<String>,
     slot: usize,
@@ -87,8 +89,15 @@ impl Loader {
                 .and_then(|d| d.query_selector("link[rel='solidcraft-wasm'][href$='_bg.wasm']").ok().flatten())
                 .and_then(|e| e.get_attribute("href"))
                 .filter(|s| persist && s.contains("solidcraft-web-"));
+            let archive = if world.bodies.iter().all(|body| body.reference_ready() || body.has_stored_reference()) {
+                None
+            } else {
+                app.file_load.browser_mesh_path().and_then(solidcraft_engine::io::read_design_reference_meshes)
+            };
             self.0 = Some(Open {
                 serial,
+                stored: schedule::Stored::new(&world, archive.is_some()),
+                archive,
                 world,
                 schedule: schedule::Schedule::new(serial, workers, work),
                 workers: (0..workers).map(|_| Worker::default()).collect(),
@@ -193,6 +202,17 @@ impl Open {
     }
 
     fn advance(&mut self, ctx: &egui::Context, now: f64) {
+        let archive = &mut self.archive;
+        if !self.stored.advance(&self.world, |body| {
+            if let Some(archive) = archive {
+                let _ = archive.publish(body);
+            } else {
+                let _ = body.publish_stored_reference();
+            }
+        }) {
+            self.cached = true;
+            return;
+        }
         // Round-robin polling copies, decodes and applies only ONE packet per
         // frame, even if all workers (or disk lookups) finish together.
         if let Some(worker) = self.schedule.poll_next()

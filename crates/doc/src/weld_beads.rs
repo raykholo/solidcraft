@@ -98,7 +98,7 @@ impl SavedModel {
         records.as_object_mut()?.remove(RECORDS);
         let bodies = self.bodies.get(..first)?.to_vec();
         let beads = stay.into_iter().filter_map(|r| self.beads_of(r)).collect();
-        Some((SavedModel { records, bodies }.with_weld_beads(beads), kept))
+        Some((SavedModel { references: Default::default(), records, bodies }.with_weld_beads(beads), kept))
     }
 
     /// The records of beads that can be read, of a file nothing vouches for. Each solid is one weld's bead,

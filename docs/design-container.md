@@ -72,8 +72,10 @@ whatever its size. There are at most 65,534 entries, one for each
 different embedded mesh among them; 0.70 and earlier read at most 10,000. A
 [signed](formats/cose-provenance.md) save holds at most 10,000 signed parts.
 Duplicate/ambiguous entry names, path traversal, damaged lists of entries and multi-disk packages are
-refused. Entries are read in memory; no archive paths are extracted to the filesystem. Exact part lengths and ZIP CRCs are
-checked, along with blob hashes. Hashes detect correspondence and corruption, not trust.
+refused. Optional reference chunks that exceed part or aggregate expansion limits are discarded
+without increasing those limits. Entries are read in memory; no archive paths are extracted to the
+filesystem. Exact part lengths and ZIP CRCs are checked, along with blob hashes. Hashes detect
+correspondence and corruption, not trust.
 
 Saving retains the existing temporary-file/flush/rename protocol and `.bak` backup.
 Recovery reads both older JSON and new containers. Browser OPFS, downloads and recovery
@@ -130,6 +132,55 @@ Desktop Open takes the evaluation from the model cache when the file keeps one f
 this document and build (see below); otherwise it evaluates the timeline, as
 design reading in the CLI and browser does. The saved picture is not an
 interactive viewport.
+
+## Finished reference meshes
+
+`file.save` and `file.save_as` accept `reference_meshes: true` (default false). The CLI's
+`run --save` and `exec --save` also accept `--reference-meshes`. This finishes cold reference
+meshes, in groups of at most eight definitions in parallel on desktop, and stores each distinct
+native definition once. It uses `ModelBody::reference_body` and `display_tol`, regardless of
+viewport quality or occurrence placement. A cancelled save stops through its existing watch
+and atomic writer. Ordinary saves omit all these parts, including ones from the opened file;
+their document and container bytes are unchanged. This is separate from the warm, coarse
+`cache/preview.bin` described above.
+
+Each Deflate-compressed `cache/reference/<64 lowercase SHA-256 digits>.bin` contains one
+reference mesh. Its name hashes the exact native-body bytes already used by the saved model
+(or that model's lossless source-mesh encoding for a mesh body). The uncompressed header is
+`SCREF001` (8 bytes), `REFERENCE_MESHER_VERSION` (u32 little-endian), then the native hash
+(32 bytes). This constant lives beside the mesher's tolerances in `solidcore-tess`; raise it
+when reference results change, including normals, edge samples and flags. Fixed-body canaries
+in `display_mesh_tests.rs` fail with instructions to raise it and update their expectations.
+
+The rest is the lossless worker encoding, implemented once in `solidcraft-geom::mesh_wire`:
+u32 counts; f64 position and normal triples; triangle index triples plus a u32 face label;
+edge polylines; three byte-boolean lists (seams, smooth and sharp); and edge-face lists. All
+numbers are little-endian. The edge count's high bit records `display_only_edges` for source
+mesh outlines; native worker packets have that bit clear and retain their original encoding.
+No f32 conversion or quantisation is used. One mesh packet is at most 16 MiB, excluding the
+44-byte stored header; the worker's count and buffer limits remain in force. An unsupported
+or over-budget definition is omitted and follows the existing mesher on open.
+
+When adopting a saved model, IO hashes each distinct native slice once, without encoding
+bodies again. Matching display chunks stay compressed in lazy loaders attached to immutable
+body identities. The browser publishes at most one definition per frame through
+`accept_reference`, including all of its rigid occurrences, before admitting a mesh worker.
+Workers receive only sources still missing afterwards. Without an adoptable model, the
+browser checks one definition per frame by encoding its native bytes; the file must supply
+both the native identity and the mesh to avoid this work. Files with no reference chunks keep
+the existing worker scheduling and small-design fallback. Closing or cancelling the open drops
+its loaders and workers. Desktop warm-up also publishes matching chunks from adopted models;
+Normal-quality display uses the stored triangles directly; higher quality and view-dependent
+refinement can still require planning.
+
+Wrong hashes or versions, bad counts or indices, non-finite values, malformed flags, truncation,
+extra bytes, invalid CRCs and excessive expansion are cache misses. A chunk
+never allocates buffers from a count without first checking the count against its remaining
+bytes and the worker limits. Decompression stops one byte beyond the declared bounded size.
+The outer file, entry-count, path and authoritative-part limits still apply. These chunks stay
+outside signatures, like every other `cache/` part. They introduce no authored JSON field or
+document-format migration: older readers ignore them. Only explicit display publication reads
+them; measurement, export and modelling gain no new cache readers.
 
 ## Seekable reader (phase 2, first increment)
 

@@ -239,6 +239,7 @@ pub use sheet_surface_profile::PROFILE_OFF_PLANE;
 pub use sheet_surface_through::RUNS_THROUGH;
 pub use surface_sheets::SurfaceSheets;
 pub mod stitch_text;
+pub mod stored_meshes;
 mod surface_sheets;
 mod symmetric_thicken_skin_names;
 mod tangent_draft;

@@ -3777,6 +3777,7 @@ fn saved_states_read_back_their_sketch_keys() {
     assert_eq!(keys(&Model::adopt(&doc, &thinned).unwrap()), keys(&model));
     // Sets and drops read as written; a base that is not an earlier set is refused.
     let with_sets = |sets: serde_json::Value| SavedModel {
+        references: Default::default(),
         records: {
             let mut r = saved.records.clone();
             r["sketch_key_sets"] = sets;
@@ -3871,7 +3872,7 @@ fn saved_named_face_points_refuse_missing_malformed_and_excessive_records() {
     let check = |edit: &dyn Fn(&mut serde_json::Value)| {
         let mut records = saved.records.clone();
         edit(&mut records);
-        let hostile = SavedModel { records, bodies: saved.bodies.clone() };
+        let hostile = SavedModel { references: Default::default(), records, bodies: saved.bodies.clone() };
         assert!(hostile.final_state().is_err());
         assert!(Model::adopt(&doc, &hostile).is_err());
     };
@@ -3941,7 +3942,7 @@ fn saved_states_name_each_features_bodies_once_and_restore_each_states_values() 
     assert_eq!(thinned.records["states"].as_array().unwrap().len(), 1);
     assert_eq!(thinned.final_state().unwrap().feature_bodies, model.state().feature_bodies);
     // 0.68 to 0.76 wrote the entries into each state, and there was no list.
-    let mut older = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+    let mut older = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
     older.records.as_object_mut().unwrap().remove("feature_bodies");
     for (state, held) in older.records["states"].as_array_mut().unwrap().iter_mut().zip(&evaluated) {
         state["feature_bodies"] = json!(held);
@@ -3960,7 +3961,7 @@ fn saved_feature_bodies_refuse_missing_malformed_and_excessive_records() {
     let check = |edit: &dyn Fn(&mut serde_json::Value)| {
         let mut records = saved.records.clone();
         edit(&mut records);
-        let hostile = SavedModel { records, bodies: saved.bodies.clone() };
+        let hostile = SavedModel { references: Default::default(), records, bodies: saved.bodies.clone() };
         assert!(hostile.final_state().is_err());
         assert!(Model::adopt(&doc, &hostile).is_err());
     };
@@ -21090,7 +21091,7 @@ mod recorded_component_moves {
             ("adopt_final_only", |d, f| Model::adopt_final_only(d, f).ok()),
         ];
         for (kept, mut file) in [("every state", saved), ("the final state", thinned)] {
-            let sound = SavedModel { records: file.records.clone(), bodies: file.bodies.clone() };
+            let sound = SavedModel { references: Default::default(), records: file.records.clone(), bodies: file.bodies.clone() };
             for body in file.records["model_bodies"].as_array_mut().unwrap() {
                 if body["name"] == "Body2" {
                     body["component"] = serde_json::json!(part);
@@ -23227,7 +23228,7 @@ fn boxes_saved_without_one_state(n: usize, unkept: usize) -> (Document, SavedMod
     let mut model = Model::new();
     model.evaluate(&doc);
     let whole = model.saved(&doc).expect("saved model");
-    let mut thinned = SavedModel { records: whole.records.clone(), bodies: whole.bodies.clone() };
+    let mut thinned = SavedModel { references: Default::default(), records: whole.records.clone(), bodies: whole.bodies.clone() };
     thinned.records["features"][unkept].as_object_mut().unwrap().remove("state");
     (doc, whole, thinned)
 }

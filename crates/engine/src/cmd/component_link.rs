@@ -16373,6 +16373,7 @@ mod tests {
             )
             .unwrap();
         let active_saved = solidcraft_doc::SavedModel {
+            references: Default::default(),
             records: json!({
                 "validation": validation_str,
                 "tolerance_heal": solidcraft_kernel::heals_tolerance_defects(),
@@ -16400,6 +16401,7 @@ mod tests {
         let box_feat = other_session.doc.features.last().cloned().unwrap();
         let other_id = doc.add_feature(box_feat.kind, None).unwrap();
         let suppressed_saved = solidcraft_doc::SavedModel {
+            references: Default::default(),
             records: json!({
                 "validation": validation_str,
                 "tolerance_heal": solidcraft_kernel::heals_tolerance_defects(),

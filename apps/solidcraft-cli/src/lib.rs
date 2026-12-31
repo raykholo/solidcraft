@@ -1,7 +1,7 @@
 //! SolidCraft headless command line.
 //!
 //! ```text
-//! solidcraft-cli run <script.json|-|design.sc|part.step|mesh.3mf> [--in design|part.step|mesh.3mf] [--out FILE]... [--save FILE] [--quiet] [--results] [--timings] [--profile] [--json-out FILE] [--allow-errors] [--fail-on-import-warnings] [--fail-on-missing-fonts]
+//! solidcraft-cli run <script.json|-|design.sc|part.step|mesh.3mf> [--in design|part.step|mesh.3mf] [--out FILE]... [--save FILE] [--reference-meshes] [--quiet] [--results] [--timings] [--profile] [--json-out FILE] [--allow-errors] [--fail-on-import-warnings] [--fail-on-missing-fonts]
 //!                    [--param-check off|warn|strict] [--quality standard|fine|finest | --chord MM] [--flat-faces shaped|compact] [--curved-faces shaped|chord]
 //!                    [--purpose interchange|distribution] [--script-relative]
 //!                    [--param NAME=EXPR]... [--params-file FILE.json]
@@ -94,7 +94,7 @@ struct Command {
 }
 
 /// `run`'s lines in the usage.
-const USAGE_RUN: &str = "  solidcraft-cli run <script.json|-|design.sc|part.step> [--in design.sc|part.step] [--out FILE]... [--save FILE] [--quiet] [--results] [--timings] [--profile] [--profile-out trace.json] [--json-out FILE] [--allow-errors] [--fail-on-import-warnings] [--fail-on-missing-fonts] [--validation each_step|each_feature|off]\n                     [--param-check off|warn|strict] [--quality standard|fine|finest | --chord MM] [--flat-faces shaped|compact] [--curved-faces shaped|chord]\n                     [--purpose interchange|distribution] [--script-relative]\n                     [--param NAME=EXPR]... [--params-file FILE.json]\n  solidcraft-cli run --in <design.sc|part.step> [--out FILE]...\n      (missing sketch fonts warn on stderr; --fail-on-missing-fonts exits 1 before --out or --save, even with --allow-errors)\n      (--fail-on-import-warnings exits 1 on any STEP, mesh or point cloud input warning before running a script\n       or writing the design, exports or report, even with --allow-errors)\n      (a timeline feature that fails fails the run and nothing is written; --allow-errors writes anyway)\n      (a body the kernel cannot measure is left out of the totals, so they are not the whole part: the run names it\n       on stderr and fails, as a failed feature does; --allow-errors exits 0 anyway)\n      (a step of the script that fails stops the run, with --allow-errors too: nothing is written, and --results\n       gives {results: those of the steps before it, error: {step, command, error}}, to --json-out FILE as well)\n      (-: read the command script or recipe as JSON from stdin)\n      (--quality: how closely an STL, OBJ or 3MF --out follows curved faces, as file.export's quality: a chord of\n       2e-4, 5e-5 or 1e-5 of each body's size, never under 1 µm, default standard)\n      (--chord MM: instead of --quality, one chord tolerance in mm (0.001 to 1000) for every body in a mesh --out;\n       refused with --quality)\n      (--flat-faces compact: the faces on a plane of an STL, OBJ or 3MF --out meshed from their boundary alone, so a box is 12\n       triangles; --curved-faces chord: the curved faces refined to the chord alone, not shaped to a 25° smallest angle; as\n       file.export's flat_faces and curved_faces, default shaped for both; a --out in another format is written as before,\n       and with no mesh --out at all either is refused)\n      (--purpose distribution: an OpenUSD --out for viewers, such as a .usdz for AR Quick Look on an iPhone: meshes only,\n       the pictures shown on the model, Y up; interchange, the default, is for CAD: exact shapes beside the meshes, Z up;\n       as file.export's purpose; refused when no --out is OpenUSD)\n      (--validation: when SMLib's full check runs on the features computed (diagnostics.validation), default each_feature)\n      (--param-check checks each step against its command's contract: warn reports on stderr, strict stops the run)\n      (--param NAME=EXPR sets an existing parameter as parameters.change does, before the script's own commands run and without\n       touching the file; repeat it to set several, applied in the order given. --params-file FILE.json holds {\"NAME\": \"EXPR\", ...},\n       applied before any --param. The first step that sets a parameter the script adds itself (parameters.add) takes the value\n       given instead, so a script can be a template; its later parameters.change steps still apply. A script given as --in is\n       refused. An unknown name, a missing `=` or a bad expression fails the run. Also taken by eval and snapshot)\n      (--script-relative runs command file paths from the positional script's folder; command-line file paths\n       stay relative to the caller's folder, which remains the default for scripts without this option)\n      (--timings prints {timings: [{index, command, ms}], total_ms} for a script, with --results its results too;\n       --profile adds each command's profile: {boolean_ms, tessellate_ms, other_ms}, the kernel's share)\n      (--profile also records where the time goes, SMLib's calls, kernel operations, features, commands and import stages,\n       and prints the table to stderr: count, total, self time and longest per span; --profile-out FILE writes the spans\n       as a Chrome trace for chrome://tracing or ui.perfetto.dev; SOLIDCRAFT_PROFILE=1 does the same for any command)\n";
+const USAGE_RUN: &str = "  solidcraft-cli run <script.json|-|design.sc|part.step> [--in design.sc|part.step] [--out FILE]... [--save FILE] [--quiet] [--results] [--timings] [--profile] [--profile-out trace.json] [--json-out FILE] [--allow-errors] [--fail-on-import-warnings] [--fail-on-missing-fonts] [--validation each_step|each_feature|off]\n                     [--param-check off|warn|strict] [--quality standard|fine|finest | --chord MM] [--flat-faces shaped|compact] [--curved-faces shaped|chord]\n                     [--purpose interchange|distribution] [--script-relative] [--reference-meshes]\n                     [--param NAME=EXPR]... [--params-file FILE.json]\n  solidcraft-cli run --in <design.sc|part.step> [--out FILE]...\n      (missing sketch fonts warn on stderr; --fail-on-missing-fonts exits 1 before --out or --save, even with --allow-errors)\n      (--fail-on-import-warnings exits 1 on any STEP, mesh or point cloud input warning before running a script\n       or writing the design, exports or report, even with --allow-errors)\n      (a timeline feature that fails fails the run and nothing is written; --allow-errors writes anyway)\n      (a body the kernel cannot measure is left out of the totals, so they are not the whole part: the run names it\n       on stderr and fails, as a failed feature does; --allow-errors exits 0 anyway)\n      (a step of the script that fails stops the run, with --allow-errors too: nothing is written, and --results\n       gives {results: those of the steps before it, error: {step, command, error}}, to --json-out FILE as well)\n      (-: read the command script or recipe as JSON from stdin)\n      (--reference-meshes: finish and store reference display meshes with --save, for fast web viewing)\n      (--quality: how closely an STL, OBJ or 3MF --out follows curved faces, as file.export's quality: a chord of\n       2e-4, 5e-5 or 1e-5 of each body's size, never under 1 µm, default standard)\n      (--chord MM: instead of --quality, one chord tolerance in mm (0.001 to 1000) for every body in a mesh --out;\n       refused with --quality)\n      (--flat-faces compact: the faces on a plane of an STL, OBJ or 3MF --out meshed from their boundary alone, so a box is 12\n       triangles; --curved-faces chord: the curved faces refined to the chord alone, not shaped to a 25° smallest angle; as\n       file.export's flat_faces and curved_faces, default shaped for both; a --out in another format is written as before,\n       and with no mesh --out at all either is refused)\n      (--purpose distribution: an OpenUSD --out for viewers, such as a .usdz for AR Quick Look on an iPhone: meshes only,\n       the pictures shown on the model, Y up; interchange, the default, is for CAD: exact shapes beside the meshes, Z up;\n       as file.export's purpose; refused when no --out is OpenUSD)\n      (--validation: when SMLib's full check runs on the features computed (diagnostics.validation), default each_feature)\n      (--param-check checks each step against its command's contract: warn reports on stderr, strict stops the run)\n      (--param NAME=EXPR sets an existing parameter as parameters.change does, before the script's own commands run and without\n       touching the file; repeat it to set several, applied in the order given. --params-file FILE.json holds {\"NAME\": \"EXPR\", ...},\n       applied before any --param. The first step that sets a parameter the script adds itself (parameters.add) takes the value\n       given instead, so a script can be a template; its later parameters.change steps still apply. A script given as --in is\n       refused. An unknown name, a missing `=` or a bad expression fails the run. Also taken by eval and snapshot)\n      (--script-relative runs command file paths from the positional script's folder; command-line file paths\n       stay relative to the caller's folder, which remains the default for scripts without this option)\n      (--timings prints {timings: [{index, command, ms}], total_ms} for a script, with --results its results too;\n       --profile adds each command's profile: {boolean_ms, tessellate_ms, other_ms}, the kernel's share)\n      (--profile also records where the time goes, SMLib's calls, kernel operations, features, commands and import stages,\n       and prints the table to stderr: count, total, self time and longest per span; --profile-out FILE writes the spans\n       as a Chrome trace for chrome://tracing or ui.perfetto.dev; SOLIDCRAFT_PROFILE=1 does the same for any command)\n";
 /// `eval`'s lines in the usage.
 const USAGE_SKILL: &str = "  solidcraft-cli skill [NAME [FILE]]\n      (the guides for AI agents that ship in this build, the ones the MCP server's skill_reference serves. An agent that\n       writes command scripts for run reads the solidcraft-modeling guide and its reference.md before its first command.\n       Alone: each guide, when to use it and its files. NAME prints that guide's SKILL.md; FILE names another of its\n       files, such as reference.md)\n";
 
@@ -120,7 +120,7 @@ const USAGE_THUMBNAIL: &str = "  solidcraft-cli thumbnail <design.sc> --out pict
 /// `render`'s lines in the usage.
 const USAGE_RENDER: &str = "  solidcraft-cli render <script.json|design> --out image.png [--setup NAME] [--width W] [--height H] [--transparent] [--overwrite] [--timeout SECONDS]\n      [--progressive] [--samples N] [--max-depth N] [--seed N] [--exposure EV] [--lighting FILE.json] [--environment FILE.json] [--tone-map reinhard|aces_fitted] [--legacy-memory-admission]\n      --legacy-memory-admission skips available-RAM checks; fixed shared/host budgets and allocation limits still apply.\n";
 /// `exec`'s lines in the usage.
-const USAGE_EXEC: &str = "  solidcraft-cli exec [--in design.sc|part.step] [--save FILE] <command> [json-params]\n      (runs one command on an empty design or on --in; --save writes the resulting design)\n";
+const USAGE_EXEC: &str = "  solidcraft-cli exec [--in design.sc|part.step] [--save FILE] [--reference-meshes] <command> [json-params]\n      (runs one command on an empty design or on --in; --save writes the resulting design)\n";
 /// `commands`'s lines in the usage.
 const USAGE_COMMANDS: &str = "  solidcraft-cli commands [FILTER] [--schemas] | --id COMMAND\n      (the command registry as JSON; FILTER keeps the commands whose id contains it, in any case, e.g. `commands config`;\n       --schemas adds each command's input and output JSON Schemas (`input`, `output`; null for a command without one yet),\n         for generating bindings: the output depends only on the build, so the same build always prints the same bytes;\n       --id COMMAND prints that one command's documentation and its input and output schemas, as MCP's describe_command does)\n";
 /// `recipe`'s lines in the usage.
@@ -1399,6 +1399,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
             "--params-file",
         ],
         &[
+            "--reference-meshes",
             "--quiet",
             "--results",
             "--timings",
@@ -1555,7 +1556,8 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
     }
     if let Some(p) = flag(args, "--save") {
         warn_if_open_elsewhere(p);
-        let reply = s.execute("file.save_as", &json!({"path": p})).map_err(|e| e.to_string())?;
+        let params = json!({"path": p, "reference_meshes": args.iter().any(|a| a == "--reference-meshes")});
+        let reply = s.execute("file.save_as", &params).map_err(|e| e.to_string())?;
         print_file_warnings(p, &reply);
     }
     // The features the update left failing are saved failed: say so, unless asked to be quiet.
@@ -2622,13 +2624,16 @@ fn ico(images: &[(usize, Vec<u8>)]) -> Result<Vec<u8>, String> {
 
 /// Parse `exec [--in FILE] [--save FILE] <command> [json-params]` (flags may appear before or after the command).
 fn parse_exec_args(args: &[String]) -> Result<(Option<&str>, Option<&str>, &str, Option<&str>), String> {
-    known_args("exec", args, &["--in", "--save"], &[], true)?;
+    known_args("exec", args, &["--in", "--save"], &["--reference-meshes"], true)?;
     let mut input = None;
     let mut save = None;
     let mut positionals = Vec::new();
     let mut i = 0;
     while let Some(arg) = args.get(i) {
         match arg.as_str() {
+            "--reference-meshes" => {
+                i += 1;
+            }
             "--in" => {
                 input = args.get(i + 1).map(String::as_str);
                 i += 2;
@@ -2673,7 +2678,8 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
     if let Some(path) = save {
         settle_import_checks(&mut s);
         warn_if_open_elsewhere(path);
-        let reply = s.execute("file.save_as", &json!({"path": path})).map_err(|e| e.to_string())?;
+        let params = json!({"path": path, "reference_meshes": args.iter().any(|a| a == "--reference-meshes")});
+        let reply = s.execute("file.save_as", &params).map_err(|e| e.to_string())?;
         print_file_warnings(path, &reply);
     }
     print_line(&pretty(&v))

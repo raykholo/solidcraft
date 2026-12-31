@@ -474,7 +474,7 @@ const MAX_MESH_HEADER: usize = 16 << 20;
 /// A mesh body's slice: the tag, the header's length (u32) and the header (JSON: the counts,
 /// colour and paint), then each vertex as three f64, each triangle as three u32 and each fan
 /// diagonal as two u32, little-endian.
-fn encode_mesh_body(body: &solidcraft_kernel::Body) -> Option<Vec<u8>> {
+pub(super) fn encode_mesh_body(body: &solidcraft_kernel::Body) -> Option<Vec<u8>> {
     let (positions, triangles) = body.triangle_mesh()?;
     let normals = body.triangle_corner_normals()?;
     let diagonals = body.fan_diagonals()?;
@@ -1338,7 +1338,8 @@ pub(super) fn decode_geometry<R: Read + Seek>(reader: &mut PackageReader<R>, mut
     if solidcraft_kernel::persistent_cache_backend().is_none() {
         return Err(invalid("model cache disabled after an explicit kernel override"));
     }
-    Ok(SavedModel { records, bodies })
+    let references = super::reference_meshes::read(reader, &unique, &parts);
+    Ok(SavedModel { references, records, bodies })
 }
 
 /// A 4 x 4 matrix from its 16 numbers in storage order, finite.

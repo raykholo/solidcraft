@@ -732,6 +732,8 @@ and reference-object placement remain separate work, as do loft rails and center
   for authoritative reconstruction. Cached metadata binds preview and reconstruction to
   the same document despite concurrent file writes. Default saves omit this cache and never force cold
   evaluation or meshing; explicit `preview: true` remains a separate warm-mesh option.
+  The separate `reference_meshes: true` save option finishes reference meshes for web viewing,
+  deduplicates native definitions and publishes matching chunks before starting mesh workers.
   Keys, resource budgets and document/revision guards reject incompatible, hostile or
   stale results. A second modelling kernel still requires its own tested adapter.
 - Warm saves with explicit `cache: true` can also carry a bounded PNG thumbnail from already cached meshes.

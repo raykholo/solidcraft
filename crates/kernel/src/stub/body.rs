@@ -2986,6 +2986,9 @@ impl Body {
     }
 }
 
+/// No persistent meshes are accepted without the reference mesher.
+pub const REFERENCE_MESHER_VERSION: u32 = 0;
+
 #[cfg(test)]
 mod tests {
     use super::*;

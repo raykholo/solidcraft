@@ -23,6 +23,21 @@ pub enum Compression {
     Compact,
 }
 
+/// A bounded optional display part, retained compressed until it is published.
+pub struct DeferredDisplayPart {
+    pub bytes: Vec<u8>,
+    pub expanded: usize,
+    pub method: zip::CompressionMethod,
+    crc: u32,
+}
+
+impl DeferredDisplayPart {
+    /// Check the exact expansion length and the ZIP checksum after bounded decompression.
+    pub fn valid(&self, bytes: &[u8]) -> bool {
+        bytes.len() == self.expanded && crc32fast::hash(bytes) == self.crc
+    }
+}
+
 /// An app's budgets for its containers. The functions are read each time they are needed, so a
 /// limit the app lets the user raise takes effect at once.
 #[derive(Clone, Copy)]
@@ -483,13 +498,26 @@ impl<R: Read + Seek> Reader<R> {
         }
         let mut places = HashMap::with_capacity(zip.len());
         let mut total = 0u64;
+        let mut optional = HashMap::new();
         let mut exceeds_expanded_open_limit = false;
         for i in 0..zip.len() {
             let part = zip.by_index_raw(i).map_err(invalid)?;
             let name = part.name().map_err(invalid)?.into_owned();
-            if name.is_empty() || name.contains('\\') || name.split('/').any(|c| c.is_empty() || c == "." || c == "..") || places.contains_key(&name)
-            {
+            if name.is_empty() || name.contains('\\') || name.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
                 return Err(invalid("duplicate or invalid archive entry"));
+            }
+            let reference = name.starts_with("cache/reference/");
+            if places.contains_key(&name) {
+                return Err(invalid("duplicate or invalid archive entry"));
+            }
+            if reference {
+                // A disposable chunk must not make its authoritative design unopenable. Do not
+                // relax any part, expanded, file or entry-count budget to accommodate it.
+                if part.size() <= (limits.part_limit)(&name) as u64 {
+                    optional.insert(name.clone(), part.size());
+                    places.insert(name, i);
+                }
+                continue;
             }
             total = total.checked_add(part.size()).ok_or_else(|| invalid("expanded size overflow"))?;
             if part.size() > (limits.part_limit)(&name) as u64 {
@@ -501,7 +529,15 @@ impl<R: Read + Seek> Reader<R> {
         if total > (limits.max_expanded)() as u64 {
             return Err(FormatError::TooLarge { size: total, limit: (limits.max_expanded)() as u64 });
         }
-        Ok(Self { zip, places, blobs: BTreeMap::new(), hydrated: 0, expanded: total, document: None, exceeds_expanded_open_limit, limits })
+        let mut expanded = total;
+        let optional_total = optional.values().try_fold(0u64, |sum, size| sum.checked_add(*size));
+        if let Some(all) = optional_total.and_then(|size| total.checked_add(size)).filter(|&size| size <= (limits.max_expanded)() as u64) {
+            expanded = all;
+            exceeds_expanded_open_limit |= open_limits.is_some_and(|open| expanded > (open.max_expanded)() as u64);
+        } else {
+            places.retain(|name, _| !name.starts_with("cache/reference/"));
+        }
+        Ok(Self { zip, places, blobs: BTreeMap::new(), hydrated: 0, expanded, document: None, exceeds_expanded_open_limit, limits })
     }
 
     /// The file's own part, `document.json`, read once and kept: provisional caches and the
@@ -526,6 +562,11 @@ impl<R: Read + Seek> Reader<R> {
         self.places.contains_key(name)
     }
 
+    /// Whether a usable part has this prefix, without allocating a directory listing.
+    pub fn has_parts_under(&self, prefix: &str) -> bool {
+        self.places.keys().any(|name| name.starts_with(prefix))
+    }
+
     fn part_named(&mut self, name: &str) -> zip::result::ZipResult<zip::read::ZipFile<'_, R>> {
         let place = *self.places.get(name).ok_or(zip::result::ZipError::FileNotFound)?;
         self.zip.by_index(place)
@@ -533,13 +574,18 @@ impl<R: Read + Seek> Reader<R> {
 
     /// The names of every part, in the container's order.
     pub fn part_names(&self) -> Vec<String> {
-        self.zip.file_names().filter_map(|name| name.ok().map(|name| name.into_owned())).collect()
+        self.zip.file_names().filter_map(|name| name.ok().map(|name| name.into_owned())).filter(|name| self.places.contains_key(name)).collect()
     }
 
     /// The names of every part with each one's place in the container ([`Self::limited_part_at`]),
     /// in the container's order. A name that does not decode is left out.
     pub fn indexed_part_names(&self) -> Vec<(String, usize)> {
-        self.zip.file_names().enumerate().filter_map(|(index, name)| name.ok().map(|name| (name.into_owned(), index))).collect()
+        self.zip
+            .file_names()
+            .enumerate()
+            .filter_map(|(index, name)| name.ok().map(|name| (name.into_owned(), index)))
+            .filter(|(name, _)| self.places.contains_key(name))
+            .collect()
     }
 
     /// The length the directory declares for a part, before reading or decompressing it.
@@ -570,6 +616,26 @@ impl<R: Read + Seek> Reader<R> {
     pub fn limited_part(&mut self, name: &str, limit: usize) -> Result<Vec<u8>, FormatError> {
         let part = self.part_named(name).map_err(|e| invalid(format!("required part `{name}`: {e}")))?;
         read_limited(part, limit)
+    }
+
+    /// Keep one optional display chunk compressed until the next display frame. Both its
+    /// declared expansion and compressed input are bounded before reading any payload.
+    pub fn deferred_display_part(&mut self, name: &str, limit: usize) -> Option<DeferredDisplayPart> {
+        if !name.starts_with("cache/reference/") {
+            return None;
+        }
+        let place = *self.places.get(name)?;
+        let part = self.zip.by_index_raw(place).ok()?;
+        let expanded = usize::try_from(part.size()).ok().filter(|&n| n <= limit)?;
+        let compressed = usize::try_from(part.compressed_size()).ok().filter(|&n| n <= limit.saturating_add(1 << 20))?;
+        let method = part.compression();
+        if !matches!(method, zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated) {
+            return None;
+        }
+        let crc = part.crc32();
+        let mut bytes = Vec::new();
+        part.take((compressed as u64).saturating_add(1)).read_to_end(&mut bytes).ok()?;
+        (bytes.len() == compressed).then_some(DeferredDisplayPart { bytes, expanded, method, crc })
     }
 
     /// The part at this place in the container ([`Self::indexed_part_names`]), at most `limit` bytes.

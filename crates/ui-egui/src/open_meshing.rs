@@ -547,6 +547,8 @@ pub(crate) fn warm(
     q: solidcraft_engine::doc::display_quality::DisplayQuality,
 ) {
     use solidcraft_engine::doc::display_quality::DisplayQuality;
+    let _ = b.publish_stored_reference();
+    let plans = plans && !(b.reference_from_file() && q == DisplayQuality::Normal);
     // The plan before the mesh: at Normal quality the mesh takes it, and the body is planned once.
     if plans || q != DisplayQuality::Normal {
         b.warm_plan_in_place(q);

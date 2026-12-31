@@ -3,6 +3,11 @@
 
 use crate::mesher::size::Turn;
 
+/// Persistent reference-display result version. Raise this whenever planning, evaluation,
+/// edge sampling, normals, flags or display tolerances can change a reference mesh's bits.
+/// Keep the fixed-body compatibility tests and their recorded results in step with this number.
+pub const REFERENCE_MESHER_VERSION: u32 = 1;
+
 /// The sag, as a fraction of the chord tolerance, below which the angle no longer divides a
 /// facet: at [`DISPLAY_ANGLE`] and the application's tolerance of 1/1000 of the body, a radius
 /// under about 1/15000 of the body gets fewer facets than the angle asks for, and one under

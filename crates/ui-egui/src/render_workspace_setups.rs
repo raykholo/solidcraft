@@ -522,6 +522,7 @@ pub(super) fn same_model_source(app: &SolveApp, document: &std::sync::Weak<solid
                 markup_images: _,
                 identification: _,
                 view_frame: _,
+                reference_meshes_available: _,
                 load_warnings: _,
                 faces_renumbered: _,
                 pieces_named_before: _,

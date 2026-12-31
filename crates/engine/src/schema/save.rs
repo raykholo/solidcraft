@@ -93,6 +93,10 @@ pub struct SaveParams {
     /// Keep the display meshes in the file. Default: false.
     #[serde(default)]
     pub preview: Option<bool>,
+    /// Finish and store one reference display mesh per exact body definition for web viewing.
+    /// Default: false. Container files only; missing meshes are made in parallel on desktop.
+    #[serde(default)]
+    pub reference_meshes: Option<bool>,
     /// Replace the design's file even though another program or computer changed it since it was
     /// opened or saved; without it that save is refused. Only matters when the path is the
     /// design's own file. Default: false.
@@ -162,6 +166,10 @@ pub struct SaveAsParams {
     /// Keep the display meshes in the file. Default: false.
     #[serde(default)]
     pub preview: Option<bool>,
+    /// Finish and store one reference display mesh per exact body definition for web viewing.
+    /// Default: false. Container files only; missing meshes are made in parallel on desktop.
+    #[serde(default)]
+    pub reference_meshes: Option<bool>,
     /// As for `file.save`, when `path` is the design's own file: replace it even though another
     /// program or computer changed it. Default: false.
     #[serde(default)]

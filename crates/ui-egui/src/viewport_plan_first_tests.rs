@@ -110,3 +110,17 @@ fn hidden_cold_body_is_not_meshed_by_body_bounds() {
     assert!(!b.mesh_in_place_made());
     assert_eq!(boxes[0].1, b.outline_bounds());
 }
+
+#[test]
+fn a_stored_normal_reference_is_drawn_without_planning_it_again() {
+    let h = harness(true);
+    let source = cold_world();
+    let source = &source.bodies[0];
+    let mesh = source.mesh_in_place().0;
+    let stored = ModelBody::new("Stored".into(), source.body.clone(), 1);
+    assert!(stored.accept_stored_reference((*mesh).clone()));
+    assert!(stored.reference_from_file());
+    let (plan, work) = solidcraft_engine::kernel::profile::capture(|| super::drawn_plan(&h.app, &stored, true));
+    assert!(plan.is_none(), "stored Normal triangles use the existing static-mesh display path");
+    assert_eq!(work.tessellate_ms, 0., "showing a stored reference does not ask for its plan");
+}

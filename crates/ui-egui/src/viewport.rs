@@ -2705,14 +2705,19 @@ fn drawn_plan(
     b: &solidcraft_engine::doc::ModelBody,
     opaque: bool,
 ) -> Option<std::sync::Arc<dyn solidcraft_kernel::api::DisplayPlan>> {
+    use solidcraft_engine::doc::display_quality::DisplayQuality;
     let shaded = body_style(app, b.definition_name()) != 2;
+    let quality = crate::prefs::drawn_quality(app);
     // (a bead's plan has each strip's own normals: it is drawn from its smooth mesh; a bead that
     // is a body now is drawn from its mesh while it has its process's texture)
     (shaded && opaque && app.viewport.gpu.is_some_and(|g| g.tess) && !is_bead(app, &b.name) && bead_look(app, &b.name).is_none())
         .then(|| match refined(app, b) {
             Some((plan, _)) => Some(plan as std::sync::Arc<dyn solidcraft_kernel::api::DisplayPlan>),
+            // A stored Normal mesh is already the final reference display. Asking for its
+            // plan would run the mesher again on the window thread.
+            None if b.reference_from_file() && quality == DisplayQuality::Normal => None,
             None if repeated_copy(app, b) => None,
-            None => b.gpu_plan_at(crate::prefs::drawn_quality(app)),
+            None => b.gpu_plan_at(quality),
         })
         .flatten()
         .filter(|plan| plan.vertex_count() <= solidcraft_viewport_gpu::MAX_BATCH && solidcraft_viewport_gpu::validate_plan(&**plan).is_ok())

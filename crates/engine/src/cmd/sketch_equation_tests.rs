@@ -710,7 +710,7 @@ fn a_design_saved_with_a_3d_curve_kept_out_of_tolerance_is_fitted_again_on_open(
     // What the older build stored: the 10 mm curve's count, placed again at 200 mm.
     let coarse: Vec<Vec3> = small.iter().map(|p| Vec3::new(p.x * 20.0, p.y * 20.0, p.z)).collect();
     let stale = |number| {
-        let mut model = solidcraft_doc::SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut model = solidcraft_doc::SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         let features = model.records["features"].as_array_mut().unwrap();
         let at = features.iter().position(|f| f["id"] == json!(sketch)).expect("the helix sketch");
         assert_eq!(features[at]["results"]["sketch"], json!(sketch_now));

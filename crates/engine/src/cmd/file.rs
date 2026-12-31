@@ -193,6 +193,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "cache?: bool (the evaluated model, so the design opens without rebuilding; default: true; left out, without waiting, while an imported file's check of its parts still runs); ",
             "linked_bodies?: bool (the bodies of linked designs and linked STEP files, with a linked design's mesh bodies; false: the file keeps each link without its bodies, opening the design reads them from the linked files again, and a container has no saved model; a link whose file cannot be read now keeps its bodies and is named in warnings; default: as the design was last saved or opened, true for a new design); ",
             "preview?: bool (saved display meshes, default: false); ",
+            "reference_meshes?: bool (finish and store reference meshes for fast web viewing, default: false; a container only); ",
             "overwrite?: bool (replace the design's file even though another program or computer changed it since it was opened or saved; without it that save is refused); ",
             "sign?: bool (the app's own Save only: sign the save with GnuPG, appending a provenance record; container only; a script or agent is refused); ",
             "signing_key?: fingerprint or user id (default: GnuPG's default signing key) → signature: {method, fingerprint, user_id?} when signed; ",
@@ -213,6 +214,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "cache?: bool (the evaluated model, so the design opens without rebuilding; default: true; left out, without waiting, while an imported file's check of its parts still runs); ",
             "linked_bodies?: bool (the bodies of linked designs and linked STEP files, with a linked design's mesh bodies; false: the file keeps each link without its bodies, opening the design reads them from the linked files again, and a container has no saved model; a link whose file cannot be read now keeps its bodies and is named in warnings; default: as the design was last saved or opened, true for a new design); ",
             "preview?: bool (saved display meshes, default: false); ",
+            "reference_meshes?: bool (finish and store reference meshes for fast web viewing, default: false; a container only); ",
             "overwrite?: bool (as file.save, when `path` is the design's own file); ",
             "sign?: bool and signing_key? (as file.save, and likewise only from the app's own Save); ",
             "also_export?: [stl|3mf|step] (as file.save: also export the design beside the new file, part.sc → part.stl, part.3mf, part.step; default: the design's own also_export property → also_exported) → print_faces_left_out as file.save; drawings_moved_in: the drawings the design kept in drawing files (.scdwg), by name, when it is saved to another file: the new file holds them itself, and the drawing files are not changed and still draw the original",
@@ -5529,7 +5531,16 @@ fn fan_diagonal_data(body: &solidcraft_doc::ModelBody, mesh: &solidcraft_geom::M
     out.into()
 }
 
+fn with_reference_meshes(s: &mut Session, p: &Value, save: impl FnOnce(&mut Session) -> Result<Value>) -> Result<Value> {
+    let world = if bool_(p, "reference_meshes").unwrap_or(false) { s.world_state().ok() } else { None };
+    solidcraft_io::with_reference_meshes(world, || save(s))
+}
+
 fn save(s: &mut Session, p: &Value) -> Result<Value> {
+    with_reference_meshes(s, p, |s| save_inner(s, p))
+}
+
+fn save_inner(s: &mut Session, p: &Value) -> Result<Value> {
     let path = match str_(p, "path") {
         Some(x) if !x.trim().is_empty() => x.to_string(),
         _ => s.path.clone().ok_or_else(|| bad("file.save", "the design has no file yet: give a `path`"))?,
@@ -5586,6 +5597,10 @@ fn default_design_format(path: &str) -> &'static str {
 }
 
 fn save_as(s: &mut Session, p: &Value) -> Result<Value> {
+    with_reference_meshes(s, p, |s| save_as_inner(s, p))
+}
+
+fn save_as_inner(s: &mut Session, p: &Value) -> Result<Value> {
     let path = path_arg(p, "file.save_as")?.to_string();
     let also = super::also_export::formats("file.save_as", p, s)?;
     let saved = write(
@@ -14845,6 +14860,7 @@ Shape { geometry Box { size 2 2 2 } }",
                 layer: None,
             }));
         let model = solidcraft_doc::SavedModel {
+            references: Default::default(),
             records: json!({
                 "features": [{"id": 1, "fingerprint": "0000000000000000", "ms": 0.0, "skipped": false, "state": 0}],
                 "states": [json!({"bodies": [[0, 1]], "sketches": [], "body_counter": 1, "sheets": [], "construct": [], "threads": [], "sketch_key_set": 0, "blend_edges": {}, "fitted": {}, "tapered": {}, "named_faces": []})],
@@ -14890,6 +14906,7 @@ Shape { geometry Box { size 2 2 2 } }",
         let state = |n: usize| json!({"bodies": [[0, n]], "sketches": [], "body_counter": 1, "sheets": [], "construct": [], "threads": [], "sketch_key_set": 0, "blend_edges": {}, "fitted": {}, "tapered": {}, "named_faces": []});
         let feature = |id: u64, state: usize| json!({"id": id, "fingerprint": "0000000000000000", "ms": 0.0, "skipped": false, "state": state});
         let model = solidcraft_doc::SavedModel {
+            references: Default::default(),
             records: json!({
                 "features": [feature(1, 0), feature(2, 1), feature(3, 2)],
                 "states": [state(1), state(2), state(1)],
@@ -15510,7 +15527,7 @@ Shape { geometry Box { size 2 2 2 } }",
         s.execute("solid.thread", &json!({"face":[3,0,2],"designation":"M6","length":4})).unwrap();
         let saved = saved_geometry(&s, &s.doc).unwrap();
         assert!(solidcraft_doc::Model::adopt(&s.doc, &saved).is_ok());
-        let mut hostile = solidcraft_doc::SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut hostile = solidcraft_doc::SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         hostile.records["threads"][0]["designation"] = json!("M".repeat(1 << 20));
         let repeated: Vec<Value> = (0..4000).map(|_| json!([0, 1])).collect();
         let last = hostile.records["states"].as_array().unwrap().len() - 1;
@@ -15532,7 +15549,7 @@ Shape { geometry Box { size 2 2 2 } }",
         let saved = saved_geometry(&s, &s.doc).unwrap();
         assert!(solidcraft_doc::Model::adopt(&s.doc, &saved).is_ok());
         // A large sheet listed where it is held reads back.
-        let mut large = solidcraft_doc::SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut large = solidcraft_doc::SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         large.records["surface_sheets"][0]["body"] = json!("S".repeat(1 << 20));
         assert!(solidcraft_doc::Model::adopt(&s.doc, &large).is_ok());
         // Listed 4,000 times in one state, it is refused before any copy is made.
@@ -15556,7 +15573,7 @@ Shape { geometry Box { size 2 2 2 } }",
         s.execute("sheet.flange", &json!({"sketch": "Base"})).unwrap();
         let saved = saved_geometry(&s, &s.doc).unwrap();
         let last = saved.records["states"].as_array().unwrap().len() - 1;
-        let mut empty = solidcraft_doc::SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut empty = solidcraft_doc::SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         empty.records["sheets"] = json!([]);
         empty.records["states"][last]["sheets"] = json!([]);
         assert!(solidcraft_doc::Model::adopt(&s.doc, &empty).is_ok());

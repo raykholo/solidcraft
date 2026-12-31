@@ -98,6 +98,7 @@ pub use stats::ShapeLimit;
 pub use stats::Unshaped;
 pub use tolerance::DISPLAY_ANGLE;
 pub use tolerance::MeshTolerance;
+pub use tolerance::REFERENCE_MESHER_VERSION;
 
 /// The plan evaluator's curve and surface forms a [`TessPlan`] holds (its `surfaces`), so a
 /// client that builds or reads a plan names them through this crate, not the kernel's.

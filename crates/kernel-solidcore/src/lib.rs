@@ -382,6 +382,7 @@ pub use body::Paint;
 pub use body::PhysicalMaterial;
 pub use body::PlanStats;
 pub use body::PointClass;
+pub use body::REFERENCE_MESHER_VERSION;
 pub use body::RayPick;
 pub use body::Refusal;
 pub use body::SectionNearest;

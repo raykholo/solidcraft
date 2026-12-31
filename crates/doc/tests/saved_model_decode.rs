@@ -43,7 +43,7 @@ fn reading_saved_states_does_not_copy_their_records() {
     const PAD: usize = 1 << 20;
     let _one = PROFILER.lock().unwrap_or_else(PoisonError::into_inner);
     let saved = line_sketch_model(20);
-    let mut padded = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+    let mut padded = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
     padded.records["sketches"][0]["report"]["unread"] = json!("x".repeat(PAD));
     let (plain, plain_bytes, _) = decode(&saved);
     let (read, padded_bytes, _) = decode(&padded);
