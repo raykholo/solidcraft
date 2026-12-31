@@ -10,7 +10,7 @@
 //! lines are known without a trace ([`own_lines`]), so there every pass is held to them too, roughly: a
 //! chamfer that comes near none of them is refused ([`OwnMarks`]).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use solidcore::blend::chamfer_reach::{between_twins, Between, ChamferReach, Witness};
 use solidcore::blend::cone_flat_band::{own_lines, OwnLines};
@@ -45,9 +45,13 @@ const WRONG_SIDE: &str = "the chamfer kept the corner it should cut off, not the
 /// Why a chamfer that is nowhere near its own lines is not kept.
 const WRONG_SIZE: &str = "the chamfer came out at other distances than the two asked";
 
-/// How far a pass's chamfer may be from its own lines, as a part of the larger distance asked
-/// ([`OwnMarks`]). Far over what is left to chance by a way of measuring that differs along the edge, or by one
-/// pair of offsets kept for all of it: this refuses a chamfer that is another one, not one a tenth off.
+/// How far a pass's chamfer may be from its own lines, as a part of how deep they cut under the corner
+/// ([`OwnMarks`]): both distances a quarter too large or too small. Far over what is left to chance by one pair
+/// of offsets kept for all of the edge: this refuses a chamfer that is another one, not one a tenth off.
+///
+/// A part of the distances would not do: on a flat 3.5 wide on a cylinder of radius 5.73 the lines of a chamfer
+/// by 0.6 and 0.6 are 0.13 deep. One pair of offsets takes off 2.07 for the 0.591 there and is 0.08 from them,
+/// under a quarter of 0.6.
 const FAR_FROM_ITS_LINES: f64 = 0.25;
 
 /// How far a piece that comes off the part may be from the chamfer's own lines, as a part of the smaller
@@ -89,6 +93,14 @@ enum Seen {
 
 thread_local! {
     static SEEN: RefCell<Seen> = const { RefCell::new(Seen::Off) };
+    /// How many chamfers this thread has refused for being nowhere near their own lines.
+    static WRONG_SIZES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many chamfers this thread has refused for being nowhere near their own lines ([`Watch::refused`]): a
+/// chamfer that failed with the count moved has such lines, and can be cut by them ([`other_side`]).
+pub(super) fn wrong_sizes() -> u64 {
+    WRONG_SIZES.with(Cell::get)
 }
 
 /// `f`, and the first chamfer refused in it for the side it kept ([`Watch::refused`]), as it came
@@ -127,17 +139,15 @@ pub(super) struct Watch {
 }
 
 /// Some of the own lines ([`own_lines`]) of the chamfer of one edge of a pass, each by its two ends and its
-/// middle, all on the part before the pass: the ends on its boundary, the middle inside it.
+/// middle, all on the part before the pass: the ends on its boundary, the middle inside it. Each with how near
+/// the part's boundary is to its three points where the part has it after the pass.
 ///
 /// The chamfer is kept where it has one of them. Its ends, a cut across it or another feature may take some
-/// away, but nothing else in the pass takes all. What this finds is a chamfer that cuts far too much. One
-/// that cuts too little leaves the ends of its lines on the part's faces, so it is found only where the
-/// middle is deep under them: [`keeps_its_lines`] and the kernel's own check of one pair of offsets
-/// are the close ones.
+/// away, but nothing else in the pass takes all. A chamfer that cuts far too much has taken the ends off with
+/// it; one that cuts far too little leaves them on the part's faces, and the middle inside. The close checks
+/// are [`keeps_its_lines`] and the kernel's own of one pair of offsets.
 struct OwnMarks {
-    lines: Vec<[[f64; 3]; 3]>,
-    /// How near the part's boundary is to each point of a line it has.
-    near: f64,
+    lines: Vec<([[f64; 3]; 3], f64)>,
 }
 
 impl OwnMarks {
@@ -195,14 +205,14 @@ impl OwnMarks {
             // a quarter, half, and three quarters of the way along
             let some = [count >> 2, count >> 1, count - (count >> 2)]
                 .into_iter()
-                .filter_map(|i| lines.between.get(i))
-                .filter(|line| {
+                .filter_map(|i| lines.line_and_part_of_its_depth(i, FAR_FROM_ITS_LINES))
+                .filter(|(line, _)| {
                     !beside
                         .iter()
                         .any(|(theirs, on_flat)| reached_over(line, theirs, *on_flat))
                 })
-                .map(|&[p, q]| [p, p + (q - p) * 0.5, q].map(|x| [x.x, x.y, x.z]))
-                .filter(|line| {
+                .map(|([p, q], near)| ([p, p + (q - p) * 0.5, q].map(|x| [x.x, x.y, x.z]), near))
+                .filter(|(line, _)| {
                     let at = locate_points(k, b, line);
                     matches!(
                         at.as_slice(),
@@ -218,10 +228,7 @@ impl OwnMarks {
                 })
                 .collect::<Vec<_>>();
             if !some.is_empty() {
-                out.push(OwnMarks {
-                    lines: some,
-                    near: lines.part_of_the_larger(FAR_FROM_ITS_LINES),
-                });
+                out.push(OwnMarks { lines: some });
             }
         }
         Ok(out)
@@ -229,8 +236,8 @@ impl OwnMarks {
 
     /// Whether `b`, the part after the pass, has none of them.
     fn lost(&self, k: &Kernel, b: &Brep) -> bool {
-        !self.lines.iter().any(|line| {
-            let points = line.map(|p| (p, self.near));
+        !self.lines.iter().any(|(line, near)| {
+            let points = line.map(|p| (p, *near));
             locate_points_with_tolerances(k, b, &points)
                 .iter()
                 .all(|at| matches!(at, Ok(Located::OnBoundary)))
@@ -339,8 +346,11 @@ impl Watch {
     /// Those of the copy that is noted.
     pub(super) fn refused(&self, k: &mut Kernel, b: &Brep) -> solidcore::Result<Option<Error>> {
         if !self.lost(k, b) {
-            let other = self.lines.iter().any(|marks| marks.lost(k, b));
-            return Ok(other.then_some(Error::Unsupported(WRONG_SIZE)));
+            if self.lines.iter().any(|marks| marks.lost(k, b)) {
+                WRONG_SIZES.with(|n| n.set(n.get().wrapping_add(1)));
+                return Ok(Some(Error::Unsupported(WRONG_SIZE)));
+            }
+            return Ok(None);
         }
         if SEEN.with(|s| matches!(*s.borrow(), Seen::None)) {
             let chip = Chip {
@@ -1028,9 +1038,9 @@ mod tests {
     }
 
     /// A pass that cuts the shaft at the picked edge, but to far other distances than asked, is refused though
-    /// all that is out of its reach is still there: here to twice both. The contacts are then between 0.43 and
-    /// 0.81 inside what was cut off, and the middle 0.58 or more, and a quarter of the larger distance is
-    /// 0.425. A few parts in a hundred off is not looked at here.
+    /// all that is out of its reach is still there: here to twice both, and to half of both. Its lines are then
+    /// about as far off as they are deep, 0.56 to 0.76, and half as far; a quarter of that is let go. A few parts
+    /// in a hundred off is not looked at here.
     #[test]
     fn a_pass_far_from_its_own_lines_is_refused() {
         let part = shaft();
@@ -1061,11 +1071,15 @@ mod tests {
         for sizes in [[1.7, 1.38], [1.75, 1.42]] {
             assert!(refused(sizes).is_none(), "{sizes:?}");
         }
-        let error = refused([3.4, 2.76]);
-        assert!(
-            matches!(error, Some(Error::Unsupported(WRONG_SIZE))),
-            "{error:?}"
-        );
+        let before = wrong_sizes();
+        for sizes in [[3.4, 2.76], [0.85, 0.69]] {
+            let error = refused(sizes);
+            assert!(
+                matches!(error, Some(Error::Unsupported(WRONG_SIZE))),
+                "{sizes:?}: {error:?}"
+            );
+        }
+        assert_eq!(wrong_sizes(), before + 2);
     }
 
     /// Of two corners cut off, one with its sizes kept goes before one made with one pair of offsets, and

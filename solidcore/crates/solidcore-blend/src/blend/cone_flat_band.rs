@@ -131,6 +131,13 @@ struct Station {
 }
 
 impl Station {
+    /// How far `M` is from the line `PQ`: how deep the chamfer cuts under the corner here.
+    fn depth(&self) -> f64 {
+        let [p, q] = self.feet;
+        let line = q - p;
+        line.cross(self.cross - p).length() / line.length()
+    }
+
     /// The tool's triangle: the end of the chamfer's line past the flat, that past the cone, the corner.
     fn corners(&self) -> [Point3; 3] {
         let [p, q] = self.feet;
@@ -363,9 +370,10 @@ pub struct OwnLines {
     /// The chamfer's lines at even steps of the angle, from the contact on the flat to that on the cone, where
     /// both are short of the faces at the ends.
     pub between: Vec<[Point3; 2]>,
-    /// The smaller and the larger of the two distances asked.
+    /// How far from each of the lines [`Self::between`] the faces' tangents cross.
+    depths: Vec<f64>,
+    /// The smaller of the two distances asked.
     smaller: f64,
-    larger: f64,
 }
 
 impl OwnLines {
@@ -385,10 +393,13 @@ impl OwnLines {
         part * self.smaller
     }
 
-    /// The length that is `part` of the larger distance asked.
+    /// The line `at` of [`Self::between`], and the length that is `part` of how far the faces' tangents
+    /// cross from it. A chamfer with both distances larger or smaller by a part of them is off its lines by
+    /// that part of this, however flat the corner: on a narrow flat it is a small part of either distance.
     #[must_use]
-    pub fn part_of_the_larger(&self, part: f64) -> f64 {
-        part * self.larger
+    pub fn line_and_part_of_its_depth(&self, at: usize, part: f64) -> Option<([Point3; 2], f64)> {
+        let line = self.between.get(at)?;
+        self.depths.get(at).map(|depth| (*line, part * depth))
     }
 }
 
@@ -582,15 +593,12 @@ pub fn own_lines(
     };
     // (the contacts lie on other lines of the cone than the edge at their height: on a slim cone all
     // those between the ends can be past the edge's own angles, so all the tool's are gone through)
-    let short_of_the_ends = |x: &Point3| {
-        ends.iter()
-            .all(|(at, out)| (*x - *at).dot(*out) < 0.0)
-    };
-    let between = (1..LINES)
+    let short_of_the_ends = |x: &Point3| ends.iter().all(|(at, out)| (*x - *at).dot(*out) < 0.0);
+    let (between, depths) = (1..LINES)
         .filter_map(|i| supports.at(from + (to - from) * (i as f64 / LINES as f64)))
-        .map(|here| here.feet)
-        .filter(|feet| feet.iter().all(short_of_the_ends))
-        .collect();
+        .filter(|here| here.feet.iter().all(short_of_the_ends))
+        .map(|here| (here.feet, here.depth()))
+        .unzip();
     // to the left about the way the sections go
     let left = tool
         .first()
@@ -604,8 +612,8 @@ pub fn own_lines(
     Ok(Some(OwnLines {
         tool,
         between,
+        depths,
         smaller: one.min(two),
-        larger: one.max(two),
     }))
 }
 
@@ -753,6 +761,18 @@ mod tests {
             let [p, q] = s.at(beside[0]).unwrap().feet;
             assert!((p.x * side - 1.4003).abs() < 1e-4 && (q.x * side - 2.8361).abs() < 1e-4);
         }
+    }
+
+    /// Beside a corner of a right angle, 3 and 4 along its two faces, the line between the contacts is 5 long and
+    /// `3 * 4 / 5` from where the tangents cross.
+    #[test]
+    fn a_line_is_as_deep_as_its_triangle_is_high() {
+        let here = Station {
+            feet: [Vec3::new(3.0, 0.0, 7.0), Vec3::new(0.0, 4.0, 7.0)],
+            cross: Vec3::new(0.0, 0.0, 7.0),
+            along: Vec3::Z,
+        };
+        assert!((here.depth() - 2.4).abs() < 1e-12);
     }
 
     /// On a cone too, a section is found by the height of its contact.

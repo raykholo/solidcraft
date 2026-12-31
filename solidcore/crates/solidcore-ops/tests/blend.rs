@@ -51256,8 +51256,12 @@ impl NarrowFlat {
     /// face more for each.
     fn wrong(&self, up: f64, side: Option<usize>) -> Option<String> {
         let (part, edges) = self.part(up);
-        let before = volume(&part);
-        assert!((before - self.whole).abs() < 1e-6, "{}: {before}", self.name);
+        let before = part.volume(1e-10).unwrap();
+        assert!(
+            (before - self.whole).abs() < 1e-5,
+            "{}: {before}",
+            self.name
+        );
         let edges = side.map_or_else(|| edges.to_vec(), |side| vec![edges[side]]);
         let faces = part.counts().unwrap()[0];
         let [round, flat] = self.sizes;
@@ -51312,6 +51316,25 @@ fn chamfers_beside_more_narrow_flats_on_cylinders_have_their_distances() {
 #[test]
 fn both_edges_of_a_narrow_flat_on_a_cylinder_are_chamfered_together() {
     assert_eq!(NARROW_FLATS[0].wrong(-1.0, None), None);
+}
+
+/// The reported part with 0.6 along both faces, 0.5913518 by the integral at [`NARROW_FLATS`], asked as two
+/// distances that are equal and as one. One pair of offsets from the edge would take off 2.074 for it, and is
+/// not refused for its sizes where they are equal: only the chamfer's own lines tell.
+#[test]
+fn an_equal_chamfer_beside_a_narrow_leaning_flat_has_its_distance() {
+    let part = NarrowFlat {
+        name: "3.5 wide, equal distances",
+        sizes: [0.6, 0.6],
+        taken: 0.591_351_8,
+        ..NARROW_FLATS[0]
+    };
+    assert_eq!(part.wrong(-1.0, Some(0)), None);
+    let (body, [_, edge]) = part.part(-1.0);
+    blend(&body, Blend::Chamfer, &[edge], &[0.6], &[], Corners::Filled).unwrap();
+    assert_eq!(body.check(CheckLevel::All).unwrap().failures, 0);
+    let got = part.whole - body.volume(1e-10).unwrap();
+    assert!((got - part.taken).abs() < 1e-3, "{got}");
 }
 
 /// The shaft whose two edges each took their chamfer and were refused together
@@ -51374,6 +51397,27 @@ fn both_edges_of_a_flat_on_a_cone_are_chamfered_with_the_distances_exchanged() {
 #[test]
 fn both_edges_of_the_mirrored_flat_on_a_cone_are_chamfered_in_one_command() {
     check_both_edges(0, 1);
+}
+
+/// Both edges by one distance, with the edges named in either order: twice what one edge alone loses, and a new
+/// face for each, both told by index.
+#[test]
+fn both_edges_of_a_flat_on_a_cone_are_chamfered_by_one_distance_in_either_order() {
+    let shaft = &BOTH_EDGES;
+    let (part, right, _) = shaft.part(1.0, 0);
+    let (_, left, _) = shaft.part(-1.0, 0);
+    let whole = part.volume(1e-10).unwrap();
+    let want = whole - 2.0 * (4_913.455_246_3 - shaft.left_by_hand([1.0, 1.0], 128, 64));
+    for edges in [[right, left], [left, right]] {
+        let body = part.copy().unwrap();
+        let made = blend(&body, Blend::Chamfer, &edges, &[1.0], &[], Corners::Filled)
+            .unwrap()
+            .made;
+        assert_eq!(made.len(), 2, "{edges:?}");
+        assert_eq!(body.check(CheckLevel::All).unwrap().failures, 0);
+        let got = body.volume(1e-10).unwrap();
+        assert!((got - want).abs() < 2e-3, "{edges:?}: {got}, not {want}");
+    }
 }
 
 /// Two edges of a box that share a corner stay one chamfer with a mitre. With 1 along the top and 2 down, each

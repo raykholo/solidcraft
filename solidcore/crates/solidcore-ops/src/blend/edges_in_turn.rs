@@ -15,6 +15,7 @@
 use solidcore::blend::chamfer_side::faces_along;
 use solidcore::blend::cone_flat_band::{own_lines, OwnLines};
 use solidcore::geom::attribute::{ids, Attribute, AttributeHandle, Behavior};
+use solidcore::prism::transform::scale_value;
 use solidcore::surface::procedural_blend::chamfer::ChamferSize;
 use solidcore::topology::{edge, EdgeId, FaceId};
 use solidcore::{Brep, EntityRef, Kernel, Vec3};
@@ -219,7 +220,7 @@ fn plan(
     let Some(firsts) = firsts.filter(|firsts| firsts.len() == picked.len()) else {
         return Ok(None);
     };
-    let near = NEAR_THE_MIDDLE * b.tolerance();
+    let near = scale_value(b.tolerance(), NEAR_THE_MIDDLE);
     let mut planned = Vec::new();
     for (i, (&e, &first)) in picked.iter().zip(&firsts).enumerate() {
         let Some(&size) = asked.sizes.get(i).or_else(|| asked.sizes.first()) else {

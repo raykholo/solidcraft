@@ -17137,8 +17137,9 @@ fn chamfer_sides_impl_in(
 ///    along another edge. Then so with the seams cleared, where one was met.
 /// 2. the part less what the chamfer takes off it ([`other_side`], solidcraft#43332), its faces told
 ///    by `made_of`: only where the edge's faces meet twice, a chamfer of it came out on the wrong
-///    side of its cut, or one offset was refused for the sizes it makes along the edge
-///    ([`OTHER_SIZES_ON_ONE_PAIR`], solidcraft#42377).
+///    side of its cut, one offset was refused for the sizes it makes along the edge
+///    ([`OTHER_SIZES_ON_ONE_PAIR`], solidcraft#42377), or a chamfer came out nowhere near its own lines
+///    ([`other_side::wrong_sizes`]).
 ///
 /// Where these are refused too, the first refusal is the answer. They are left out where the traces
 /// ended at the edge are: for a size only tried to see what fits, and where this is not
@@ -17161,6 +17162,7 @@ fn held_or_one_offset<T>(
         open_chains_held_stationwise, with_rail_ends_on_the_picked_edge, OTHER_SIZES_ON_ONE_PAIR,
     };
     let before = open_chains_held_stationwise();
+    let wrong_sizes = other_side::wrong_sizes();
     let edits = body.edits_now();
     let (first, mut chip) = other_side::watching(|| {
         tried_with_one_offset(kind, body, first_asked, builds, &attempt, round_the_rim)
@@ -17170,7 +17172,8 @@ fn held_or_one_offset<T>(
         made => return made,
     };
     // a refusal of the arguments, or before any chamfer was traced, is no matter of a side
-    let traced = open_chains_held_stationwise() != before || chip.is_some();
+    let off_its_lines = other_side::wrong_sizes() != wrong_sizes;
+    let traced = open_chains_held_stationwise() != before || chip.is_some() || off_its_lines;
     let Some(asked) = asked.filter(|_| {
         traced
             && first_asked
@@ -17222,8 +17225,8 @@ fn held_or_one_offset<T>(
             }
         }
     }
-    let other_sizes =
-        matches!(&refused, Error::Unsupported(why) if *why == OTHER_SIZES_ON_ONE_PAIR);
+    let other_sizes = other_side::wrong_sizes() != wrong_sizes
+        || matches!(&refused, Error::Unsupported(why) if *why == OTHER_SIZES_ON_ONE_PAIR);
     if twin || chip.is_some() || other_sizes {
         match crate::attempts::run_opt("ops.blend.chamfer_other_side", || {
             crate::body::expecting_unchanged(body, edits, || {
