@@ -1231,44 +1231,6 @@ The optional `seat` uses the same frame picks as Align's `from_frame`: a sketch 
 a sketch circle's centre or a joint origin. Without it, the seat is the design origin.
 A body rename follows through to its tags; a missing body makes its tag report an error.
 Tags can be edited with the timeline commands and are checked again on rebuild.
-<<<<<<< HEAD
-
-## Amalgamate
-
-`solid.amalgamate` reads a tagged `.sc` tool at `path` (optionally selecting a
-`configuration` row and named `tag`, otherwise the last active tag) and places it at
-`seeds`. Pick sketch points, circle centres (including circular arcs), or joint origins.
-A saved joint origin takes its name or stable `id`; an inline origin between two faces
-is also allowed. Seeds may lie anywhere in the design. Direct face centres, ordinary
-edges, ellipse centres and bare clicked points are refused. Moving a seed moves its tool copy; a saved
-origin keeps that relationship when renamed or edited.
-
-Every role in the tool needs targets: `remove_from` for Remove and `add_to` for Add.
-All Remove bodies are cut at every seed before any Add body is joined. An Add body that
-touches none of its targets comes in as a body of its own, as in a join. `turns` is
-0–3 quarter turns about the seed's z axis; `flip` turns each copy over. Face names
-follow the seed, never its order in the list. Pattern and Mirror of an Amalgamate
-feature are refused with a reason; place it at more seeds instead.
-
-The tool's exact bodies are embedded in the receiving design, which opens and
-rebuilds without the tool file. Editing that file leaves existing placements alone.
-Tools with New bodies are refused for now. Sheet metal targets are refused before
-placement to preserve their flat patterns: make the hole with Hole or Extrude instead.
-A sheet body elsewhere in the design does not prevent placement on ordinary solids.
-
-### Tool sizes
-
-`parameters` on `solid.amalgamate` supplies tool-design parameter names and expressions
-(or numbers in the tool's design units). These override its selected configuration row
-and must satisfy the tool's own rules. Unknown names and values outside a rule's limits
-are refused. Each placement keeps its values and exact geometry independently.
-
-Use `timeline.edit {feature, set: {parameters: {Depth: "6 mm"}}}` to change the values.
-This reads the tool again and refuses the edit if the file is missing or invalid. An empty
-map or `null` clears the overrides and uses the configuration row again. Other edits and
-ordinary rebuilds use the embedded tool records without rereading its source.
-||||||| merged common ancestors
-=======
 
 ## Amalgamate
 
@@ -1405,4 +1367,3 @@ Flip preserve the saved tool geometry. Changing a tool parameter deliberately re
 the tool again; ordinary rebuilds do not. Use **Update Links** to adopt changes made
 to the tool design. The dialog never substitutes another command to replace a
 read-only source selection.
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d

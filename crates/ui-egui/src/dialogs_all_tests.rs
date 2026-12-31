@@ -8988,7 +8988,7 @@ fn amalgamate_saved_places_use_sketch_origin_and_body_names_with_only_duplicate_
     let (mut h, d) = amalgam_dialog_fixture(false, false, true);
     let params = apply_commands(&h.app, &d).unwrap();
     let sketch = params[0].1["seeds"][0]["sketch"].as_u64().unwrap();
-    let point = |id: &str| AmalgamSeed::Frame { frame: AlignFrame::SketchPoint { sketch: SketchId(sketch), point: id.into() } };
+    let point = |id: &str| AmalgamSeed::Frame { frame: AlignFrame::SketchPoint { sketch: SketchId(sketch), point: id.into() }, name: String::new() };
     let origin = h.app.run("joint.origin", json!({"name":"Assembly seat","point":[0,0,0]})).unwrap()["id"].as_u64().unwrap();
     h.app.run("solid.cylinder", json!({"radius":3,"height":5,"base":[80,0,0],"body_name":"Round","operation":"new"})).unwrap();
     let edge = {
@@ -9010,11 +9010,11 @@ fn amalgamate_saved_places_use_sketch_origin_and_body_names_with_only_duplicate_
     let solidcraft_engine::doc::FeatureKind::AmalgamTag { seat: Some(seat), .. } = &h.app.session.doc.feature(feature).unwrap().kind else {
         panic!("seat")
     };
-    let circle = AmalgamSeed::Frame { frame: seat.clone() };
+    let circle = AmalgamSeed::Frame { frame: seat.clone(), name: String::new() };
     assert_eq!(
         crate::dialogs_amalgam::saved_place_labels(
             &h.app.session,
-            &[point("a"), point("b"), AmalgamSeed::SavedOrigin { origin }, circle.clone(), circle]
+            &[point("a"), point("b"), AmalgamSeed::SavedOrigin { origin, name: String::new() }, circle.clone(), circle]
         ),
         ["Places · a", "Places · b", "Assembly seat", "Round (1)", "Round (2)"]
     );

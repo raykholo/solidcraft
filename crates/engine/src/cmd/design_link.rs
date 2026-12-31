@@ -372,31 +372,6 @@ pub(crate) fn map_paths(design: &mut Cow<'_, Document>, map: impl Fn(&str) -> St
     }
 }
 
-<<<<<<< HEAD
-/// Frozen tool records rebuild without a file; only their source path is rebased on Save As.
-fn amalgam_paths_through(design: &mut Cow<'_, Document>, map: impl Fn(&str) -> String) {
-    let changed: Vec<(usize, String)> = design
-        .features
-        .iter()
-        .enumerate()
-        .filter_map(|(i, f)| {
-            let FeatureKind::Amalgamate { tool, .. } = &f.kind else { return None };
-            let next = map(&tool.source.path);
-            (next != tool.source.path).then_some((i, next))
-        })
-        .collect();
-    if changed.is_empty() {
-        return;
-    }
-    for (i, path) in changed {
-        if let Some(FeatureKind::Amalgamate { tool, .. }) = design.to_mut().features.get_mut(i).map(|f| &mut f.kind) {
-            tool.source.path = path;
-        }
-    }
-}
-
-||||||| merged common ancestors
-=======
 /// Frozen tool records rebuild without a file; only their source path is rebased on Save As.
 fn amalgam_paths_through(design: &mut Cow<'_, Document>, map: impl Fn(&str) -> String) {
     let changed: Vec<(usize, String)> = design
@@ -438,7 +413,6 @@ fn amalgam_paths_through(design: &mut Cow<'_, Document>, map: impl Fn(&str) -> S
     }
 }
 
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
 /// Each whole file a link path of `doc`, a design saved at `from`, names, once, in the order first
 /// named: its component links', then its drawings' sources'. The read-only side of [`map_paths`].
 #[cfg_attr(not(test), expect(dead_code, reason = "a design pack (#9857) lists the files it packs here"))]

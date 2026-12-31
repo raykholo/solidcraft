@@ -52,12 +52,8 @@ pub(super) fn source_keys(doc: &Document, vals: &BTreeMap<String, Value>, st: &M
         | FeatureKind::SheetFlange { .. }
         | FeatureKind::Stitch { form_seam: None, .. }
         | FeatureKind::Remove { .. }
-<<<<<<< HEAD
         | FeatureKind::SplitFace { .. }
-||||||| merged common ancestors
-=======
         | FeatureKind::Amalgamate { .. }
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
         | FeatureKind::TransformFace { .. } => Ok(vec![Some(PatternMemberKey::Stable(PatternMemberIdentity::Single))]),
         FeatureKind::Pattern { bodies, placements, .. } if !bodies.is_empty() => Ok(body_pattern_sources(st, src.id, bodies, placements)
             .into_iter()

@@ -788,13 +788,9 @@ mod shared_geometry_baseline_tests {
             CURVE_PLACES,
             DIMENSIONS,
             CUT_FACES,
-<<<<<<< HEAD
             CUT_EDGES,
             CUT_VERTICES,
-||||||| merged common ancestors
-=======
             JOINT_ORIGINS,
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
         ];
         assert!(bits.iter().all(|b| b.count_ones() == 1));
         assert_eq!(bits.iter().fold(0, |all, b| all | b).count_ones() as usize, bits.len());

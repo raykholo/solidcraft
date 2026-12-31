@@ -1207,7 +1207,6 @@ impl crate::Feature {
                     remap_frame_refs(fr, ids, bodies, frozen_faces, true)?;
                 }
             }
-<<<<<<< HEAD
             K::AmalgamTag { seat: Some(seat), .. } => {
                 remap_frame_refs(seat, ids, bodies, frozen_faces, false)?;
                 remap_origin_placements(seat, placements)?;
@@ -1227,25 +1226,6 @@ impl crate::Feature {
                     })?;
                 }
             }
-||||||| merged common ancestors
-            K::AmalgamTag { seat: Some(seat), .. } => remap_frame_refs(seat, ids, bodies, frozen_faces, false)?,
-=======
-            K::AmalgamTag { seat: Some(seat), .. } => remap_frame_refs(seat, ids, bodies, frozen_faces, false)?,
-            K::Amalgamate { seeds, .. } => {
-                for seed in seeds {
-                    match seed {
-                        crate::amalgam::AmalgamSeed::Frame { frame } => remap_frame_refs(frame, ids, bodies, frozen_faces, false)?,
-                        crate::amalgam::AmalgamSeed::SavedOrigin { .. } if matches!(placements, PlacementRemap::Clone(Some(clone)) if !clone.same_document) =>
-                        {
-                            return Err(crate::DocError::Invalid(
-                                "copying an Amalgamate with a saved joint origin into another design needs that origin".into(),
-                            ));
-                        }
-                        crate::amalgam::AmalgamSeed::SavedOrigin { .. } => {}
-                    }
-                }
-            }
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
             K::CapturePosition { moves, .. } => {
                 if let PlacementRemap::Clone(Some(clone)) = placements {
                     // A move's inputs are named in the order of the moves: the names of a move

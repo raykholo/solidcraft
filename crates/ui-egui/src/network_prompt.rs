@@ -168,40 +168,15 @@ pub(crate) fn update_links(app: &mut SolveApp) {
 
 /// Update only these components, or all links when no subset is given.
 pub(crate) fn update_links_for(app: &mut SolveApp, components: Option<Vec<u64>>) {
-<<<<<<< HEAD
     let wanted = |id: &u64| components.as_ref().is_none_or(|ids| ids.contains(id));
-    let paths = app.session.doc.links.iter().filter(|(id, _)| wanted(id)).map(|(_, l)| l.path.clone()).collect();
+    let links = app.session.doc.links.iter().filter(|(id, _)| wanted(id)).map(|(_, l)| l.path.clone());
+    // Update Links reads the placed tools too, also those no component is linked to.
+    let tools = app.session.doc.features.iter().filter_map(|feature| match &feature.kind {
+        solidcraft_engine::doc::FeatureKind::Amalgamate { tool, .. } if components.is_none() => Some(tool.source.path.clone()),
+        _ => None,
+    });
+    let paths = links.chain(tools).collect();
     ask_or_run(app, paths, Then::UpdateLinks(components));
-||||||| merged common ancestors
-    let design = app.session.path.as_deref();
-    let hosts = blocked_hosts(
-        app.session.doc.links.iter().filter(|(id, _)| components.as_ref().is_none_or(|ids| ids.contains(id))).map(|(_, l)| l.path.as_str()),
-        design,
-    );
-    let then = Then::UpdateLinks(components);
-    if hosts.is_empty() {
-        run(app, Vec::new(), then);
-    } else {
-        app.network_prompt = Some(NetworkPrompt { hosts, then, design: app.session.uid });
-    }
-=======
-    let design = app.session.path.as_deref();
-    let hosts = blocked_hosts(
-        app.session.doc.links.iter().filter(|(id, _)| components.as_ref().is_none_or(|ids| ids.contains(id))).map(|(_, l)| l.path.as_str()).chain(
-            app.session.doc.features.iter().filter_map(|feature| match &feature.kind {
-                solidcraft_engine::doc::FeatureKind::Amalgamate { tool, .. } if components.is_none() => Some(tool.source.path.as_str()),
-                _ => None,
-            }),
-        ),
-        design,
-    );
-    let then = Then::UpdateLinks(components);
-    if hosts.is_empty() {
-        run(app, Vec::new(), then);
-    } else {
-        app.network_prompt = Some(NetworkPrompt { hosts, then, design: app.session.uid });
-    }
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
 }
 
 /// Open Linked Design for a link `component.links` reported (`link`).
@@ -424,7 +399,6 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
-<<<<<<< HEAD
 
     /// A look that takes longer says so and wakes the window when it is done. It waits behind a
     /// question that is open, whose answer allows only the server it names, and is dropped with
@@ -562,8 +536,6 @@ mod tests {
         assert!(blocked_hosts(paths.iter().map(String::as_str), Some(&own)).is_empty(), "the design's own place");
         let _ = std::fs::remove_dir_all(&dir);
     }
-||||||| merged common ancestors
-=======
 
     #[test]
     fn update_links_asks_about_remove_only_tool_servers_without_reading_them() {
@@ -591,14 +563,17 @@ mod tests {
         assert!(app.session.doc.links.is_empty());
         let calls = file_calls();
         update_links(&mut app);
+        #[cfg(not(target_arch = "wasm32"))]
+        while app.network_look.running.is_some() {
+            take_look(&mut app);
+        }
         assert_eq!(file_calls(), calls);
         assert_eq!(
             app.network_prompt,
-            Some(NetworkPrompt { hosts: vec!["Tool.Example".into()], then: Then::UpdateLinks(None), design: app.session.uid })
+            Some(NetworkPrompt { hosts: vec!["Tool.Example".into()], then: Then::UpdateLinks(None), design: app.session.uid, scope: None })
         );
         answer(&mut app, Answer::Cancel);
         assert!(app.file_load.idle());
         let _ = std::fs::remove_dir_all(dir);
     }
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
 }

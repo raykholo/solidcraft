@@ -1660,16 +1660,10 @@ pub(crate) fn fits(a: Accept, s: &Sel) -> bool {
         Sel::ExternalSketchPoint { .. } => a & selection::EXTERNAL_POINTS != 0,
         // A point on another copy of a part: a joint's origin there.
         Sel::PlacedSketchPoint { .. } => a & selection::SNAP_POINTS != 0,
-<<<<<<< HEAD
         // An annotation plane's dimension, never a constraint of the open sketch.
         Sel::SketchConstraint { .. } => a & selection::DIMENSIONS != 0 && crate::model_gdt::plane_dimension(s).is_some(),
-        Sel::Drawing { .. } | Sel::SketchMidpoint { .. } | Sel::Occurrence { .. } | Sel::JointOrigin { .. } => false,
-||||||| merged common ancestors
-        Sel::Drawing { .. } | Sel::SketchMidpoint { .. } | Sel::SketchConstraint { .. } | Sel::Occurrence { .. } | Sel::JointOrigin { .. } => false,
-=======
         Sel::JointOrigin { .. } => a & selection::JOINT_ORIGINS != 0,
-        Sel::Drawing { .. } | Sel::SketchMidpoint { .. } | Sel::SketchConstraint { .. } | Sel::Occurrence { .. } => false,
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
+        Sel::Drawing { .. } | Sel::SketchMidpoint { .. } | Sel::Occurrence { .. } => false,
     }
 }
 
@@ -2918,15 +2912,11 @@ impl Dialog {
     /// Does this dialog make a feature that can be previewed live?
     pub fn previews(&self) -> bool {
         match &self.kind {
-<<<<<<< HEAD
             // The distance handle draws a plain offset directly. An attached plane needs
             // the evaluated origin and normal, just like the other construction methods.
             Kind::OffsetPlane { .. } => return self.attachment.is_some(),
-||||||| merged common ancestors
-=======
             Kind::AmalgamTag(_) => return false,
             Kind::Amalgamate(_) => return !cfg!(target_arch = "wasm32"),
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
             Kind::Assembly(k) => return k.previews(),
             Kind::Sheet(k) => return k.previews(),
             Kind::Surface(_) => return true,
@@ -3955,16 +3945,10 @@ impl Dialog {
         }
         self.awaiting_pick = false;
         self.pick_refused = None;
-<<<<<<< HEAD
-        if section_box::by_plane(&self.kind) {
-||||||| merged common ancestors
-        if matches!(self.kind, Kind::Section { .. }) {
-=======
         if !crate::dialogs_amalgam::admit(s, self, &sel) {
             return;
         }
-        if matches!(self.kind, Kind::Section { .. }) {
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
+        if section_box::by_plane(&self.kind) {
             section::pick(s, self, sel);
             return;
         }
@@ -4267,15 +4251,6 @@ impl Dialog {
     /// Box selection result: replace (or add to) the active input.
     pub fn take_box(&mut self, s: &Session, sels: Vec<Sel>, add: bool) {
         self.drag_undo.picked();
-<<<<<<< HEAD
-        if section_box::by_plane(&self.kind)
-            && let Kind::Section { placement, .. } = &self.kind
-        {
-            if placement.target != 0 || !section::takes_picks(s, self) {
-||||||| merged common ancestors
-        if let Kind::Section { placement, .. } = &self.kind {
-            if placement.target != 0 {
-=======
         if matches!(self.kind, Kind::AmalgamTag(_) | Kind::Amalgamate(_)) {
             let active = self.active;
             if !add && let Some(input) = self.inputs.get_mut(active) {
@@ -4290,9 +4265,10 @@ impl Dialog {
             self.active = active;
             return;
         }
-        if let Kind::Section { placement, .. } = &self.kind {
-            if placement.target != 0 {
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
+        if section_box::by_plane(&self.kind)
+            && let Kind::Section { placement, .. } = &self.kind
+        {
+            if placement.target != 0 || !section::takes_picks(s, self) {
                 return;
             }
             let mut items = if add { self.items() } else { Vec::new() };
@@ -9569,14 +9545,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     // OK is offered once the inputs make a feature.
     let has_ok = !matches!(d.kind, Kind::Measure { .. }) && (!matches!(d.kind, Kind::Sketch) || d.attachment.is_some());
     let valid = match &d.kind {
-<<<<<<< HEAD
         Kind::Sketch => d.attachment.is_some() && apply_commands(app, &d).is_ok(),
-||||||| merged common ancestors
-        Kind::Sketch => false,
-=======
-        Kind::Sketch => false,
         Kind::AmalgamTag(_) | Kind::Amalgamate(_) => apply_commands(app, &d).is_ok() && app.preview.error.is_none(),
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
         // The last text is kept and the next is not placed yet: nothing to apply.
         Kind::Text(k) if k.waiting() => false,
         // Nothing picked is an answer too: OK adds no pill.
@@ -12595,7 +12565,9 @@ fn with_lengths_in_unit(app: &SolveApp, mut d: Dialog) -> Dialog {
 }
 
 fn commands_for_apply(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(String, Value)>, String> {
-<<<<<<< HEAD
+    if matches!(d.kind, Kind::AmalgamTag(_) | Kind::Amalgamate(_)) {
+        return crate::dialogs_amalgam::commands(app, d);
+    }
     // A pattern's handle pulled a parameter: its new value goes first, and the pattern keeps the
     // parameter's name (#41262).
     if let Some((named, change)) = crate::canvas::pattern_handles::parameter_change(app, d) {
@@ -12615,12 +12587,6 @@ fn commands_for_apply(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(
 
 /// [`commands_for_apply`] for the dialog's own feature.
 fn commands_without_parameter(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(String, Value)>, String> {
-||||||| merged common ancestors
-=======
-    if matches!(d.kind, Kind::AmalgamTag(_) | Kind::Amalgamate(_)) {
-        return crate::dialogs_amalgam::commands(app, d);
-    }
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
     if let Some(matches) = &d.align_matches {
         return matches.commands(app, d, preview);
     }

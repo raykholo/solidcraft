@@ -95,7 +95,6 @@ pub fn check_tag(doc: &Document, st: &ModelState, remove: &[BodyName], add: &[Bo
     }
     Ok(())
 }
-<<<<<<< HEAD
 
 // ---- Placing a tool (Amalgamate) ----
 
@@ -105,21 +104,35 @@ pub const MAX_SEEDS: usize = 256;
 /// Where a tool design was read from, so it can be read again (Update Links).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AmalgamSource {
-    /// The tool design's file: whole while the design is open, and relative to the design's
-    /// folder in its file (`/` separates folders), as a linked design's path is.
+    /// The tool design's whole path in memory, relative to this design's folder once saved
+    /// (`/` separates folders), or an unchanged `builtin:` resource name.
     pub path: String,
     /// The tool design's configuration row, by stable id. Without one, its saved state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration: Option<u64>,
+    /// The selected row's display name when last read; older snapshots have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configuration_name: Option<String>,
     /// The row's creation identity, so a replaced row is never taken for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration_identity: Option<u64>,
-    /// SHA-256 of the tool design's bytes as last read, to tell when the file changed.
+    /// SHA-256 of the tool design's bytes, or the compiled script text, as last read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_sha256: Option<String>,
     /// Tool-design values applied on top of the selected configuration row.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub parameters: std::collections::BTreeMap<String, String>,
+    /// Evaluated catalogue selection of a compiled press-in tool, kept with its snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub press_in: Option<PressInTool>,
+}
+
+/// The part a compiled press-in tool was read for: what the sheet checks need of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PressInTool {
+    pub kind: crate::hardware_catalog::HardwareKind,
+    pub thread: String,
+    pub sheet_thickness: f64,
 }
 
 /// What an Amalgamate took from its tool design: the tagged bodies, moved so the tag's seat is
@@ -127,10 +140,13 @@ pub struct AmalgamSource {
 /// tool's file), each with its role and the names the tool design gives its faces.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AmalgamTool {
+    /// Bring in New bodies (the only optional role).
+    #[serde(default = "bring_new")]
+    pub new: bool,
     pub source: AmalgamSource,
     /// The tag the bodies were taken by: its feature's name in the tool design.
     pub tag: String,
-    /// The bodies, in the tag's order (Remove, then Add).
+    /// The bodies, in the tag's order (Remove, then Add, then New).
     pub records: solidcraft_kernel::SharedRecords,
     /// Each body's role, in the records' order.
     pub roles: Vec<Role>,
@@ -139,21 +155,28 @@ pub struct AmalgamTool {
     pub faces: Vec<Vec<String>>,
 }
 
+fn bring_new() -> bool {
+    true
+}
+
+/// Ownership of a linked New-body definition, independent of its timeline owners so deleting
+/// an Amalgamate can still remove its placements. The snapshot stays frozen with Remove/Add.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AmalgamNewLink {
+    pub tool: Box<AmalgamTool>,
+    /// Owner feature id, then the seed's copy name ([`AmalgamSeed::copy_name`]), then occurrence id.
+    /// Never list positions.
+    pub occurrences: std::collections::BTreeMap<u64, std::collections::BTreeMap<String, u64>>,
+}
+
 impl AmalgamTool {
     pub fn has(&self, role: Role) -> bool {
         self.roles.contains(&role)
     }
 }
 
-/// Check a resolved target before importing or placing any tool body. Sheet metal must keep
-/// its flat pattern until Amalgamate can carry both ordered phases back onto the sheet.
-pub fn check_target(st: &ModelState, body: &crate::ModelBody) -> Result<()> {
-    if st.surface_sheets.iter().any(|sheet| sheet.body == body.name) {
-        return Err(DocError::Invalid(format!(
-            "`{}` is sheet metal: Amalgamate cannot preserve its flat pattern yet; make the hole with Hole or Extrude",
-            body.name
-        )));
-    }
+/// Check a resolved target before importing or placing any tool body.
+pub fn check_target(body: &crate::ModelBody) -> Result<()> {
     if body.body.is_mesh() {
         return Err(DocError::Invalid(format!("`{}` is a mesh body: Amalgamate takes solid targets only", body.name)));
     }
@@ -173,13 +196,19 @@ pub fn check_placement(tool: &AmalgamTool, seeds: usize, turns: u32, remove_from
     if turns > 3 {
         return Err(DocError::Invalid(format!("{turns} quarter turns: give 0 to 3")));
     }
-    if tool.roles.is_empty() || tool.roles.len() != tool.records.bodies.len() || tool.roles.contains(&Role::New) {
+    if tool.roles.is_empty() || tool.roles.len() != tool.records.bodies.len() {
         return Err(DocError::Invalid("the tool's bodies and their roles don't match".into()));
     }
     if tool.roles.len() > MAX_TAGGED {
         return Err(DocError::Invalid(format!("the tool has {} bodies; an Amalgam Tag takes at most {MAX_TAGGED}", tool.roles.len())));
     }
-    if let Some(body) = tool.records.bodies.iter().find(|body| body.mesh.is_some() || body.sheet) {
+    if let Some(body) = tool
+        .records
+        .bodies
+        .iter()
+        .zip(&tool.roles)
+        .find_map(|(body, role)| (body.mesh.is_some() || (body.sheet && *role != Role::New)).then_some(body))
+    {
         return Err(DocError::Invalid(format!("the tool body `{}` is a mesh or surface body: Amalgamate takes closed solids only", body.name)));
     }
     for (role, targets, key, verb) in [(Role::Remove, remove_from, "remove_from", "cut from"), (Role::Add, add_to, "add_to", "joined into")] {
@@ -298,6 +327,22 @@ impl AmalgamSeed {
     }
 }
 
+/// The same seed motion for the boolean bodies and the linked New occurrence, in `component`.
+pub fn seed_motion(doc: &Document, st: &ModelState, seed: &AmalgamSeed, component: u64, turns: u32, flip: bool) -> Result<crate::Mat> {
+    let author = crate::mat_inverse(&doc.component_transform(component))
+        .ok_or_else(|| DocError::Invalid("the Amalgamate's component has no invertible frame".into()))?;
+    let local = crate::mat_mul(&author, &seed.placement(doc, st)?);
+    // Select the requested quarter turn; the frame matcher does the geometry.
+    let angle = match turns {
+        0 => 0.0,
+        1 => std::f64::consts::FRAC_PI_2,
+        2 => std::f64::consts::PI,
+        3 => 270.0_f64.to_radians(),
+        _ => return Err(DocError::Invalid("quarter turns: give 0 to 3".into())),
+    };
+    crate::AlignFrame::motion(&crate::IDENTITY, &local, !flip, angle, [true; 6])
+}
+
 /// The seeds of an edited Amalgamate, `seeds`, take the names the copies at the same places had
 /// among `old`. A new place whose key another copy's faces are named after gets a name of its own.
 pub fn keep_copy_names(old: &[AmalgamSeed], seeds: &mut [AmalgamSeed]) {
@@ -314,273 +359,6 @@ pub fn keep_copy_names(old: &[AmalgamSeed], seeds: &mut [AmalgamSeed]) {
             seed.set_name(free);
         }
     }
-}
-
-/// A seed's named geometry, rather than coordinates or a list index. Both walls of a
-/// between-faces origin contribute, in name order, along with its optional snapped geometry.
-pub fn seed_key(seed: &AlignFrame) -> Result<String> {
-    fn snap_key(snap: &crate::joints::Snap) -> Result<String> {
-        use crate::joints::Snap;
-        Ok(match snap {
-            Snap::FaceCenter { face: Some(face), .. } => format!("face:{face}"),
-            Snap::CircleCenter { face: Some(face), end, .. } => format!("circle:{face}|{}", end.as_deref().unwrap_or("")),
-            Snap::Edge { edge: Some(edge), corner, .. } => format!("edge:{edge}|{}", corner.as_deref().unwrap_or("")),
-            Snap::SketchPoint { sketch, point, .. } => format!("S{sketch}.point:{point}"),
-            Snap::BetweenFaces { a, b, snap } => {
-                let (a, b) = if a.face <= b.face { (&a.face, &b.face) } else { (&b.face, &a.face) };
-                let inner = snap.as_ref().map(|s| snap_key(s)).transpose()?.unwrap_or_default();
-                format!("between:{a}|{b}/{inner}")
-            }
-            _ => {
-                return Err(DocError::Invalid(
-                    "pick a sketch point, a circle centre or a joint origin for Amalgamate; a bare point is not a seed".into(),
-                ));
-            }
-        })
-    }
-    Ok(match seed {
-        AlignFrame::SketchPoint { sketch, point } => format!("S{}.point:{point}", sketch.0),
-        AlignFrame::SketchCurve { sketch, curve } => format!("S{}.curve:{curve}", sketch.0),
-        AlignFrame::Origin { origin } => {
-            if matches!(origin.snap, crate::joints::Snap::FaceCenter { .. } | crate::joints::Snap::Edge { .. }) {
-                return Err(DocError::Invalid(
-                    "pick a sketch point, a circle centre or a joint origin for Amalgamate, rather than a face centre or an edge".into(),
-                ));
-            }
-            let path: Vec<String> = origin.occurrences().map(|o| o.to_string()).collect();
-            format!("o{}/{}", path.join("/"), snap_key(&origin.snap)?)
-        }
-    })
-}
-
-/// FNV-1a: the same digest on every build and platform.
-fn digest(text: &str) -> u64 {
-    text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
-}
-
-/// The roles of the faces of the copy of a tool body placed at the seed named `seed`, the body's
-/// faces named `carried` in the tool design: `at:<seed>:link:<face>` (digests of the two names),
-/// also answering to `at:<seed>:body:<body>:face:<k>`. Numbered aliases include the tool
-/// body's name: two tagged bodies at the same seed must never share face 0's name.
-/// Each copy's faces are named after its seed, so a reference finds that copy's face.
-pub fn copy_roles(seed: &str, body: &str, carried: &[String], faces: usize) -> Vec<Vec<String>> {
-    let at = format!("at:{:016x}", digest(seed));
-    let body = format!("body:{:016x}", digest(body));
-    (0..faces)
-        .map(|k| {
-            let numbered = format!("{at}:{body}:face:{k}");
-            match carried.get(k).filter(|n| !n.is_empty()) {
-                Some(name) => vec![format!("{at}:link:{:016x}", digest(name)), numbered],
-                None => vec![numbered],
-            }
-        })
-        .collect()
-}
-||||||| merged common ancestors
-=======
-
-// ---- Placing a tool (Amalgamate) ----
-
-/// The most seeds one Amalgamate places its tool at.
-pub const MAX_SEEDS: usize = 256;
-
-/// Where a tool design was read from, so it can be read again (Update Links).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct AmalgamSource {
-    /// The tool design's whole path in memory, relative to this design's folder once saved
-    /// (`/` separates folders), or an unchanged `builtin:` resource name.
-    pub path: String,
-    /// The tool design's configuration row, by stable id. Without one, its saved state.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub configuration: Option<u64>,
-    /// The selected row's display name when last read; older snapshots have none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub configuration_name: Option<String>,
-    /// The row's creation identity, so a replaced row is never taken for it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub configuration_identity: Option<u64>,
-    /// SHA-256 of the tool design's bytes, or the compiled script text, as last read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file_sha256: Option<String>,
-    /// Tool-design values applied on top of the selected configuration row.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub parameters: std::collections::BTreeMap<String, String>,
-    /// Evaluated catalogue selection of a compiled press-in tool, kept with its snapshot.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub press_in: Option<PressInTool>,
-}
-
-/// The part a compiled press-in tool was read for: what the sheet checks need of it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PressInTool {
-    pub kind: crate::hardware_catalog::HardwareKind,
-    pub thread: String,
-    pub sheet_thickness: f64,
-}
-
-/// What an Amalgamate took from its tool design: the tagged bodies, moved so the tag's seat is
-/// at the origin with its z up, as exact B-rep records kept in this design (it opens without the
-/// tool's file), each with its role and the names the tool design gives its faces.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AmalgamTool {
-    /// Bring in New bodies (the only optional role).
-    #[serde(default = "bring_new")]
-    pub new: bool,
-    pub source: AmalgamSource,
-    /// The tag the bodies were taken by: its feature's name in the tool design.
-    pub tag: String,
-    /// The bodies, in the tag's order (Remove, then Add, then New).
-    pub records: solidcraft_kernel::SharedRecords,
-    /// Each body's role, in the records' order.
-    pub roles: Vec<Role>,
-    /// Each body's face names in the tool design, by body then face (empty where not known).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub faces: Vec<Vec<String>>,
-}
-
-fn bring_new() -> bool {
-    true
-}
-
-/// Ownership of a linked New-body definition, independent of its timeline owners so deleting
-/// an Amalgamate can still remove its placements. The snapshot stays frozen with Remove/Add.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AmalgamNewLink {
-    pub tool: Box<AmalgamTool>,
-    /// Owner feature id, then seed identity, then occurrence id. Never list positions.
-    pub occurrences: std::collections::BTreeMap<u64, std::collections::BTreeMap<String, u64>>,
-}
-
-impl AmalgamTool {
-    pub fn has(&self, role: Role) -> bool {
-        self.roles.contains(&role)
-    }
-}
-
-/// Check a resolved target before importing or placing any tool body.
-pub fn check_target(body: &crate::ModelBody) -> Result<()> {
-    if body.body.is_mesh() {
-        return Err(DocError::Invalid(format!("`{}` is a mesh body: Amalgamate takes solid targets only", body.name)));
-    }
-    Ok(())
-}
-
-/// Checks what an Amalgamate is given, before anything is placed: one seed at least and at most
-/// [`MAX_SEEDS`], a quarter-turn count of 0 to 3, and targets exactly for the roles the tool has
-/// (a tool that cuts names what it cuts, one that adds names what it joins: nothing is skipped).
-pub fn check_placement(tool: &AmalgamTool, seeds: usize, turns: u32, remove_from: &[BodyName], add_to: &[BodyName]) -> Result<()> {
-    if seeds == 0 {
-        return Err(DocError::Invalid("place the tool at one seed at least".into()));
-    }
-    if seeds > MAX_SEEDS {
-        return Err(DocError::Invalid(format!("{seeds} seeds; an Amalgamate places its tool at most {MAX_SEEDS} times")));
-    }
-    if turns > 3 {
-        return Err(DocError::Invalid(format!("{turns} quarter turns: give 0 to 3")));
-    }
-    if tool.roles.is_empty() || tool.roles.len() != tool.records.bodies.len() {
-        return Err(DocError::Invalid("the tool's bodies and their roles don't match".into()));
-    }
-    if tool.roles.len() > MAX_TAGGED {
-        return Err(DocError::Invalid(format!("the tool has {} bodies; an Amalgam Tag takes at most {MAX_TAGGED}", tool.roles.len())));
-    }
-    if let Some(body) = tool
-        .records
-        .bodies
-        .iter()
-        .zip(&tool.roles)
-        .find_map(|(body, role)| (body.mesh.is_some() || (body.sheet && *role != Role::New)).then_some(body))
-    {
-        return Err(DocError::Invalid(format!("the tool body `{}` is a mesh or surface body: Amalgamate takes closed solids only", body.name)));
-    }
-    for (role, targets, key, verb) in [(Role::Remove, remove_from, "remove_from", "cut from"), (Role::Add, add_to, "add_to", "joined into")] {
-        match (tool.has(role), targets.is_empty()) {
-            (true, true) => {
-                return Err(DocError::Invalid(format!(
-                    "the tool has {} bodies: name the bodies they are {verb} in `{key}` (a tool's roles are never skipped)",
-                    role.word()
-                )));
-            }
-            (false, false) => return Err(DocError::Invalid(format!("the tool has no {} bodies: leave `{key}` out", role.word()))),
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-/// The identity that places one tool copy. Named joint origins retain their design identity,
-/// so editing or renaming an origin moves its copy without changing the copy's face names.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum AmalgamSeed {
-    Frame { frame: AlignFrame },
-    SavedOrigin { origin: u64 },
-}
-
-impl AmalgamSeed {
-    /// The saved or inline frame, with a saved origin looked up again on every rebuild.
-    pub fn frame(&self, doc: &Document) -> Result<AlignFrame> {
-        match self {
-            Self::Frame { frame } => Ok(frame.clone()),
-            Self::SavedOrigin { origin } => doc
-                .assembly
-                .origins
-                .iter()
-                .find(|o| o.id == *origin && *origin != 0)
-                .map(|o| AlignFrame::Origin { origin: Box::new(o.origin.clone()) })
-                .ok_or_else(|| DocError::Unknown(format!("joint origin {origin} used by Amalgamate"))),
-        }
-    }
-
-    /// A copy is named by its seed's identity, never by its position in the seed list.
-    pub fn key(&self) -> Result<String> {
-        match self {
-            Self::Frame { frame } => seed_key(frame),
-            Self::SavedOrigin { origin } if *origin != 0 => Ok(format!("origin:{origin}")),
-            Self::SavedOrigin { .. } => Err(DocError::Invalid("an Amalgamate seed needs a saved joint origin's id".into())),
-        }
-    }
-
-    /// Resolve through Align's existing frame path and carry its result into design coordinates.
-    /// The caller takes this world frame into the feature's component when placing the body.
-    pub fn placement(&self, doc: &Document, st: &ModelState) -> Result<crate::Mat> {
-        self.key()?;
-        let frame = self.frame(doc)?;
-        if let Self::Frame { frame: AlignFrame::SketchCurve { sketch, curve } } = self {
-            let ss = st.sketch(sketch.0).ok_or_else(|| DocError::Unknown(format!("sketch {sketch}")))?;
-            let kind = ss.sketch.curve_index(curve).and_then(|i| ss.sketch.curves.get(i)).map(|c| &c.kind);
-            if !matches!(kind, Some(solidcraft_sketch::CurveKind::Circle { .. } | solidcraft_sketch::CurveKind::Arc { .. })) {
-                return Err(DocError::Invalid(format!(
-                    "sketch curve `{curve}` is not circular: pick a sketch point, a circle centre or a joint origin for Amalgamate"
-                )));
-            }
-        }
-        let local = frame.placement(doc, st)?;
-        let world = match &frame {
-            AlignFrame::Origin { origin } => crate::joints::occurrence_world_as_designed(doc, origin.occurrence),
-            AlignFrame::SketchPoint { sketch, .. } | AlignFrame::SketchCurve { sketch, .. } => {
-                let component = doc.feature(sketch.0).ok_or_else(|| DocError::Unknown(format!("sketch {sketch}")))?.component;
-                doc.component_transform(component)
-            }
-        };
-        Ok(crate::mat_mul(&world, &local))
-    }
-}
-
-/// The same seed motion for the boolean bodies and the linked New occurrence, in `component`.
-pub fn seed_motion(doc: &Document, st: &ModelState, seed: &AmalgamSeed, component: u64, turns: u32, flip: bool) -> Result<crate::Mat> {
-    let author = crate::mat_inverse(&doc.component_transform(component))
-        .ok_or_else(|| DocError::Invalid("the Amalgamate's component has no invertible frame".into()))?;
-    let local = crate::mat_mul(&author, &seed.placement(doc, st)?);
-    // The four angles of the existing quarter-turn placement, selected without new maths.
-    let angle = match turns {
-        0 => 0.0,
-        1 => std::f64::consts::FRAC_PI_2,
-        2 => std::f64::consts::PI,
-        3 => 4.712_388_980_384_69,
-        _ => return Err(DocError::Invalid("quarter turns: give 0 to 3".into())),
-    };
-    crate::AlignFrame::motion(&crate::IDENTITY, &local, !flip, angle, [true; 6])
 }
 
 /// A seed's named geometry, rather than coordinates or a list index. Both walls of a
@@ -664,4 +442,3 @@ impl Document {
         crate::eval::amalgam_pattern_copies(self, st)
     }
 }
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d

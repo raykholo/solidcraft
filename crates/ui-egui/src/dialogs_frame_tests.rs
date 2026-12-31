@@ -4511,7 +4511,6 @@ fn a_profile_switch_keeps_a_dimension_typed_that_both_profiles_have() {
     let c = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
     assert_eq!(c[0].1["profile"], json!({"kind": "angle", "width": "60 mm", "height": "50 mm", "thickness": "5 mm"}), "{:?}", c[0].1);
 }
-<<<<<<< HEAD
 
 /// Standard steel size picker: selecting Standard mode builds members by named size (`IPE 200`,
 /// `UPN 200`, `UA 100x50x8`), Edit Feature reopens in Standard mode on the same family and size,
@@ -4935,8 +4934,6 @@ fn the_wheel_over_the_section_canvas_zooms_it_and_leaves_the_sheet_where_it_is()
     let after = crate::scenario::rect_of("frame_section:canvas").unwrap();
     assert!((after.top() - canvas.top()).abs() < 0.5, "the sheet scrolled under the wheel: {canvas:?} then {after:?}");
 }
-||||||| merged common ancestors
-=======
 
 /// Draft Remove bodies use the existing ghost palette. Moving the body to Add and cancelling
 /// must each invalidate the scene cache without saving visibility or appearance changes.
@@ -4965,4 +4962,3 @@ fn a_tag_dialog_ghost_follows_its_remove_list_and_leaves_with_the_dialog() {
     assert_eq!(key(&app), original);
     assert_eq!(app.session.doc.to_json(), before);
 }
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d

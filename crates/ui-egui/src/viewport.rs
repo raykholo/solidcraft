@@ -2237,20 +2237,12 @@ struct ToolBodies {
 /// its appearance, so it reads as a tool and the Add and New bodies inside it show (#18799). Only
 /// drawn so: it is picked as before, and a body no tag removes has its own look again.
 pub(crate) fn tool_ghosted(app: &SolveApp, body: &solidcraft_engine::doc::ModelBody) -> bool {
-<<<<<<< HEAD
-    // A Motion Study's frame has a design of its own.
-    if let Some(removed) = crate::dialogs_motion::preview_removed(app) {
-        return removed.contains(body.definition_name());
-    }
-||||||| merged common ancestors
-=======
     // A Motion Study's frame has a design of its own.
     if let Some(removed) = crate::dialogs_motion::preview_removed(app) {
         return removed.contains(body.definition_name());
     }
     let dialog = app.dialog.as_ref().filter(|d| matches!(d.kind, crate::dialogs::Kind::AmalgamTag(_)));
     let draft = dialog.map(|d| (d.opened, d.highlight_key()));
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
     let s = &app.session;
     let state = s.model.state();
     let Ok(mut cache) = app.viewport.tool_bodies.lock() else { return false };

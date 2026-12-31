@@ -2506,65 +2506,6 @@ fn configuration_id(bytes: &[u8], key: Option<RowKey<'_>>, expected: Option<Opti
     Ok(Some(selected))
 }
 
-<<<<<<< HEAD
-/// Open a tool through the same bounded source and configuration evaluation as Insert Design.
-pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) -> Result<(Session, solidcraft_doc::amalgam::AmalgamSource)> {
-    let selection = configuration_key(p, None, cmd)?;
-    let values = link_parameters(p, &std::collections::BTreeMap::new(), cmd)?;
-    let expected = expected_configuration_identity(p, cmd)?;
-    link_refused(s.path.as_deref(), given).map_err(|e| bad(cmd, e.to_string()))?;
-    let file = absolute(Path::new(given));
-    let bytes = read_link(&file, s.path.as_deref(), false)?;
-    if !check_link_candidate(&file, s.path.as_deref(), &bytes)? {
-        return Err(bad(cmd, "the tool link graph exceeds the cycle-check limits; simplify its links before placing it"));
-    }
-    let configuration = configuration_id(&bytes, selection, expected).map_err(|e| bad(cmd, e.to_string()))?;
-    let configuration = with_parameters(configuration, &values);
-    let source = Source::File(file.clone());
-    let (doc, saved) = parse_design_bytes(&source, &bytes)?;
-    let restrictions: Vec<(String, String)> = doc
-        .configs
-        .rules
-        .iter()
-        .filter_map(|rule| {
-            use solidcraft_doc::config::RuleEffect;
-            match &rule.effect {
-                RuleEffect::ParameterRange { parameter, .. } | RuleEffect::AllowParameterValues { parameter, .. } => {
-                    Some((rule.name.clone(), parameter.clone()))
-                }
-                _ => None,
-            }
-        })
-        .collect();
-    let _opening = Opening::enter(s.path.as_deref(), LinkedRead::All);
-    let (part, warnings, _) = open_parsed_design(&source, &bytes, doc, saved, configuration, s.validation(), false, None).map_err(|error| {
-        let message = error.to_string();
-        if let Some((_, parameter)) = restrictions.iter().find(|(rule, _)| message.contains(&format!("`{rule}`"))) {
-            bad(cmd, format!("tool parameter `{parameter}`: {message}"))
-        } else {
-            error
-        }
-    })?;
-    if let Some(error) = part.model.results.iter().find_map(|r| r.error.as_ref()) {
-        return Err(bad(cmd, format!("{}: the tool design has a feature that fails ({error}); fix it first", file.display())));
-    }
-    if let Some(note) = warnings.iter().find(|note| note.contains("feature fails when this version") || note.contains(FAILING_FEATURE_NOTE)) {
-        return Err(bad(cmd, format!("the tool design cannot be rebuilt: {note}")));
-    }
-    Ok((
-        part,
-        solidcraft_doc::amalgam::AmalgamSource {
-            path: file.to_string_lossy().into_owned(),
-            configuration: configuration.and_then(|c| c.row),
-            configuration_identity: configuration.and_then(|c| c.identity),
-            file_sha256: Some(DesignLink::file_digest(&bytes)),
-            parameters: parameters_map(configuration),
-        },
-    ))
-}
-
-||||||| merged common ancestors
-=======
 /// Open a tool through the same bounded source and configuration evaluation as Insert Design.
 pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) -> Result<(Session, solidcraft_doc::amalgam::AmalgamSource)> {
     let selection = configuration_key(p, None, cmd)?;
@@ -2587,10 +2528,10 @@ pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) 
     let configuration = configuration_id(&bytes, selection, expected).map_err(|e| bad(cmd, e.to_string()))?;
     let configuration = with_parameters(configuration, &values);
     let (doc, saved) = parse_design_bytes(&source, &bytes)?;
-    if let Some(file) = source.file() {
-        if !super::design_link::check_amalgam_cycles(s.path.as_deref(), file, &doc)? {
-            return Err(bad(cmd, "the tool link graph exceeds the cycle-check limits; simplify its links before placing it"));
-        }
+    if let Some(file) = source.file()
+        && !super::design_link::check_amalgam_cycles(s.path.as_deref(), file, &doc)?
+    {
+        return Err(bad(cmd, "the tool link graph exceeds the cycle-check limits; simplify its links before placing it"));
     }
     let restrictions: Vec<(String, String)> = doc
         .configs
@@ -2628,7 +2569,7 @@ pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) 
     Ok((
         part,
         solidcraft_doc::amalgam::AmalgamSource {
-            path: source.file().map_or_else(|| given.to_string(), |file| stored(s.path.as_deref(), file)),
+            path: source.file().map_or_else(|| given.to_string(), |file| file.to_string_lossy().into_owned()),
             configuration: configuration.and_then(|c| c.row),
             configuration_name,
             configuration_identity: configuration.and_then(|c| c.identity),
@@ -2639,7 +2580,6 @@ pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) 
     ))
 }
 
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
 /// Validate a generator preview with the same source selection and evaluation as insertion.
 pub(super) fn validate_generator(s: &Session, file: &Path, row: Option<&str>, parameters: &std::collections::BTreeMap<String, String>) -> Result<()> {
     let bytes = read_link(file, s.path.as_deref(), false)?;
@@ -3365,15 +3305,9 @@ fn saved_by_another_build(bytes: &[u8], validation: solidcraft_kernel::Validatio
     part.model.results.iter().all(|r| r.error.is_none()).then_some(part)
 }
 
-<<<<<<< HEAD
 /// `doc`, the design `source` holds, opened for the design that links or places it, on that one's
 /// kernel: its session, what to say about it, and whether some of its own links were left out.
 fn open_parsed_design(
-||||||| merged common ancestors
-fn evaluate_parsed_design(
-=======
-fn open_parsed_design(
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
     source: &Source,
     bytes: &[u8],
     doc: Document,
@@ -7172,21 +7106,13 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
         }
     }
     solidcraft_doc::progress::item(None);
-<<<<<<< HEAD
     // None could be read: nothing to take back either. Opening a design has each from the reply.
-    if post_entries.is_empty() && !failed.is_empty() && !only_if_unchanged {
-||||||| merged common ancestors
-    // None could be read: nothing to take back either.
-    if post_entries.is_empty() && !failed.is_empty() {
-=======
-    // None could be read: nothing to take back either.
     let has_tools = s.doc.features.iter().any(|f| {
         let FeatureKind::Amalgamate { tool, .. } = &f.kind else { return false };
         only.as_ref()
             .is_none_or(|ids| ids.iter().any(|id| s.doc.amalgam_new.get(id).is_some_and(|link| super::amalgam_new::same_tool(&link.tool, tool))))
     });
-    if post_entries.is_empty() && !failed.is_empty() && p.get("amalgams").is_none() && !has_tools {
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
+    if post_entries.is_empty() && !failed.is_empty() && !only_if_unchanged && p.get("amalgams").is_none() && !has_tools {
         if let Some(paths) = failed[0].cycle.clone() {
             return Err(EngineError::LinkCycle { paths });
         }
@@ -7414,17 +7340,11 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
         s.forget_deleted_bodies(bodies_before.difference(&now).cloned().collect());
     }
     crate::plugin::record_link_reads(s, &read_components);
-<<<<<<< HEAD
-    reply(cmd, UpdateLinksResult { updated, unchanged, warnings, failed: std::mem::take(failed), param_warnings: Vec::new() })
-||||||| merged common ancestors
-    reply(cmd, UpdateLinksResult { updated, unchanged, warnings, failed, param_warnings: Vec::new() })
-=======
     updated.append(&mut amalgams.updated);
     unchanged.append(&mut amalgams.unchanged);
     warnings.append(&mut amalgams.warnings);
     failed.append(&mut amalgams.failed);
-    reply(cmd, UpdateLinksResult { updated, unchanged, warnings, failed, param_warnings: Vec::new() })
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
+    reply(cmd, UpdateLinksResult { updated, unchanged, warnings, failed: std::mem::take(failed), param_warnings: Vec::new() })
 }
 
 /// What an Import feature's bodies are made from: its STEP text and its records.
@@ -9872,7 +9792,7 @@ fn list_links(s: &mut Session, p: &Value) -> Result<Value> {
         && let Some(keeper) = s.doc.link_keeping_component(component)
     {
         let links = vec![nested_link(s, component, keeper)?];
-        return reply("component.links", LinksResult { links, param_warnings: Vec::new() });
+        return reply("component.links", LinksResult { links, amalgams: Vec::new(), param_warnings: Vec::new() });
     }
     let own = s.path.as_deref();
     let comp_names: std::collections::HashMap<u64, String> = s.doc.components.iter().map(|c| (c.id, c.name.clone())).collect();
@@ -10199,7 +10119,21 @@ fn list_links(s: &mut Session, p: &Value) -> Result<Value> {
     for (component, path, digest, read) in observations {
         crate::plugin::record_link_change(s, component, path, digest, read);
     }
-    let amalgams = super::amalgam::inspect_tools(s, None)?;
+    let amalgams = match only {
+        None => super::amalgam::inspect_tools(s, None)?,
+        // One component: only the tool whose New bodies it holds, no other tool's file is read.
+        Some(component) => {
+            let mut placed = Vec::new();
+            if let Some(link) = s.doc.amalgam_new.get(&component) {
+                for f in &s.doc.features {
+                    if matches!(&f.kind, FeatureKind::Amalgamate { tool, .. } if super::amalgam_new::same_tool(&link.tool, tool)) {
+                        placed.extend(super::amalgam::inspect_tools(s, Some(f.id))?);
+                    }
+                }
+            }
+            placed
+        }
+    };
     reply("component.links", LinksResult { links, amalgams, param_warnings: Vec::new() })
 }
 

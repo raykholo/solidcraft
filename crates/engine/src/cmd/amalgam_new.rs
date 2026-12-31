@@ -41,7 +41,7 @@ fn new_records(tool: &AmalgamTool) -> solidcraft_kernel::SharedRecords {
 }
 
 /// Place definitions through the same batch and removal helpers as component patterns. Keep
-/// survivors by seed key, including their ids, names, appearance and visibility paths.
+/// survivors by seed name, including their ids, names, appearance and visibility paths.
 pub(crate) fn reconcile(doc: &mut Document, st: &ModelState) -> solidcraft_doc::Result<()> {
     reconcile_tools(doc, st, None)
 }
@@ -67,7 +67,7 @@ fn reconcile_tools(doc: &mut Document, st: &ModelState, only: Option<&AmalgamToo
     for (owner, parent, tool, seeds, turns, flip) in plans {
         let poses = seeds
             .iter()
-            .map(|seed| Ok((seed.key()?, seed_motion(doc, st, seed, parent, turns, flip)?)))
+            .map(|seed| Ok((seed.copy_name()?, seed_motion(doc, st, seed, parent, turns, flip)?)))
             .collect::<solidcraft_doc::Result<BTreeMap<_, _>>>()?;
         let component = match doc.amalgam_new.iter().find(|(id, link)| doc.links.contains_key(*id) && same_tool(&link.tool, &tool)).map(|(id, _)| *id)
         {

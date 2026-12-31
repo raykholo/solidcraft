@@ -255,7 +255,7 @@ fn frame(app: &SolveApp, input: &SelInput, pick: &Sel) -> Result<AlignFrame, Str
 fn seed(app: &SolveApp, input: &SelInput, pick: &Sel) -> Result<AmalgamSeed, String> {
     if let Sel::JointOrigin { name } = pick {
         let origin = app.session.doc.assembly.origins.iter().find(|o| o.name == *name).ok_or(tr!("amalgam.named_place"))?;
-        return Ok(AmalgamSeed::SavedOrigin { origin: origin.id });
+        return Ok(AmalgamSeed::SavedOrigin { origin: origin.id, name: String::new() });
     }
     match pick {
         Sel::SketchPoint { .. } => {}
@@ -264,7 +264,7 @@ fn seed(app: &SolveApp, input: &SelInput, pick: &Sel) -> Result<AmalgamSeed, Str
         _ => return Err(tr!("amalgam.named_place").into()),
     }
     let frame = frame(app, input, pick)?;
-    let seed = AmalgamSeed::Frame { frame };
+    let seed = AmalgamSeed::Frame { frame, name: String::new() };
     seed.placement(&app.session.doc, &app.session.model.state()).map_err(|e| e.to_string())?;
     Ok(seed)
 }
@@ -275,12 +275,12 @@ pub(crate) fn admit(s: &Session, d: &mut Dialog, sel: &Sel) -> bool {
         let valid = match sel {
             Sel::SketchPoint { .. } | Sel::JointOrigin { .. } => true,
             Sel::SketchCurve { sketch: Some(sketch), id } => {
-                AmalgamSeed::Frame { frame: AlignFrame::SketchCurve { sketch: SketchId(*sketch), curve: id.clone() } }
+                AmalgamSeed::Frame { frame: AlignFrame::SketchCurve { sketch: SketchId(*sketch), curve: id.clone() }, name: String::new() }
                     .placement(&s.doc, &s.model.state())
                     .is_ok()
             }
             Sel::SketchCurve { sketch: None, id } => s.active_sketch.is_some_and(|sketch| {
-                AmalgamSeed::Frame { frame: AlignFrame::SketchCurve { sketch: SketchId(sketch), curve: id.clone() } }
+                AmalgamSeed::Frame { frame: AlignFrame::SketchCurve { sketch: SketchId(sketch), curve: id.clone() }, name: String::new() }
                     .placement(&s.doc, &s.model.state())
                     .is_ok()
             }),
@@ -568,10 +568,10 @@ pub(crate) fn saved_place_labels(s: &Session, seeds: &[AmalgamSeed]) -> Vec<Stri
         .iter()
         .map(|seed| {
             let label = match seed {
-                AmalgamSeed::SavedOrigin { origin } => s.doc.assembly.origins.iter().find(|o| o.id == *origin).map(|o| o.name.clone()),
-                AmalgamSeed::Frame { frame: AlignFrame::SketchPoint { sketch, point } } => Some(sketch_name(sketch.0, point)),
-                AmalgamSeed::Frame { frame: AlignFrame::SketchCurve { sketch, curve } } => Some(sketch_name(sketch.0, curve)),
-                AmalgamSeed::Frame { frame: AlignFrame::Origin { origin } } => {
+                AmalgamSeed::SavedOrigin { origin, .. } => s.doc.assembly.origins.iter().find(|o| o.id == *origin).map(|o| o.name.clone()),
+                AmalgamSeed::Frame { frame: AlignFrame::SketchPoint { sketch, point }, .. } => Some(sketch_name(sketch.0, point)),
+                AmalgamSeed::Frame { frame: AlignFrame::SketchCurve { sketch, curve }, .. } => Some(sketch_name(sketch.0, curve)),
+                AmalgamSeed::Frame { frame: AlignFrame::Origin { origin }, .. } => {
                     s.doc.assembly.origins.iter().find(|o| o.origin == **origin).map(|o| o.name.clone()).or_else(|| match &origin.snap {
                         Snap::SketchPoint { sketch, point, .. } => Some(sketch_name(*sketch, point)),
                         Snap::Edge { edge: Some(edge), .. } => st.bodies.iter().find(|b| edge_names(b).contains(edge)).map(|b| b.name.clone()),

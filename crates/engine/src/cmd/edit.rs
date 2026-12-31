@@ -3093,8 +3093,12 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     let set = &set;
     let mut v = before.clone();
     merge(&mut v, set, 0);
-    // A tool read again is taken whole: merged, it kept the parameters the edit took away.
-    if reread_amalgam && let (Some(fields), Some(tool)) = (v.as_object_mut(), set.get("tool")) {
+    // A tool read again is taken whole: merged, it kept the parameters the edit took away. An edit
+    // of New bodies alone gives no tool of its own and stays merged into the one there.
+    if reread_amalgam
+        && let Some(tool) = set.get("tool").filter(|tool| tool.get("records").is_some())
+        && let Some(fields) = v.as_object_mut()
+    {
         fields.insert("tool".into(), tool.clone());
     }
     // A saved hole that is given another direction takes it as given, as `timeline.redefine` does.

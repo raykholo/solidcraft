@@ -161,7 +161,6 @@ mod tests {
         let after = page(&reordered);
         assert_eq!(before, after.lines().filter(|l| !l.contains("`view.pan`")).collect::<Vec<_>>().join("\n") + "\n");
     }
-<<<<<<< HEAD
 
     #[test]
     fn toolbar_uses_ribbon_placements_instead_of_category() {
@@ -187,18 +186,17 @@ mod tests {
         assert!(md.contains("| Solve | `sketch.solve` | – |"), "{md}");
         assert!(md.contains("| Insert Canvas | `canvas.insert` | Insert › Images, Sketch › Reference |"), "{md}");
     }
-||||||| merged common ancestors
-=======
 
     #[test]
-    fn amalgam_tools_keep_the_registry_toolbar_place_in_generated_lists() {
+    fn amalgam_tools_are_listed_at_their_ribbon_place() {
         let commands = vec![
-            serde_json::json!({"id":"solid.amalgam_tag", "label":"Amalgam Tag", "tab":"ASSEMBLE", "panel":"COMPONENTS"}),
-            serde_json::json!({"id":"solid.amalgamate", "label":"Amalgamate", "tab":"ASSEMBLE", "panel":"COMPONENTS"}),
+            serde_json::json!({"id":"solid.amalgam_tag", "label":"Amalgam Tag", "tab":"ASSEMBLE", "panel":"COMPONENTS",
+                "ribbon":[{"tab":"Assemble", "group":"Components", "label":"Amalgam Tag", "in_menu":true}]}),
+            serde_json::json!({"id":"solid.amalgamate", "label":"Amalgamate", "tab":"ASSEMBLE", "panel":"COMPONENTS",
+                "ribbon":[{"tab":"Assemble", "group":"Components", "label":"Amalgamate", "in_menu":true}]}),
         ];
         let generated = page(&commands);
-        assert!(generated.contains("| Amalgam Tag | `solid.amalgam_tag` | ASSEMBLE › COMPONENTS |"));
-        assert!(generated.contains("| Amalgamate | `solid.amalgamate` | ASSEMBLE › COMPONENTS |"));
+        assert!(generated.contains("| Amalgam Tag | `solid.amalgam_tag` | Assemble › Components |"), "{generated}");
+        assert!(generated.contains("| Amalgamate | `solid.amalgamate` | Assemble › Components |"), "{generated}");
     }
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
 }

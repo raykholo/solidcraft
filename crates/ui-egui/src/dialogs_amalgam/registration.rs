@@ -169,7 +169,7 @@ pub(crate) fn place() -> Result<Registration, String> {
                     dialog.editing = editing.then_some((1, None));
                     if let Kind::Amalgamate(form) = &mut dialog.kind {
                         if editing {
-                            form.saved_places.push(solidcraft_engine::doc::amalgam::AmalgamSeed::SavedOrigin { origin: 1 });
+                            form.saved_places.push(solidcraft_engine::doc::amalgam::AmalgamSeed::SavedOrigin { origin: 1, name: String::new() });
                         }
                         let tag = ToolTag {
                             name: "Tool".into(),

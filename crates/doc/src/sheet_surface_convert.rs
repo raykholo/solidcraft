@@ -8105,7 +8105,6 @@ mod tests {
     }
 
     #[test]
-<<<<<<< HEAD
     fn side_cuts_keep_earlier_slits_and_skip_the_hole() {
         let mut sheet = review_source_plate();
         let p = Vec2::new;
@@ -8121,8 +8120,6 @@ mod tests {
     }
 
     #[test]
-||||||| merged common ancestors
-=======
     fn explicit_press_in_centres_share_the_hole_warnings_without_hardware_marks() {
         use crate::hardware_catalog::HardwareKind;
 
@@ -8225,7 +8222,6 @@ mod tests {
     }
 
     #[test]
->>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
     fn a_large_sketch_skips_mapping_sheet_walls_with_no_name_sources() {
         let mut sheet = review_source_plate();
         let panel = sheet.sheet.panels[0].name.clone();

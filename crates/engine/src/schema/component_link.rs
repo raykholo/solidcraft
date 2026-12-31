@@ -856,7 +856,9 @@ pub struct LinksParams {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct LinksResult {
     pub links: Vec<LinkInfo>,
-    /// Placed tools, including those without New components, checked against their files.
+    /// Placed tools, including those without New components, checked against their files. Left
+    /// out in a design with none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub amalgams: Vec<super::amalgam::PlacedTool>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
