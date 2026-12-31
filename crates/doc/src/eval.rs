@@ -5914,6 +5914,7 @@ fn fingerprint(doc: &Document, prev: u64, f: &Feature, vals: &BTreeMap<String, V
     rolled_back.hash(&mut h);
     vals.get(DESIGN_LEN).map(|v| v.v.to_bits()).hash(&mut h);
     let cached = hash_feature_json(f, steps, &mut h);
+<<<<<<< HEAD
     // Rebuild older corner trims that could miss a rail, leave disconnected
     // pieces or save the stock without its own face identities.
     if matches!(&f.kind, FeatureKind::FrameTrim { to, .. } if to.len() > 1) {
@@ -5932,6 +5933,22 @@ fn fingerprint(doc: &Document, prev: u64, f: &Feature, vals: &BTreeMap<String, V
             }
         }
     }
+||||||| merged common ancestors
+=======
+    // A saved origin is a live reference outside the feature's serialised fields. Moving or
+    // deleting it must rebuild the placement even when the timeline prefix is unchanged.
+    if let FeatureKind::Amalgamate { seeds, .. } = &f.kind {
+        for seed in seeds {
+            if let crate::amalgam::AmalgamSeed::SavedOrigin { origin } = seed {
+                origin.hash(&mut h);
+                match seed.frame(doc) {
+                    Ok(frame) => serde_json::to_string(&frame).unwrap_or_default().hash(&mut h),
+                    Err(error) => error.to_string().hash(&mut h),
+                }
+            }
+        }
+    }
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
     if f.touching == crate::Touching::Separate && feature_operation(f).unwrap_or_else(|| feature_op(f).0) == Operation::Join {
         // The evaluator now finds unrecorded contacts on exact faces, including a spoke's
         // line tangency to a hub. Rebuild saved joins that used the mesh candidate search;
@@ -18086,13 +18103,28 @@ fn absorb_sheet_cuts(
     validation: kernel::Validation,
     warning: &mut Option<String>,
 ) -> Result<()> {
+    absorb_sheet_changes(doc, vals, before, after, f, validation, warning, takes_material(doc, f, 0))
+}
+
+/// Read each ordered Amalgamate phase separately: Add has Join's warning behaviour even
+/// when the tool also removes material. Ordinary features use their own cut rule above.
+#[allow(clippy::too_many_arguments)]
+fn absorb_sheet_changes(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    before: &ModelState,
+    after: &mut ModelState,
+    f: &Feature,
+    validation: kernel::Validation,
+    warning: &mut Option<String>,
+    cuts: bool,
+) -> Result<()> {
     let weigh = validation == kernel::Validation::EachStep;
     // Only a sheet that takes the cut reads its letters: without one they would be worked out and dropped.
     let letters = if after.surface_sheets.is_empty() { None } else { more::cut_letters(vals, after, f) };
     // What takes material away that the sheet can't hold (a cut, a hole, a chamfer or fillet on
     // a face's edge) is refused; any other change (a join, a mirror into it, a modelled thread)
     // stays on the body, and marks the sheet (see `SurfaceSheet::altered_by`).
-    let cuts = takes_material(doc, f, 0);
     // What isn't a cut is always weighed: material the sheet doesn't show (a join into a bend)
     // is caught there.
     let drawn = after.cut_extents.get(&f.id).copied();
@@ -18249,12 +18281,62 @@ fn note_press_in_hardware(doc: &Document, before: &ModelState, after: &mut Model
     }
 }
 
+/// The exact frames of the press-in parts that Amalgamate `f` places, moved by `motion`: the
+/// identity for the placed parts, a pattern's own motion for its copies. None for any other tool.
+fn amalgam_press_in_places(doc: &Document, st: &ModelState, f: &Feature, motion: &crate::Mat) -> Vec<Plane> {
+    let FeatureKind::Amalgamate { tool, seeds, turns, flip, .. } = &f.kind else { return Vec::new() };
+    if tool.source.press_in.is_none() {
+        return Vec::new();
+    }
+    seeds
+        .iter()
+        .filter_map(|seed| {
+            let at = crate::amalgam::seed_motion(doc, st, seed, f.component, *turns, *flip).ok()?;
+            let at = crate::mat_mul(motion, &at);
+            Plane::new(crate::apply_point(&at, Vec3::ZERO), crate::apply_vector(&at, Vec3::X), crate::apply_vector(&at, Vec3::Y))
+        })
+        .collect()
+}
+
+/// Built-in press-in tools share the Hole checks, using the saved catalogue selection and the
+/// exact frame of each place. The sheet is read after every Remove body has cut it, so the
+/// distance to other holes counts the placed parts and their copies. The old flat hardware marks
+/// are not involved in Amalgamate placements.
+fn note_amalgam_press_in(doc: &Document, before: &ModelState, after: &ModelState, f: &Feature, planes: &[Plane], warning: &mut Option<String>) {
+    let FeatureKind::Amalgamate { tool, remove_from, .. } = &f.kind else { return };
+    let Some(part) = &tool.source.press_in else { return };
+    if planes.is_empty() {
+        return;
+    }
+    // Use the same body resolution as placement: wildcards and targets already joined into
+    // another body must check the actual sheet, rather than the literal target name.
+    let targets = match boolean_targets(doc, before, f, &crate::plain::<String, _>(remove_from), false) {
+        Ok(targets) => targets,
+        Err(error) => {
+            append_warning(warning, format!("Press-in sheet checks could not resolve their targets: {error}"));
+            return;
+        }
+    };
+    for target in targets {
+        let Some(body) = before.bodies.get(target) else { continue };
+        let Some(sheet) = after.surface_sheets.iter().find(|sheet| sheet.body == body.name) else { continue };
+        if let Some(note) = sheet.press_in_thickness_warning(part.sheet_thickness, body.body.tolerance()) {
+            append_warning(warning, note);
+        }
+        let centres: Vec<Vec2> = planes.iter().filter_map(|plane| sheet.flat_point(plane, Vec2::ZERO)).collect();
+        for note in sheet.press_in_findings(part.kind, &part.thread, &centres) {
+            append_warning(warning, note);
+        }
+    }
+}
+
 /// Whether feature `f` takes material away (see [`absorb_sheet_cuts`]): a hole, a chamfer or
 /// fillet, and a cut or intersect, a Combine's among them. A pattern or mirror of features takes
 /// material away when a feature it copies does, through patterns of patterns `depth` deep; one
 /// of bodies copies them.
 fn takes_material(doc: &Document, f: &Feature, depth: usize) -> bool {
     match &f.kind {
+        FeatureKind::Amalgamate { tool, .. } => tool.has(crate::amalgam::Role::Remove),
         FeatureKind::Hole { .. } | FeatureKind::Chamfer { .. } | FeatureKind::VertexChamfer { .. } | FeatureKind::Fillet { .. } => true,
         FeatureKind::Extrude { operation, .. }
         | FeatureKind::Revolve { operation, .. }
@@ -19747,6 +19829,7 @@ fn empty_boolean_targets(doc: &Document, state: &ModelState, f: &Feature, tools:
     DocError::Invalid(plain.into())
 }
 
+<<<<<<< HEAD
 /// Place every Remove copy before joining any Add copy. Records are embedded: rebuilding
 /// never reads the tool file. Persistent face roles use a seed's identity, never its order.
 #[allow(clippy::too_many_arguments)]
@@ -19830,6 +19913,95 @@ fn eval_amalgamate(
     Ok(())
 }
 
+||||||| merged common ancestors
+=======
+/// Place every Remove copy before joining any Add copy. Records are embedded: rebuilding
+/// never reads the tool file. Persistent face roles use a seed's identity, never its order.
+fn eval_amalgamate(doc: &Document, vals: &BTreeMap<String, Value>, st: &mut ModelState, f: &Feature, warning: &mut Option<String>) -> Result<()> {
+    use crate::amalgam::{Role, check_placement};
+    let FeatureKind::Amalgamate { tool, seeds, turns, remove_from, add_to, .. } = &f.kind else {
+        return Err(DocError::Invalid("expected an Amalgamate source".into()));
+    };
+    check_placement(tool, seeds.len(), *turns, remove_from, add_to)?;
+    for targets in [remove_from, add_to].into_iter().filter(|targets| !targets.is_empty()) {
+        let names = crate::plain::<String, _>(targets);
+        for index in boolean_targets(doc, st, f, &names, false)? {
+            if let Some(body) = st.bodies.get(index) {
+                crate::amalgam::check_target(body)?;
+            }
+        }
+    }
+    let tools = amalgam_tools(doc, st, f, false)?;
+    let cut = tools.iter().filter(|(role, _)| *role == Role::Remove).map(|(_, tool)| tool.clone()).collect::<Vec<_>>();
+    if !cut.is_empty() {
+        let before = (!st.surface_sheets.is_empty()).then(|| st.clone());
+        apply_traced(doc, st, f, cut, Operation::Cut, &crate::plain::<String, _>(remove_from))?;
+        if let Some(before) = before {
+            absorb_sheet_changes(doc, vals, &before, st, f, kernel::Validation::EachStep, warning, true)?;
+            // Here and not where every sheet change is read: that runs again for Add and for the
+            // whole feature, and would say each warning again.
+            let places = amalgam_press_in_places(doc, &before, f, &crate::IDENTITY);
+            note_amalgam_press_in(doc, &before, st, f, &places, warning);
+        }
+    }
+    let added = tools.into_iter().filter(|(role, _)| *role == Role::Add).map(|(_, tool)| tool).collect::<Vec<_>>();
+    if !added.is_empty() {
+        let before = (!st.surface_sheets.is_empty()).then(|| st.clone());
+        apply_traced(doc, st, f, added, Operation::Join, &crate::plain::<String, _>(add_to))?;
+        if let Some(before) = before {
+            absorb_sheet_changes(doc, vals, &before, st, f, kernel::Validation::EachStep, warning, false)?;
+        }
+    }
+    Ok(())
+}
+
+/// The saved tools at their named places, in their source component. New bodies are only
+/// read here for pattern anchors; assembly reconciliation places their linked definition.
+fn amalgam_tools(doc: &Document, st: &ModelState, f: &Feature, include_new: bool) -> Result<Vec<(crate::amalgam::Role, Traced)>> {
+    use crate::amalgam::{Role, check_placement, copy_roles};
+    let FeatureKind::Amalgamate { tool, seeds, turns, flip, remove_from, add_to } = &f.kind else {
+        return Err(DocError::Invalid("expected an Amalgamate source".into()));
+    };
+    check_placement(tool, seeds.len(), *turns, remove_from, add_to)?;
+    let imported = kernel::records_import_shared(&tool.records)?;
+    if imported.bodies.len() != tool.roles.len() {
+        return Err(DocError::Invalid("the tool's bodies and their roles don't match".into()));
+    }
+    if imported
+        .bodies
+        .iter()
+        .zip(&tool.roles)
+        .any(|(b, role)| b.body.is_mesh() || (*role != Role::New && !ModelBody::new(String::new(), b.body.clone(), f.id).is_closed()))
+    {
+        return Err(DocError::Invalid("an Amalgamate tool needs closed solid bodies, never meshes or open surfaces".into()));
+    }
+    let digest = kernel::records_digest(&tool.records)?.sha256.clone();
+    let mut placed: Vec<(crate::Mat, String)> = Vec::with_capacity(seeds.len());
+    for seed in seeds {
+        let key = seed.key()?;
+        if placed.iter().any(|(_, kept)| kept == &key) {
+            return Err(DocError::Invalid(format!("two seeds name the same place ({key})")));
+        }
+        let frame = crate::amalgam::seed_motion(doc, st, seed, f.component, *turns, *flip)?;
+        placed.push((frame, key));
+    }
+    let mut out = Vec::new();
+    for (index, (read, role)) in imported.bodies.iter().zip(&tool.roles).enumerate() {
+        if *role == Role::New && (!include_new || !tool.new) {
+            continue;
+        }
+        let body = read.body.clone().with_import_certificate(&digest, f.id)?;
+        let carried = tool.faces.get(index).map_or(&[][..], Vec::as_slice);
+        for (frame, key) in &placed {
+            let copy = kernel::transform_matrix(&body, *frame)?;
+            let roles = copy_roles(key, &read.name, carried, copy.face_count());
+            out.push((*role, Traced::made(copy, Some(roles))));
+        }
+    }
+    Ok(out)
+}
+
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
 /// [`apply_op`] with tools whose lineage is known: the bodies it makes or changes keep theirs.
 pub(crate) fn apply_traced(doc: &Document, state: &mut ModelState, f: &Feature, tools: Vec<Traced>, op: Operation, targets: &[String]) -> Result<()> {
     apply_traced_with(doc, state, f, tools, op, targets, &[], &[], &[], 1)
@@ -27632,7 +27804,14 @@ fn feature_tools_with_constructor(
     to_body.clear();
     let unnamed = |bodies: Vec<Body>| -> Vec<Traced> { bodies.into_iter().map(Traced::unnamed).collect() };
     match &f.kind {
+<<<<<<< HEAD
         FeatureKind::Form { operation, .. } => Ok(vec![form_tool(doc, vals, f, st, *operation == Operation::NewBody)?.tool]),
+||||||| merged common ancestors
+        FeatureKind::Form { .. } => Ok(vec![form_tool(doc, vals, f, st)?.tool]),
+=======
+        FeatureKind::Amalgamate { .. } => Ok(amalgam_tools(doc, st, f, true)?.into_iter().map(|(_, tool)| tool).collect()),
+        FeatureKind::Form { .. } => Ok(vec![form_tool(doc, vals, f, st)?.tool]),
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
         FeatureKind::Extrude { sketch, profiles, extent, operation, targets, target_features, thin } => {
             let ss = constructor_profile_in_frame(doc, require_sketch(doc, st, sketch.0, "sketch")?, f)?;
             // Which regions are a closed curve's thin wall (see `thin_regions_closed`); none
@@ -36838,6 +37017,11 @@ fn pattern_tool_positions(
                 Ok((Some(pattern_members::body_key(&body.name, &[])), positions))
             })
             .collect(),
+        FeatureKind::Amalgamate { .. } => {
+            let tools = amalgam_tools(doc, st, src, true)?.into_iter().map(|(_, tool)| tool.body);
+            let positions = tools.map(|body| pattern_markers::tool_positions(doc, st, src, &body)).collect::<Result<Vec<_>>>()?;
+            Ok(centre(&positions.into_iter().flatten().collect::<Vec<_>>()))
+        }
         FeatureKind::Rib { .. } => {
             let tools = more::rib_source_tools(doc, vals, st, src)?;
             let keys = pattern_members::tool_keys(st, src, &tools);
@@ -39011,7 +39195,10 @@ fn replay_planned(
     // chamfer picked before the hole it blends would otherwise find no edge to copy.
     let (mut missed, mut total) = (0usize, 0usize);
     let own = f.component;
-    let output_slots = matches!(f.kind, FeatureKind::Pattern { .. }) && plan.iter().all(|(src, _, _)| feature_op(src).0 == Operation::NewBody);
+    // Amalgamate can cut, join and make detached bodies in one source: it has no
+    // fixed new-body output slots, even when feature_op has no single operation.
+    let output_slots = matches!(f.kind, FeatureKind::Pattern { .. })
+        && plan.iter().all(|(src, _, _)| !matches!(src.kind, FeatureKind::Amalgamate { .. }) && feature_op(src).0 == Operation::NewBody);
     let skips = plan.iter().any(|(_, active, all)| active.len() < *all || active.iter().any(|copy| !copy.skipped.is_empty()));
     // A separate rib's or web's copy is found to be buried only as it is built, so the slots are
     // counted from the first source on; they are recorded only when a copy is left out.
@@ -39056,9 +39243,31 @@ fn replay_planned(
     let inputs = ReplayInputs { named_from: named_from.as_ref(), uncopied: uncopied.as_ref(), drilled: Default::default(), history };
     // A boolean can remove or produce bodies. Observe their identities after each placement.
     // New-body sources have known output slots and can be replayed as a group.
+    // A source may be listed directly and through a nested pattern. Its two phases
+    // still span all its placements, at that source's first place in timeline order.
+    let mut grouped: Vec<FeatureCopies<'_>> = Vec::new();
+    for (src, mats, count) in plan {
+        if matches!(src.kind, FeatureKind::Amalgamate { .. })
+            && let Some((_, copies, all)) = grouped.iter_mut().find(|(g, _, _)| g.id == src.id)
+        {
+            copies.extend(mats);
+            *all = all.saturating_add(count);
+        } else {
+            grouped.push((src, mats, count));
+        }
+    }
+    let plan = grouped;
     let track_identity = produced.is_some() && !number_members;
     let plan = if track_identity {
-        plan.into_iter().flat_map(|(src, moved, count)| moved.into_iter().map(move |placement| (src, vec![placement], count))).collect()
+        plan.into_iter()
+            .flat_map(|(src, moved, count)| {
+                if matches!(src.kind, FeatureKind::Amalgamate { .. }) {
+                    vec![(src, moved, count)]
+                } else {
+                    moved.into_iter().map(|placement| (src, vec![placement], count)).collect()
+                }
+            })
+            .collect()
     } else {
         plan
     };
@@ -39136,6 +39345,15 @@ fn replay_planned(
         // A chamfer replacement needs the original three named faces, not a copied edge.
         if matches!(&src.kind, FeatureKind::Fillet { style: crate::FilletStyle::AcrossChamfer, .. }) {
             return Err(DocError::Invalid("cannot pattern or mirror a fillet that replaces a chamfer".into()));
+        }
+        if matches!(src.kind, FeatureKind::Amalgamate { .. }) {
+            if let Some(batch) = pending.take() {
+                flush_cut_batch(doc, vals, f, st, &inputs, own, batch, &mut missed, &mut total, warning, sources)?;
+            }
+            // Finish both phases before the next source in the timeline.
+            replay_amalgamate(doc, vals, st, f, src, mats, produced.as_mut().map(|(names, _)| &mut **names), warning)?;
+            previous = None;
+            continue;
         }
         // A fillet or chamfer repeats at the copied edges.
         if let FeatureKind::Fillet { edges, radius, body, .. } | FeatureKind::Chamfer { edges, distance: radius, body, .. } = &src.kind {
@@ -40374,6 +40592,198 @@ fn replay_planned(
         append_warning(warning, note);
     }
     Ok(())
+}
+
+/// Persistent copy identity uses the pattern address, not the flattened replay ordinal.
+fn amalgam_copy_key(source: u64, placement: &PatternPlacement) -> Result<String> {
+    let address = serde_json::to_string(&placement.slot.address(0)).map_err(|e| DocError::Invalid(e.to_string()))?;
+    Ok(crate::amalgam::pattern_copy_key(source, &address))
+}
+
+fn amalgam_mirrors_new(doc: &Document, f: &Feature, mats: &[PatternPlacement]) -> bool {
+    matches!(f.kind, FeatureKind::Mirror { .. })
+        || mats.iter().any(|p| {
+            p.slot.steps.iter().any(|PatternStep(owner, _, _)| doc.feature(owner.0).is_some_and(|g| matches!(g.kind, FeatureKind::Mirror { .. })))
+        })
+}
+
+/// Replay one source as a pair of ordered phases, even when copies overlap.
+#[allow(clippy::too_many_arguments)]
+fn replay_amalgamate(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    st: &mut ModelState,
+    f: &Feature,
+    src: &Feature,
+    mats: &[PatternPlacement],
+    produced: Option<&mut PatternOutputNames>,
+    warning: &mut Option<String>,
+) -> Result<()> {
+    use crate::amalgam::Role;
+    let FeatureKind::Amalgamate { tool, remove_from, add_to, .. } = &src.kind else { return Ok(()) };
+    if tool.new && tool.has(Role::New) && amalgam_mirrors_new(doc, f, mats) {
+        return Err(DocError::Invalid(format!(
+            "{} brings New bodies: Mirror cannot place a reflected part as the same linked component without a proven tool symmetry; disable New or mirror only a Remove/Add tool",
+            src.name
+        )));
+    }
+    // The targets and tool frames remain the source's, including cross-component picks.
+    let mut scoped = f.clone();
+    scoped.kind = src.kind.clone();
+    scoped.component = src.component;
+    let _frames = ToolFrames::install(doc, src, st);
+    for targets in [remove_from, add_to].into_iter().filter(|targets| !targets.is_empty()) {
+        for index in boolean_targets(doc, st, &scoped, &crate::plain::<String, _>(targets), false)? {
+            if let Some(body) = st.bodies.get(index) {
+                crate::amalgam::check_target(body)?;
+            }
+        }
+    }
+    let tools = amalgam_tools(doc, st, src, false)?;
+    let frame = component_in(doc, f.component, src.component);
+    let mut cut = Vec::new();
+    let mut instances = Vec::new();
+    let mut added = Vec::new();
+    let mut output_copies = Vec::new();
+    let mut press_in_places = Vec::new();
+    for p in mats.iter().filter(|p| p.keeps(Some(&PatternMemberKey::Stable(PatternMemberIdentity::Single)))) {
+        let motion = match &frame {
+            Some(at) => moved_in(&p.transform, at)?,
+            None => p.transform,
+        };
+        let key = amalgam_copy_key(src.id, p)?;
+        if !st.surface_sheets.is_empty() {
+            press_in_places.extend(amalgam_press_in_places(doc, st, src, &motion));
+        }
+        let first = cut.len();
+        output_copies.push((format!("{key}:"), p.slot.number.saturating_sub(2)));
+        for (role, tool) in &tools {
+            let copy = transform_pattern_copy(&f.kind, &tool.body, motion)?;
+            // Keep the source place's roles, qualified by the stable pattern address. The
+            // empty copy operand carries replay ownership without numbering those roles.
+            let traced = Traced::step(copy, &[tool]).with_part_prefix(Some(&key)).also_copy_of(src.id, p.instance);
+            match role {
+                Role::Remove => cut.push(traced),
+                Role::Add => added.push(traced),
+                Role::New => {}
+            }
+        }
+        instances.push(first..cut.len());
+    }
+    if !cut.is_empty() {
+        let targets = crate::plain::<String, _>(remove_from);
+        let shown = targets_as_shown(st, &scoped, &targets)?.into_owned();
+        let (missed, total) = count_copy_misses(&shown, &scoped, &targets, &cut, &instances, &[]);
+        let before = (!st.surface_sheets.is_empty()).then(|| st.clone());
+        apply_traced(doc, st, &scoped, cut, Operation::Cut, &targets)?;
+        if let Some(before) = before {
+            absorb_sheet_changes(doc, vals, &before, st, &scoped, kernel::Validation::EachStep, warning, true)?;
+            // In the cut phase only, as for the placed parts.
+            note_amalgam_press_in(doc, &before, st, &scoped, &press_in_places, warning);
+        }
+        if missed > 0 {
+            append_warning(warning, format!("{missed} of {total} cut copies remove no material"));
+        }
+    }
+    if !added.is_empty() {
+        let before: std::collections::HashSet<String> = st.bodies.iter().map(|b| b.name.clone()).collect();
+        let start = st.bodies.iter().filter(|b| b.feature == f.id).count();
+        scoped.body_names = f.body_names.iter().skip(start).cloned().collect();
+        // Join the whole phase together, as the source does: detached neighbouring Add
+        // copies may touch each other even though neither touches a named target.
+        let sheets_before = (!st.surface_sheets.is_empty()).then(|| st.clone());
+        apply_traced(doc, st, &scoped, added, Operation::Join, &crate::plain::<String, _>(add_to))?;
+        if let Some(before) = sheets_before {
+            absorb_sheet_changes(doc, vals, &before, st, &scoped, kernel::Validation::EachStep, warning, false)?;
+        }
+        if let Some(names) = produced {
+            for body in st.bodies.iter().filter(|b| !before.contains(&b.name)) {
+                if let Some(instance) = amalgam_output_copy(body, &output_copies) {
+                    names.insert(body.name.clone(), (instance, None));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Associate detached Add results with the copy whose named faces they carry. When
+/// copies unite, the earliest contributing copy owns the output name, as a joined feature does.
+fn amalgam_output_copy(body: &ModelBody, copies: &[(String, usize)]) -> Option<usize> {
+    use crate::lineage::Operand;
+    use solidcraft_kernel::history::FaceOrigin;
+    let lineage = body.lineage()?;
+    let mut open: Vec<_> = (0..lineage.history.faces.len()).map(|face| (lineage.as_ref(), face)).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut instance = None;
+    while let Some((lineage, face)) = open.pop() {
+        if !seen.insert((std::ptr::from_ref(lineage), face)) {
+            continue;
+        }
+        for origin in lineage.history.faces.get(face).map_or(&[][..], |f| f.origins.as_slice()) {
+            let FaceOrigin::Face { operand, face } = *origin else { continue };
+            match lineage.operands.get(operand).map(Arc::as_ref) {
+                Some(Operand::Stage(stage)) => open.push((&stage.lineage, face)),
+                Some(Operand::Made(roles)) => {
+                    for name in roles.get(face).into_iter().flatten() {
+                        for (prefix, copy) in copies {
+                            if name.starts_with(prefix) {
+                                instance = Some(instance.map_or(*copy, |kept: usize| kept.min(*copy)));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    instance
+}
+
+/// Feed linked New copies into Amalgamate's existing occurrence reconciler. This uses the
+/// same plan, exclusions, frames and persistent addresses as solid replay.
+pub(crate) fn amalgam_pattern_copies(doc: &Document, st: &ModelState) -> Result<Vec<crate::amalgam::PatternCopy>> {
+    use crate::amalgam::Role;
+    let vals = doc.evaluation_values();
+    let mut copies = Vec::new();
+    for f in doc.features.iter().take(doc.marker.unwrap_or(doc.features.len())).filter(|f| !f.suppressed) {
+        let FeatureKind::Pattern { features, bodies, components, pattern, .. } = &f.kind else { continue };
+        if !bodies.is_empty() || !components.is_empty() || doc.is_component_pattern(f.id) {
+            continue;
+        }
+        // Unrelated patterns must never make a New definition's reconciliation fail.
+        if !replayed_sources(doc, features)
+            .iter()
+            .any(|src| matches!(&src.kind, FeatureKind::Amalgamate { tool, .. } if !src.suppressed && tool.new && tool.has(Role::New)))
+        {
+            continue;
+        }
+        let (mats, looped) = looped_copies(doc, &vals, st, f)?;
+        let pattern = looped.as_ref().map_or(pattern, |(kept, _)| kept);
+        let plan = copy_plan(doc, &vals, st, f.component, features, &mats, Some(pattern), false, None, doc.feature_index(f.id))?;
+        for (src, mats, _) in plan {
+            let FeatureKind::Amalgamate { tool, seeds, turns, flip, .. } = &src.kind else { continue };
+            if !tool.new || !tool.has(Role::New) {
+                continue;
+            }
+            if amalgam_mirrors_new(doc, f, &mats) {
+                return Err(DocError::Invalid("Mirror of an Amalgamate with New bodies needs a proven tool symmetry".into()));
+            }
+            for p in mats.iter().filter(|p| p.keeps(Some(&PatternMemberKey::Stable(PatternMemberIdentity::Single)))) {
+                let key = amalgam_copy_key(src.id, p)?;
+                for seed in seeds {
+                    let at = crate::amalgam::seed_motion(doc, st, seed, f.component, *turns, *flip)?;
+                    copies.push(crate::amalgam::PatternCopy {
+                        owner: f.id,
+                        source: src.id,
+                        key: format!("{key}/{}", seed.key()?),
+                        transform: crate::mat_mul(&p.transform, &at),
+                    });
+                }
+            }
+        }
+    }
+    Ok(copies)
 }
 
 /// The warning of a pattern or mirror that left out the copies `numbers` of the rib or web `name`.
@@ -46920,9 +47330,14 @@ fn eval_feature_kind(
             st.bodies.push(reduced);
             Ok(())
         }
+<<<<<<< HEAD
         FeatureKind::Amalgamate { tool, seeds, turns, flip, remove_from, add_to } => {
             eval_amalgamate(doc, st, f, tool, seeds, *turns, *flip, remove_from, add_to)
         }
+||||||| merged common ancestors
+=======
+        FeatureKind::Amalgamate { .. } => eval_amalgamate(doc, vals, st, f, warning),
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
         FeatureKind::AmalgamTag { remove, add, new, seat } => crate::amalgam::check_tag(doc, st, remove, add, new, seat.as_ref()),
         FeatureKind::Repair { body, gap, patch_holes } => {
             let gap = val(vals, gap, Kind::Length)?;

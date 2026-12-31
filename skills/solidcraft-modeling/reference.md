@@ -227,6 +227,7 @@ are refused. The optional seat is an Align frame (`{sketch, point|curve}` or a j
 origin); otherwise the design origin is used. A tag changes no geometry. Several named
 tags can describe different tools in one design. Placement always cuts Remove before
 joining Add. Tag edits are validated like creation.
+<<<<<<< HEAD
 
 `solid.amalgamate {path, configuration?, parameters?, tag?, seeds, remove_from?, add_to?, turns?, flip?, name?}`
 embeds the tool's exact Remove and Add bodies at persistent seed frames. Each role
@@ -244,3 +245,72 @@ Amalgamate also takes `parameters: {name: expression | number}` on top of its co
 row, subject to the tool design's parameter rules. Values and embedded geometry are saved
 per feature. `timeline.edit {feature, set: {parameters: {...}}}` reads the tool file again;
 a missing or invalid file refuses the edit atomically. An ordinary rebuild stays frozen.
+||||||| merged common ancestors
+=======
+
+`solid.amalgamate {path, configuration?, parameters?, tag?, seeds, remove_from?, add_to?, new?, turns?, flip?, name?}`
+accepts a saved tool path or `builtin:press-in/nut` (also `flush-nut`, `stud` and
+`blind-standoff`) and embeds its exact Remove and Add bodies at persistent seed frames. Each role
+present requires targets; Remove always runs before Add. Saved joint origins take a
+name or id as the whole seed and remain linked to that origin. Sketch points, circle
+centres (including circular arcs), and inline joint origins between two faces work
+anywhere in the design. Direct face centres, ordinary edges, ellipse
+centres and bare points are refused; pick a sketch point, circle centre or joint origin.
+The tool file is read when creating or redefining the feature, never by an ordinary
+rebuild. New bodies share a linked component per tool file, tag, configuration row and
+parameter values, with one occurrence per seed. `new: false` omits them (default true);
+New is the only optional role and a New-only tool needs no targets. Seed edits retain
+surviving occurrence identities and visibility, and shared definition colours; suppression/deletion remove
+owned occurrences and undo restores them. New-body records survive saving without linked
+bodies and reopening without the tool. `component.update_links` refreshes Remove, Add
+and New together in every use of the same file/tag/row/parameters, as one undo step.
+With no selection it updates every tool and ordinary link; selecting a New component
+selects the whole tool. `amalgams: [feature id | name]` selects tools by their owner
+features, including tools without New bodies, and can accompany component selection.
+A failed tool retains all its roles (including when a new role needs an unassigned
+target), is named in `failed` with `feature` and `component` (0 without New), and leaves
+other links free to update. Surviving occurrences retain ids, names and visibility;
+size-only updates preserve seed names for later fillets. New definitions use the tool
+file's name with the selected row name, for example `nut (M3)`.
+Other link mutations refuse managed New components; edit the Amalgamate parameters
+instead. `amalgam.inspect {feature?: id | name}` lists file, tag, stored row id/name,
+parameters, stable seed names, targets, New component and occurrences. Its `outdated`
+is the links' digest comparison, or null when unavailable; `state`/`reason` explain a
+missing file without refusing the read-only inspection. `component.links` returns
+these same entries in `amalgams`.
+Before placement, `amalgam.inspect {path, tag?, configuration?, parameters?}` reads the
+saved or built-in tool with the same reader and refusals as `solid.amalgamate`.
+The Amalgamate dialog offers these four built-in press-in tools directly. Do not combine `path`
+with `feature`. Its reply is
+`{tags: [{name, remove, add, new}], tag, configurations: [{id, name}], parameters: [{name, value, limits}]}`:
+tag role fields list body names, `tag` is the chosen tag, and configurations are the saved rows.
+Parameter values and limits are text in the tool parameter's own units after the row and
+overrides. Limits name the applicable enabled range or allowed-values rules, separated by
+semicolons, and are empty without a rule. This inspection changes no design.
+Colours and notes belong to the shared component, not individual occurrences.
+
+Rectangular, circular and path patterns accept an Amalgamate in `features`; Mirror
+accepts its Remove and Add roles. Copies use the source's Remove and Add targets.
+For each Amalgamate source, every copied Remove runs before any copied Add, so later
+copies cannot cut earlier copies' Add bodies. They can cut the original's own Add, which is
+already there: where they overlap, add seeds instead. Remove copies that miss are skipped
+as for other patterned cuts; detached Add copies become bodies of their own. Other
+source features keep their timeline order. Face names combine the source seed and
+the pattern's copy identity, retaining surviving names when seeds or counts change.
+Patterns place New bodies as further occurrences of the same linked component:
+four placements of a one-seed nut tool give one parts-list row of four, or eight
+with two seeds. Skipped or removed copies lose their occurrences; undo restores
+them, and saving and reopening retain them. Mirror refuses enabled New bodies
+because placing the same component cannot represent a reflection without a symmetry
+check; set `new: false` on the Amalgamate to mirror Remove and Add only.
+`component.update_links` refreshes pattern and mirror copies with their source tool;
+editing the tool file alone leaves all copies frozen.
+
+Through Remove cuts on sheets follow the flat pattern through unfolding and refolding.
+Add keeps its material on the body, with the same flat-pattern limitations as Join.
+
+Amalgamate also takes `parameters: {name: expression | number}` on top of its configuration
+row, subject to the tool design's parameter rules. Values and embedded geometry are saved
+per feature. `timeline.edit {feature, set: {parameters: {...}}}` reads the tool file again;
+a missing or invalid file refuses the edit atomically. An ordinary rebuild stays frozen.
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d

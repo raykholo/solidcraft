@@ -19,6 +19,13 @@ pub struct Input<'a> {
 pub enum Route<'a> {
     Driver(NodeId),
     Pick(NodeId),
+    /// The selection resolver supplies one complete structured command value.
+    PickValue {
+        field: NodeId,
+        role: NodeId,
+    },
+    /// A named collection of authored strings, whose keys come from inspected metadata.
+    Dictionary(NodeId),
     /// A single semantic pick can produce several command properties.
     PickGroup {
         field: NodeId,
@@ -51,6 +58,13 @@ pub struct Mode {
     boundary: NodeId,
     expressions: BTreeMap<NodeId, Evaluated>,
     picks: BTreeMap<NodeId, NodeId>,
+    values: BTreeMap<String, ValueKind>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ValueKind {
+    Pick,
+    Dictionary,
 }
 
 #[derive(PartialEq)]
@@ -59,6 +73,7 @@ enum Slot {
     BoundedLength { value: f64, min: f64, max: f64, enabled: bool },
     Pick,
     Ordinary,
+    Dictionary,
     UnspecifiedQuantity,
     Derived,
 }
@@ -155,6 +170,21 @@ impl Visit {
             }
         }
         slots(&self.boundary, true, fields, &mut self.slots)?;
+        Ok(self)
+    }
+
+    /// Bind a dynamic dictionary to its real string editors. Numeric or expression drivers
+    /// cannot disappear into a collection: they still need individual spatial declarations.
+    pub fn dictionary(mut self, field: &Field<'_>) -> Result<Self, String> {
+        super::validate(std::slice::from_ref(field))?;
+        let id = self.boundary.child(field.id).map_err(|e| e.to_string())?;
+        if !matches!(field.element, Element::Section { .. })
+            || field.children().iter().any(|child| !matches!(child.element, Element::Text { .. }))
+            || !self.roots.insert(id.clone())
+            || self.slots.insert(id.clone(), Slot::Dictionary).is_some()
+        {
+            return Err(format!("invalid or repeated string dictionary {id}"));
+        }
         Ok(self)
     }
 
@@ -260,7 +290,8 @@ impl Visit {
         if pending.is_empty() {
             return Err(format!("{key}: interactive mode needs a declared field or pick"));
         }
-        let mut mode = Mode { key, boundary, parameters: BTreeSet::new(), notes: Vec::new(), expressions, picks: BTreeMap::new() };
+        let mut mode =
+            Mode { key, boundary, parameters: BTreeSet::new(), notes: Vec::new(), expressions, picks: BTreeMap::new(), values: BTreeMap::new() };
         for input in inputs {
             if let Some(parameter) = input.parameter
                 && (parameter.trim().is_empty() || !mode.parameters.insert(parameter.to_owned()))
@@ -274,6 +305,19 @@ impl Visit {
                     continue;
                 }
                 Route::System { .. } => return Err(format!("{}: system input needs a parameter and reason", mode.key)),
+                Route::PickValue { field, role } => {
+                    let parameter = input.parameter.ok_or_else(|| format!("{}: a whole pick needs a command input", mode.key))?;
+                    if mode.picks.insert(role.clone(), field.clone()).is_some() {
+                        return Err(format!("{}: repeated pick role {role}", mode.key));
+                    }
+                    mode.values.insert(parameter.to_owned(), ValueKind::Pick);
+                    field
+                }
+                Route::Dictionary(field) => {
+                    let parameter = input.parameter.ok_or_else(|| format!("{}: a dictionary needs a command input", mode.key))?;
+                    mode.values.insert(parameter.to_owned(), ValueKind::Dictionary);
+                    field
+                }
                 Route::PickGroup { field, role, parameters } => {
                     if input.parameter.is_some() || parameters.is_empty() || mode.picks.insert(role.clone(), field.clone()).is_some() {
                         return Err(format!("{}: invalid or repeated pick role {role}", mode.key));
@@ -298,7 +342,10 @@ impl Visit {
                 (Route::Driver(_), Slot::Expression { enabled: true, .. })
                     if mode.expressions.get(field).is_some_and(|expr| drivers.remove(field) == Some(expr.binding.unit)) => {}
                 (Route::Derived(_), Slot::Expression { enabled: false, .. } | Slot::BoundedLength { enabled: false, .. }) => {}
-                (Route::Pick(_) | Route::PickGroup { .. }, Slot::Pick) | (Route::Panel(_), Slot::Ordinary) | (Route::Derived(_), Slot::Derived) => {}
+                (Route::Pick(_) | Route::PickValue { .. } | Route::PickGroup { .. }, Slot::Pick)
+                | (Route::Dictionary(_), Slot::Dictionary)
+                | (Route::Panel(_), Slot::Ordinary)
+                | (Route::Derived(_), Slot::Derived) => {}
                 (Route::NonSpatial { reason, .. }, Slot::UnspecifiedQuantity | Slot::Expression { unit: None, .. })
                     if !reason.trim().is_empty() && !mode.expressions.contains_key(field) =>
                 {
@@ -404,8 +451,16 @@ pub fn audit<'a>(
                 if modes.is_empty() {
                     return Err(format!("{command}: no declared modes"));
                 }
+                let mut values = BTreeMap::new();
+                for mode in &modes {
+                    for (path, kind) in &mode.values {
+                        if values.insert(path.clone(), *kind).is_some_and(|previous| previous != *kind) {
+                            return Err(format!("{command}: incompatible whole-value routes for {path}"));
+                        }
+                    }
+                }
                 let contract = match (schema(command), inventory) {
-                    (Some(schema), None) => Contract::from_schema(&schema).map_err(|e| format!("{command}: {e}"))?,
+                    (Some(schema), None) => Contract::from_schema(&schema, &values).map_err(|e| format!("{command}: {e}"))?,
                     (None, Some(keys)) => {
                         let unique: BTreeSet<_> = keys.iter().map(|s| (*s).to_owned()).collect();
                         if unique.len() != keys.len() || unique.iter().any(|key| key.trim().is_empty()) {

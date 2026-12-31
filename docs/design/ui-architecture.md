@@ -192,7 +192,11 @@ Spatial fields left in the panel need a reason and a reviewer per field.
 When a panel borrows its fields in several batches, collect them with
 `Visit::batch` and finish once. For an expression driver, use `Visit::evaluate`
 with the controller's evaluator and retain the authored string. A grouped
-pick can supply several explicit schema paths through one role. See
+pick can supply several explicit schema paths through one role. `PickValue` instead
+binds a complete structured property supplied by the selection resolver, including
+its conditional frame fields. `Dictionary` binds a metadata-defined map through
+`Visit::dictionary` and its actual borrowed text editors. It cannot contain numeric
+or spatial fields, and unrelated schema inputs still need their own routes. See
 `registered_depth` in the ui-intent vocabulary tests.
 
 The registry test compares each mode with the input schema, including

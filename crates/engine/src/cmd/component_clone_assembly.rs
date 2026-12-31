@@ -501,6 +501,7 @@ pub(super) fn clone_assembly_with_joint_ids(
     }
     budget(&a)?;
     doc.next_id = item_id.checked_add(1).ok_or_else(|| invalid("assembly identifier space is exhausted"))?;
+<<<<<<< HEAD
     // Whole component copies use their copied named origins. Copying only a feature in the
     // same design intentionally keeps references to origins outside the copied tree.
     let copied_features: BTreeSet<u64> = features.values().copied().collect();
@@ -517,6 +518,23 @@ pub(super) fn clone_assembly_with_joint_ids(
             }
         }
     }
+||||||| merged common ancestors
+=======
+    // Whole component copies use their copied named origins. Copying only a feature in the
+    // same design intentionally keeps references to origins outside the copied tree.
+    let copied_features: BTreeSet<u64> = features.values().copied().collect();
+    for feature in doc.features.iter_mut().filter(|f| copied_features.contains(&f.id)) {
+        if let solidcraft_doc::FeatureKind::Amalgamate { seeds, .. } = &mut feature.kind {
+            for seed in seeds {
+                if let solidcraft_doc::amalgam::AmalgamSeed::SavedOrigin { origin } = seed
+                    && let Some(mapped) = origin_ids.get(origin)
+                {
+                    *origin = *mapped;
+                }
+            }
+        }
+    }
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
     doc.assembly = a;
     Ok((messages, joints))
 }

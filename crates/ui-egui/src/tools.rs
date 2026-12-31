@@ -13,6 +13,7 @@ use crate::viewport::{Hit, Proj, pick_for_tool as pick, sketch_point_at};
 
 /// Every command added after the viewport inventory needs a checked form
 /// definition for its modes or a reason why it never starts a tool.
+<<<<<<< HEAD
 pub const REGISTRATIONS: &[solidcraft_ui_intent::form::registration::Definition] = &[
     || {
         Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
@@ -142,6 +143,17 @@ pub const REGISTRATIONS: &[solidcraft_ui_intent::form::registration::Definition]
         })
     },
 ];
+||||||| merged common ancestors
+pub const REGISTRATIONS: &[solidcraft_ui_intent::form::registration::Definition] = &[];
+=======
+pub const REGISTRATIONS: &[solidcraft_ui_intent::form::registration::Definition] =
+    &[crate::dialogs_amalgam::registration::tag, crate::dialogs_amalgam::registration::place, || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "amalgam.inspect",
+            reason: "Reads tool metadata without opening a tool",
+        })
+    }];
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
 
 const DRAW_SCOPES: &[Scope] = &[Scope::SketchDraw, Scope::SketchDrag];
 

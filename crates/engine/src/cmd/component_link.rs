@@ -133,7 +133,7 @@ pub static COMMANDS: &[CommandSpec] = &[
          bool (default false: refuses a linked design with a failing feature; true: updates from surviving solid bodies and records failing \
          features in warnings) — reads the linked design or STEP files again and replaces \
          their bodies where they changed, and their part properties (part number, revision…) where the design changed them and this \
-         design did not, as one undo step; → updated, unchanged, failed ([{component, name, error}]), warnings (also \
+         design did not, as one undo step; amalgams?: [Amalgamate feature id | name] selects whole tools, including ones without New bodies; an Amalgamate component selects all roles of its tool; without any selection every tool and ordinary link updates; → updated, unchanged, failed ([{component, feature?, name, error}]), warnings (also \
          features that newly fail and joints whose faces are gone or that no longer solve); a file an importer plugin read is read again by that plugin when its bytes changed, not when they did not, and not at all, with no plugin run, while it is outside the design's folder and its folder is not allowed (Preferences, General); a plugin that is gone, turned off or not the one named keeps the bodies and is named in failed; a KiCad board opened from a .kicad_pcb is read again by SolidCraft with the options it was opened with, replacing the component's bodies, under the same folder rule",
     ),
     CommandSpec::new("component.relink", "Relink Source", crate::checked!("component.relink", relink))
@@ -396,7 +396,9 @@ pub(super) fn leave_out_linked_bodies(design: &mut std::borrow::Cow<'_, Document
     let features: Vec<u64> = doc
         .links
         .iter()
-        .filter(|(comp, link)| link.importer.is_none() && link_file_problem(doc, **comp, link, from).is_none())
+        .filter(|(comp, link)| {
+            !doc.amalgam_new.contains_key(*comp) && link.importer.is_none() && link_file_problem(doc, **comp, link, from).is_none()
+        })
         .flat_map(|(comp, l)| {
             let meshes = if l.is_design() { mesh_feature_of(doc, *comp, l) } else { None };
             std::iter::once(l.feature).chain(meshes)
@@ -2504,6 +2506,7 @@ fn configuration_id(bytes: &[u8], key: Option<RowKey<'_>>, expected: Option<Opti
     Ok(Some(selected))
 }
 
+<<<<<<< HEAD
 /// Open a tool through the same bounded source and configuration evaluation as Insert Design.
 pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) -> Result<(Session, solidcraft_doc::amalgam::AmalgamSource)> {
     let selection = configuration_key(p, None, cmd)?;
@@ -2560,6 +2563,83 @@ pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) 
     ))
 }
 
+||||||| merged common ancestors
+=======
+/// Open a tool through the same bounded source and configuration evaluation as Insert Design.
+pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) -> Result<(Session, solidcraft_doc::amalgam::AmalgamSource)> {
+    let selection = configuration_key(p, None, cmd)?;
+    let values = link_parameters(p, &std::collections::BTreeMap::new(), cmd)?;
+    let expected = expected_configuration_identity(p, cmd)?;
+    let builtin = super::amalgam_builtin::is_builtin(given);
+    let (source, bytes) = if builtin {
+        let bytes = super::amalgam_builtin::design(given, cmd)?.to_vec();
+        let text = String::from_utf8(bytes.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+        (Source::Session { name: given.into(), text }, bytes)
+    } else {
+        link_refused(s.path.as_deref(), given).map_err(|e| bad(cmd, e.to_string()))?;
+        let file = absolute(Path::new(given));
+        let bytes = read_link(&file, s.path.as_deref(), false)?;
+        if !check_link_candidate(&file, s.path.as_deref(), &bytes)? {
+            return Err(bad(cmd, "the tool link graph exceeds the cycle-check limits; simplify its links before placing it"));
+        }
+        (Source::File(file), bytes)
+    };
+    let configuration = configuration_id(&bytes, selection, expected).map_err(|e| bad(cmd, e.to_string()))?;
+    let configuration = with_parameters(configuration, &values);
+    let (doc, saved) = parse_design_bytes(&source, &bytes)?;
+    if let Some(file) = source.file() {
+        if !super::design_link::check_amalgam_cycles(s.path.as_deref(), file, &doc)? {
+            return Err(bad(cmd, "the tool link graph exceeds the cycle-check limits; simplify its links before placing it"));
+        }
+    }
+    let restrictions: Vec<(String, String)> = doc
+        .configs
+        .rules
+        .iter()
+        .filter_map(|rule| {
+            use solidcraft_doc::config::RuleEffect;
+            match &rule.effect {
+                RuleEffect::ParameterRange { parameter, .. } | RuleEffect::AllowParameterValues { parameter, .. } => {
+                    Some((rule.name.clone(), parameter.clone()))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    let _opening = Opening::enter(s.path.as_deref(), LinkedRead::All);
+    let open = || open_parsed_design(&source, &bytes, doc, saved, configuration, s.validation(), false, None);
+    let opened = if builtin { solidcraft_io::vfs::scoped(Some(solidcraft_io::vfs::PathScope::new([])), open) } else { open() };
+    let (part, warnings, _) = opened.map_err(|error| {
+        let message = error.to_string();
+        if let Some((_, parameter)) = restrictions.iter().find(|(rule, _)| message.contains(&format!("`{rule}`"))) {
+            bad(cmd, format!("tool parameter `{parameter}`: {message}"))
+        } else {
+            error
+        }
+    })?;
+    if let Some(error) = part.model.results.iter().find_map(|r| r.error.as_ref()) {
+        return Err(bad(cmd, format!("{}: the tool design has a feature that fails ({error}); fix it first", source.shown())));
+    }
+    if let Some(note) = warnings.iter().find(|note| note.contains("feature fails when this version") || note.contains(FAILING_FEATURE_NOTE)) {
+        return Err(bad(cmd, format!("the tool design cannot be rebuilt: {note}")));
+    }
+    let configuration_name =
+        configuration.and_then(|c| c.row).and_then(|id| part.doc.configs.rows.iter().find(|r| r.id == id)).map(|r| r.name.clone());
+    Ok((
+        part,
+        solidcraft_doc::amalgam::AmalgamSource {
+            path: source.file().map_or_else(|| given.to_string(), |file| stored(s.path.as_deref(), file)),
+            configuration: configuration.and_then(|c| c.row),
+            configuration_name,
+            configuration_identity: configuration.and_then(|c| c.identity),
+            file_sha256: if builtin { super::amalgam_builtin::digest(given) } else { Some(DesignLink::file_digest(&bytes)) },
+            parameters: parameters_map(configuration),
+            press_in: None,
+        },
+    ))
+}
+
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
 /// Validate a generator preview with the same source selection and evaluation as insertion.
 pub(super) fn validate_generator(s: &Session, file: &Path, row: Option<&str>, parameters: &std::collections::BTreeMap<String, String>) -> Result<()> {
     let bytes = read_link(file, s.path.as_deref(), false)?;
@@ -2853,11 +2933,17 @@ fn file_digests(file: &Path, own: Option<&str>, any: bool, need_whole: bool) -> 
 
 /// What a link made from the file at `file` now keeps as its digest, `None` when it can't be read.
 pub(super) fn file_sha256(file: &Path, own: Option<&str>, any: bool) -> Option<String> {
+    if super::amalgam_builtin::is_builtin(&file.to_string_lossy()) {
+        return super::amalgam_builtin::digest(&file.to_string_lossy());
+    }
     file_digests(file, own, any, false).map(|d| d.current().to_string())
 }
 
 /// The digest of the file at `file` now in the version `kept` was saved with, to compare with it.
 pub(super) fn file_sha256_against(file: &Path, own: Option<&str>, any: bool, kept: &str) -> Option<String> {
+    if super::amalgam_builtin::is_builtin(&file.to_string_lossy()) {
+        return super::amalgam_builtin::digest(&file.to_string_lossy());
+    }
     let need_whole = !kept.starts_with(CONTENT_DIGEST_PREFIX);
     file_digests(file, own, any, need_whole).and_then(|d| d.against(kept).map(str::to_string))
 }
@@ -3279,9 +3365,15 @@ fn saved_by_another_build(bytes: &[u8], validation: solidcraft_kernel::Validatio
     part.model.results.iter().all(|r| r.error.is_none()).then_some(part)
 }
 
+<<<<<<< HEAD
 /// `doc`, the design `source` holds, opened for the design that links or places it, on that one's
 /// kernel: its session, what to say about it, and whether some of its own links were left out.
 fn open_parsed_design(
+||||||| merged common ancestors
+fn evaluate_parsed_design(
+=======
+fn open_parsed_design(
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
     source: &Source,
     bytes: &[u8],
     doc: Document,
@@ -4999,7 +5091,8 @@ pub(super) fn settle_old_links(s: &mut Session) -> Option<String> {
         .links
         .iter()
         .filter(|&(c, l)| {
-            holds_unsettled_expressions(&s.doc, *c, l)
+            !s.doc.amalgam_new.contains_key(c)
+                && holds_unsettled_expressions(&s.doc, *c, l)
                 && !l.path.is_empty()
                 && !left_out(&s.doc, *c, l)
                 && link_refusal(own, &l.path).is_none()
@@ -5368,7 +5461,7 @@ pub(super) fn insert_design(s: &mut Session, p: &Value) -> Result<Value> {
             Source::File(file) => {
                 let target = link_target(file);
                 s.doc.links.iter().find_map(|(&id, link)| {
-                    if selected_configuration(link) != configuration {
+                    if s.doc.amalgam_new.contains_key(&id) || selected_configuration(link) != configuration {
                         return None;
                     }
                     let stored = link_target(&resolve(s.path.as_deref(), &link.path));
@@ -6426,7 +6519,7 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
     }
     // A batch goes on past a source it cannot read: that link keeps its bodies and is named in
     // `failed`, so the others still come in as one step (#9743).
-    let go_on = p.get("component").is_none();
+    let go_on = p.get("component").is_none() || p.get("amalgams").is_some();
     let allow_failing_features = match p.get("allow_failing_features") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(on)) => *on,
@@ -6441,8 +6534,13 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
     let failing_before: std::collections::BTreeMap<u64, String> = s.model.results.iter().filter_map(|r| Some((r.id, r.error.clone()?))).collect();
     // Linked designs saved without bodies of their own follow the caller's rule as they open.
     let _reading = Opening::enter_inner(s.path.as_deref(), LinkedRead::read(p, cmd)?, allow_failing_features, only_if_unchanged);
-    let links: Vec<(u64, DesignLink)> =
-        s.doc.links.iter().filter(|(c, _)| only.as_ref().is_none_or(|o| o.contains(c))).map(|(c, l)| (*c, l.clone())).collect();
+    let links: Vec<(u64, DesignLink)> = s
+        .doc
+        .links
+        .iter()
+        .filter(|(c, _)| !s.doc.amalgam_new.contains_key(c) && only.as_ref().map_or(p.get("amalgams").is_none(), |o| o.contains(c)))
+        .map(|(c, l)| (*c, l.clone()))
+        .collect();
     let own = s.path.clone();
     let validation = s.validation();
     let doc_before_update = s.doc.clone();
@@ -6812,7 +6910,7 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
             }
             TargetLink::Failed { comp, cname, error } => {
                 solidcraft_doc::progress::item(Some((&cname, slot, count)));
-                failed.push(LinkFailure { component: comp, name: cname.clone(), error: error.clone(), cycle: None });
+                failed.push(LinkFailure { component: comp, feature: None, name: cname.clone(), error: error.clone(), cycle: None });
                 link_warnings[slot].push(format!("{cname} keeps its bodies: {error}"));
             }
             TargetLink::Kicad { comp, cname, link, importer } => {
@@ -6828,7 +6926,7 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
                         read_components.push(comp);
                     }
                     Err(e) if go_on => {
-                        failed.push(LinkFailure { component: comp, name: cname.clone(), error: e.clone(), cycle: None });
+                        failed.push(LinkFailure { component: comp, feature: None, name: cname.clone(), error: e.clone(), cycle: None });
                         link_warnings[slot].push(format!("{cname} keeps its bodies: {e}"));
                     }
                     Err(e) => return Err(bad(cmd, format!("{cname}: {e}"))),
@@ -6840,7 +6938,7 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
                     Ok(bytes) => bytes,
                     Err(e) if go_on => {
                         let error = e.to_string();
-                        failed.push(LinkFailure { component: comp, name: cname.clone(), error: error.clone(), cycle: None });
+                        failed.push(LinkFailure { component: comp, feature: None, name: cname.clone(), error: error.clone(), cycle: None });
                         link_warnings[slot].push(format!("{cname} keeps its bodies: {error}"));
                         continue;
                     }
@@ -6865,7 +6963,7 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
                     Ok(read_linked) => read_linked,
                     Err(e) if go_on => {
                         let error = e.to_string();
-                        failed.push(LinkFailure { component: comp, name: cname.clone(), error: error.clone(), cycle: None });
+                        failed.push(LinkFailure { component: comp, feature: None, name: cname.clone(), error: error.clone(), cycle: None });
                         link_warnings[slot].push(format!("{cname} keeps its bodies: {error}"));
                         continue;
                     }
@@ -6923,7 +7021,7 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
                     if !go_on {
                         return Err(bad(cmd, format!("{cname}: {error}")));
                     }
-                    failed.push(LinkFailure { component: comp, name: cname.clone(), error: error.clone(), cycle: None });
+                    failed.push(LinkFailure { component: comp, feature: None, name: cname.clone(), error: error.clone(), cycle: None });
                     link_warnings[slot].push(format!("{cname} keeps its bodies: {error}"));
                     continue;
                 }
@@ -6932,7 +7030,7 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
                     Some(Ok((_, sha256, bytes_hash, _))) => (sha256.current().to_string(), *bytes_hash),
                     Some(Err(_)) if only_if_unchanged => continue,
                     Some(Err((e, cycle))) if go_on => {
-                        failed.push(LinkFailure { component: comp, name: cname.clone(), error: e.clone(), cycle: cycle.clone() });
+                        failed.push(LinkFailure { component: comp, feature: None, name: cname.clone(), error: e.clone(), cycle: cycle.clone() });
                         link_warnings[slot].push(format!("{cname} keeps its bodies: {e}"));
                         continue;
                     }
@@ -6941,7 +7039,7 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
                     None => {
                         let error = "linked file read failed".to_string();
                         if go_on {
-                            failed.push(LinkFailure { component: comp, name: cname.clone(), error: error.clone(), cycle: None });
+                            failed.push(LinkFailure { component: comp, feature: None, name: cname.clone(), error: error.clone(), cycle: None });
                             link_warnings[slot].push(format!("{cname} keeps its bodies: {error}"));
                             continue;
                         }
@@ -7010,7 +7108,7 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
                     Some(Ok((eval_file, eval))) => (eval_file, eval),
                     Some(Err(e)) if only_if_unchanged && e == SETTLE_NESTED_CHANGED => continue,
                     Some(Err(e)) if go_on => {
-                        failed.push(LinkFailure { component: comp, name: cname.clone(), error: e.clone(), cycle: None });
+                        failed.push(LinkFailure { component: comp, feature: None, name: cname.clone(), error: e.clone(), cycle: None });
                         link_warnings[slot].push(format!("{cname} keeps its bodies: {e}"));
                         continue;
                     }
@@ -7018,7 +7116,7 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
                     None => {
                         let error = "linked source evaluation failed".to_string();
                         if go_on {
-                            failed.push(LinkFailure { component: comp, name: cname.clone(), error: error.clone(), cycle: None });
+                            failed.push(LinkFailure { component: comp, feature: None, name: cname.clone(), error: error.clone(), cycle: None });
                             link_warnings[slot].push(format!("{cname} keeps its bodies: {error}"));
                             continue;
                         }
@@ -7074,8 +7172,21 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
         }
     }
     solidcraft_doc::progress::item(None);
+<<<<<<< HEAD
     // None could be read: nothing to take back either. Opening a design has each from the reply.
     if post_entries.is_empty() && !failed.is_empty() && !only_if_unchanged {
+||||||| merged common ancestors
+    // None could be read: nothing to take back either.
+    if post_entries.is_empty() && !failed.is_empty() {
+=======
+    // None could be read: nothing to take back either.
+    let has_tools = s.doc.features.iter().any(|f| {
+        let FeatureKind::Amalgamate { tool, .. } = &f.kind else { return false };
+        only.as_ref()
+            .is_none_or(|ids| ids.iter().any(|id| s.doc.amalgam_new.get(id).is_some_and(|link| super::amalgam_new::same_tool(&link.tool, tool))))
+    });
+    if post_entries.is_empty() && !failed.is_empty() && p.get("amalgams").is_none() && !has_tools {
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
         if let Some(paths) = failed[0].cycle.clone() {
             return Err(EngineError::LinkCycle { paths });
         }
@@ -7248,6 +7359,8 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
         s.revision += 1;
     }
 
+    // Tools validate their targets after ordinary links have brought in any changed bodies.
+    let mut amalgams = super::amalgam_new::update_links(s, p, only.as_deref())?;
     if let Some(e) = s.doc.links.values().find_map(|l| s.model.result(l.feature).and_then(|r| r.error.clone())) {
         // Those it could not read are named with it, as when none could be read.
         if !failed.is_empty() && !only_if_unchanged {
@@ -7267,7 +7380,7 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
     warnings.extend(batch_tree_warnings);
     // A reference whose face or edge the design no longer has says so here, both for timeline
     // features that newly fail and for joints.
-    if !updated.is_empty() {
+    if !updated.is_empty() || !amalgams.updated.is_empty() {
         for r in &s.model.results {
             if let Some(why) = r.error.as_ref()
                 && failing_before.get(&r.id) != Some(why)
@@ -7296,12 +7409,22 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
     warnings.extend(taken.into_iter().filter_map(|(comp, feature)| masked_link_warning(s, comp, feature)));
     // A body the update took away keeps no eye, lock or see-through setting: a body that later
     // comes in under its name starts shown, as after a delete.
-    if !updated.is_empty() {
+    if !updated.is_empty() || !amalgams.updated.is_empty() {
         let now: std::collections::BTreeSet<String> = s.made_bodies().into_iter().map(|(_, name)| name).collect();
         s.forget_deleted_bodies(bodies_before.difference(&now).cloned().collect());
     }
     crate::plugin::record_link_reads(s, &read_components);
+<<<<<<< HEAD
     reply(cmd, UpdateLinksResult { updated, unchanged, warnings, failed: std::mem::take(failed), param_warnings: Vec::new() })
+||||||| merged common ancestors
+    reply(cmd, UpdateLinksResult { updated, unchanged, warnings, failed, param_warnings: Vec::new() })
+=======
+    updated.append(&mut amalgams.updated);
+    unchanged.append(&mut amalgams.unchanged);
+    warnings.append(&mut amalgams.warnings);
+    failed.append(&mut amalgams.failed);
+    reply(cmd, UpdateLinksResult { updated, unchanged, warnings, failed, param_warnings: Vec::new() })
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
 }
 
 /// What an Import feature's bodies are made from: its STEP text and its records.
@@ -9587,6 +9710,13 @@ fn importer_needs(importer: &solidcraft_doc::LinkImporter, status: &crate::plugi
 }
 
 enum ListEntry {
+    Builtin {
+        c: u64,
+        name: Option<String>,
+        configuration: Option<u64>,
+        path: String,
+        kept_sha256: Option<String>,
+    },
     Empty {
         c: u64,
         name: Option<String>,
@@ -9752,6 +9882,10 @@ fn list_links(s: &mut Session, p: &Value) -> Result<Value> {
 
     for (&c, l) in s.doc.links.iter().filter(|(c, _)| only.is_none_or(|only| only == **c)) {
         let name = comp_names.get(&c).cloned();
+        if super::amalgam_builtin::is_builtin(&l.path) {
+            entries.push(ListEntry::Builtin { c, name, configuration: l.configuration, path: l.path.clone(), kept_sha256: l.file_sha256.clone() });
+            continue;
+        }
         // A design that came from this session has no file: it is not looked for.
         if l.path.is_empty() {
             entries.push(ListEntry::Empty { c, name, configuration: l.configuration });
@@ -9908,6 +10042,33 @@ fn list_links(s: &mut Session, p: &Value) -> Result<Value> {
     let links: Vec<LinkInfo> = entries
         .into_iter()
         .map(|entry| match entry {
+            ListEntry::Builtin { c, name, configuration, path, kept_sha256 } => {
+                recorded_stamps.insert(c, None);
+                let current = super::amalgam_builtin::digest(&path);
+                let changed = current.as_ref().zip(kept_sha256.as_ref()).map(|(now, kept)| now != kept);
+                let available = current.is_some();
+                let (structure, flexible) = keeping(c);
+                LinkInfo::Looked {
+                    component: c,
+                    configuration,
+                    importer: None,
+                    name,
+                    file: path.clone(),
+                    path,
+                    found: Some(true),
+                    changed,
+                    structure,
+                    flexible,
+                    state: Some(if !available {
+                        LinkState::Unreadable
+                    } else if changed == Some(true) {
+                        LinkState::OutOfDate
+                    } else {
+                        LinkState::UpToDate
+                    }),
+                    reason: (!available).then(|| "this build has no such built-in tool; its saved snapshot is kept".to_string()),
+                }
+            }
             ListEntry::Empty { c, name, configuration } => {
                 recorded_stamps.insert(c, None);
                 let (structure, flexible) = keeping(c);
@@ -10038,7 +10199,8 @@ fn list_links(s: &mut Session, p: &Value) -> Result<Value> {
     for (component, path, digest, read) in observations {
         crate::plugin::record_link_change(s, component, path, digest, read);
     }
-    reply("component.links", LinksResult { links, param_warnings: Vec::new() })
+    let amalgams = super::amalgam::inspect_tools(s, None)?;
+    reply("component.links", LinksResult { links, amalgams, param_warnings: Vec::new() })
 }
 
 #[cfg(test)]

@@ -39,7 +39,13 @@ fn schemas_and_the_key_check_agree() {
             "translate",
         ],
     );
+<<<<<<< HEAD
     assert_keys(input_schema_for::<UpdateLinksParams>(), &["allow_failing_features", "component", "components", "keep_units", "linked_bodies"]);
+||||||| merged common ancestors
+    assert_keys(input_schema_for::<UpdateLinksParams>(), &["allow_failing_features", "component", "components", "linked_bodies"]);
+=======
+    assert_keys(input_schema_for::<UpdateLinksParams>(), &["allow_failing_features", "amalgams", "component", "components", "linked_bodies"]);
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
     assert_keys(
         input_schema_for::<RelinkParams>(),
         &["component", "configuration", "configuration_identity", "flexible", "names", "occurrence", "parameters", "path", "structure"],

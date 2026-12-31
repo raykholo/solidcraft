@@ -10,9 +10,9 @@
 use solidcraft_kernel::affine::{loop_circle, loop_holds, same_circle, segment_distance};
 use solidcraft_kernel::api::record::{Loop2, Region2, Vec2, Vec3};
 
-use crate::hardware_catalog::{HOLE_TOLERANCE, HardwareSize, hardware_size};
+use crate::hardware_catalog::{HOLE_TOLERANCE, HardwareKind, HardwareSize, hardware_size};
 use crate::sheet::SheetHardware;
-use crate::{Document, Feature, FeatureKind, Hardware, SurfaceSheet};
+use crate::{BodyName, Document, Feature, FeatureKind, Hardware, ModelState, SurfaceSheet};
 
 /// How far a hole may be from a circle to be the same circle (mm).
 const SAME: f64 = 1e-6;
@@ -44,9 +44,7 @@ pub(crate) fn findings(before: Option<&SurfaceSheet>, after: &SurfaceSheet, hard
     };
     let what = format!("an {} {}", hardware.thread, hardware.kind.label());
     let mut out = Vec::new();
-    if after.thickness + 1e-9 < size.min_sheet {
-        out.push(format!("{} is {} mm thick: {what} is made for a sheet of at least {} mm", after.body, mm(after.thickness), mm(size.min_sheet)));
-    }
+    out.extend(minimum_sheet_finding(after, &size, &what));
     // The mounting hole's size is checked when `sheet.hardware` cuts it; a parameter changed later
     // (a `drill` expression) can take it out of the makers' tolerance, which only warns.
     for (_, _, (center, radius)) in new_circles(before, after) {
@@ -65,6 +63,57 @@ pub(crate) fn findings(before: Option<&SurfaceSheet>, after: &SurfaceSheet, hard
     }
     out.extend(distances(before, after, &size, &what));
     out
+}
+
+fn minimum_sheet_finding(sheet: &SurfaceSheet, size: &HardwareSize, what: &str) -> Option<String> {
+    (sheet.thickness + 1e-9 < size.min_sheet)
+        .then(|| format!("{} is {} mm thick: {what} is made for a sheet of at least {} mm", sheet.body, mm(sheet.thickness), mm(size.min_sheet)))
+}
+
+impl ModelState {
+    /// The known gauge when every target is a sheet of that same gauge. Empty targets, mixed
+    /// gauges and ordinary solid bodies leave the tool parameter for the user to fill in.
+    pub fn known_sheet_thickness(&self, targets: &[BodyName]) -> Option<f64> {
+        let mut thickness = None;
+        for target in targets {
+            let sheet = self.surface_sheets.iter().find(|sheet| sheet.body == target.0)?;
+            if !sheet.thickness.is_finite() || sheet.thickness <= 0.0 || thickness.is_some_and(|t| t != sheet.thickness) {
+                return None;
+            }
+            thickness = Some(sheet.thickness);
+        }
+        thickness
+    }
+}
+
+impl SurfaceSheet {
+    /// Warnings for press-in parts at explicit mounting-hole centres in the sheet's flat frame.
+    /// Amalgamate supplies its tool kind, configuration's thread and resolved centres; it does
+    /// not need a Hole feature or the older `SheetHardware` records. This may read either the
+    /// original sheet or the sheet after cutting: a mounting circle at its own centre is skipped.
+    pub fn press_in_findings(&self, kind: HardwareKind, thread: &str, centres: &[Vec2]) -> Vec<String> {
+        let Some(size) = hardware_size(kind, thread) else {
+            return vec![format!("{thread} {} is not a size in the hardware table", kind.label())];
+        };
+        let what = format!("an {thread} {}", kind.label());
+        let mut out: Vec<String> = minimum_sheet_finding(self, &size, &what).into_iter().collect();
+        for &centre in centres {
+            let region = self.regions.iter().find(|region| loop_holds(&region.outer, centre) == Some(true));
+            let loops = region
+                .into_iter()
+                .flat_map(Region2::loops)
+                .filter(|lp| !loop_circle(lp).is_some_and(|(c, _)| same_circle((c, 0.0), (centre, 0.0), SAME)));
+            out.extend(centre_findings(self, &size, &what, centre, loops));
+        }
+        out
+    }
+
+    /// A differing tool thickness only warns; the part and its holes still build. The caller
+    /// supplies the exact target body's modelling tolerance, independent of display quality.
+    pub fn press_in_thickness_warning(&self, tool_thickness: f64, tolerance: f64) -> Option<String> {
+        ((tool_thickness - self.thickness).abs() > tolerance)
+            .then(|| format!("SheetThickness is {tool_thickness} mm, but {} is {} mm thick", self.body, self.thickness))
+    }
 }
 
 /// The whole circles in `after`'s flat that `before` lacks, with the loop of each.
@@ -202,23 +251,29 @@ impl SurfaceSheet {
 fn distances(before: Option<&SurfaceSheet>, after: &SurfaceSheet, size: &HardwareSize, what: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (region, hole, c) in new_circles(before, after) {
-        // Seen as the flat pattern is read: the flat's y runs the other way.
-        let at = format!("({}, {})", mm(c.0.x), mm(-c.0.y));
-        let (edge, free_form) = nearest(c.0, region.loops().filter(|l| !std::ptr::eq(*l, hole)));
-        let (bend, bend_free_form) = nearest(c.0, after.bends.iter().flat_map(|b| b.zone.loops()));
-        if edge + 1e-9 < size.edge {
-            out.push(format!("The hole at {at} is {} mm from the nearest edge, cut-out or other hole: {what} needs {} mm", mm(edge), mm(size.edge)));
-        }
-        // A centre inside a bend's zone is in the bend, however wide the zone: its distance to the
-        // zone's boundary says nothing of it (a wide bend's middle is farther from both sides than the minimum).
-        if after.bends.iter().any(|b| loop_holds(&b.zone.outer, c.0) == Some(true)) {
-            out.push(format!("The hole at {at} is in a bend: {what} needs its centre {} mm from where a bend starts", mm(size.edge)));
-        } else if bend + 1e-9 < size.edge {
-            out.push(format!("The hole at {at} is {} mm from a bend (to where the bend starts): {what} needs {} mm", mm(bend), mm(size.edge)));
-        }
-        if free_form || bend_free_form {
-            out.push(format!("The hole at {at}: its distance to a free-form edge was not checked"));
-        }
+        out.extend(centre_findings(after, size, what, c.0, region.loops().filter(|l| !std::ptr::eq(*l, hole))));
+    }
+    out
+}
+
+fn centre_findings<'a>(after: &SurfaceSheet, size: &HardwareSize, what: &str, centre: Vec2, loops: impl Iterator<Item = &'a Loop2>) -> Vec<String> {
+    let mut out = Vec::new();
+    // Seen as the flat pattern is read: the flat's y runs the other way.
+    let at = format!("({}, {})", mm(centre.x), mm(-centre.y));
+    let (edge, free_form) = nearest(centre, loops);
+    let (bend, bend_free_form) = nearest(centre, after.bends.iter().flat_map(|b| b.zone.loops()));
+    if edge + 1e-9 < size.edge {
+        out.push(format!("The hole at {at} is {} mm from the nearest edge, cut-out or other hole: {what} needs {} mm", mm(edge), mm(size.edge)));
+    }
+    // A centre inside a bend's zone is in the bend, however wide the zone: its distance to the
+    // zone's boundary says nothing of it (a wide bend's middle is farther from both sides than the minimum).
+    if after.bends.iter().any(|b| loop_holds(&b.zone.outer, centre) == Some(true)) {
+        out.push(format!("The hole at {at} is in a bend: {what} needs its centre {} mm from where a bend starts", mm(size.edge)));
+    } else if bend + 1e-9 < size.edge {
+        out.push(format!("The hole at {at} is {} mm from a bend (to where the bend starts): {what} needs {} mm", mm(bend), mm(size.edge)));
+    }
+    if free_form || bend_free_form {
+        out.push(format!("The hole at {at}: its distance to a free-form edge was not checked"));
     }
     out
 }

@@ -17,7 +17,21 @@ use crate::schema::{ParamCheck, input_schema_for, output_schema_for};
 
 #[test]
 fn schemas_and_the_key_check_agree() {
+<<<<<<< HEAD
     assert_keys(input_schema_for::<crate::schema::amalgam::AmalgamTagParams>(), &["add", "name", "new", "participants", "remove", "seat"]);
+||||||| merged common ancestors
+=======
+    assert_keys(input_schema_for::<crate::schema::amalgam::AmalgamTagParams>(), &["add", "name", "new", "participants", "remove", "seat"]);
+    assert_keys(input_schema_for::<crate::schema::amalgam::InspectParams>(), &["configuration", "feature", "parameters", "path", "tag"]);
+    assert_keys(
+        input_schema_for::<super::component_link::UpdateLinksParams>(),
+        &["allow_failing_features", "amalgams", "component", "components", "linked_bodies"],
+    );
+    assert_keys(
+        input_schema_for::<crate::schema::amalgam::AmalgamateParams>(),
+        &["add_to", "configuration", "flip", "name", "new", "parameters", "participants", "path", "remove_from", "seeds", "tag", "turns"],
+    );
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
     assert_keys(
         input_schema_for::<MoveParams>(),
         &[

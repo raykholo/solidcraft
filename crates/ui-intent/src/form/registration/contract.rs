@@ -2,9 +2,10 @@
 //! Nested paths use profile.id, repeated rows use rows[].height, and tuples
 //! use point[0]. A field appearing in multiple alternatives is one slot. A
 //! mode where that slot is absent must still say why it is inactive.
+use super::ValueKind;
 use crate::NodeId;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Contract {
@@ -13,18 +14,36 @@ pub(super) struct Contract {
 }
 
 impl Contract {
-    pub fn from_schema(root: &Value) -> Result<Self, String> {
+    pub fn from_schema(root: &Value, values: &BTreeMap<String, ValueKind>) -> Result<Self, String> {
         let mut result = Self::default();
         let mut remaining = 8192;
-        result.modes = result.visit(root, root, "", 0, &mut remaining)?;
+        result.modes = result.visit(root, root, "", 0, &mut remaining, values)?;
         Ok(result)
     }
 
-    fn visit(&mut self, root: &Value, schema: &Value, path: &str, depth: usize, remaining: &mut usize) -> Result<BTreeSet<NodeId>, String> {
+    fn visit(
+        &mut self,
+        root: &Value,
+        schema: &Value,
+        path: &str,
+        depth: usize,
+        remaining: &mut usize,
+        values: &BTreeMap<String, ValueKind>,
+    ) -> Result<BTreeSet<NodeId>, String> {
         if depth > 32 || *remaining == 0 || path.len() > 1024 {
             return Err(format!("recursive or oversized input schema at {path}"));
         }
         *remaining -= 1;
+        if let Some(kind) = values.get(path) {
+            if path.is_empty() || path == "mode" {
+                return Err(format!("{path}: a whole-value route cannot hide the command or its mode discriminator"));
+            }
+            if *kind == ValueKind::Dictionary && !string_dictionary(root, schema, 0) {
+                return Err(format!("{path}: expected a string-keyed dictionary schema"));
+            }
+            self.parameters.insert(path.to_owned());
+            return Ok(BTreeSet::new());
+        }
         if !schema.is_object()
             || schema.get("additionalProperties").is_some_and(|v| v != false)
             || ["patternProperties", "dependentSchemas", "$dynamicRef", "if", "then", "else", "contains", "unevaluatedProperties"]
@@ -55,14 +74,14 @@ impl Contract {
                 .and_then(|r| r.strip_prefix('#'))
                 .and_then(|pointer| root.pointer(pointer))
                 .ok_or_else(|| format!("unresolved input reference {reference} at {path}"))?;
-            intersect(&mut modes, self.visit(root, target, path, depth + 1, remaining)?)?;
+            intersect(&mut modes, self.visit(root, target, path, depth + 1, remaining, values)?)?;
             nested = true;
         }
         for kind in ["allOf", "anyOf", "oneOf"] {
             if let Some(branches) = schema.get(kind) {
                 let mut alternatives = BTreeSet::new();
                 for branch in branches.as_array().filter(|v| !v.is_empty()).ok_or_else(|| format!("invalid {kind} at {path}"))? {
-                    let branch_modes = self.visit(root, branch, path, depth + 1, remaining)?;
+                    let branch_modes = self.visit(root, branch, path, depth + 1, remaining, values)?;
                     if kind == "allOf" {
                         intersect(&mut modes, branch_modes)?;
                     } else {
@@ -79,18 +98,18 @@ impl Contract {
                     return Err(format!("ambiguous input name {name:?} at {path}"));
                 }
                 let key = if path.is_empty() { name.clone() } else { format!("{path}.{name}") };
-                intersect(&mut modes, self.visit(root, child, &key, depth + 1, remaining)?)?;
+                intersect(&mut modes, self.visit(root, child, &key, depth + 1, remaining, values)?)?;
             }
             nested = true;
         }
         if let Some(tuple) = schema.get("prefixItems") {
             for (index, item) in tuple.as_array().ok_or_else(|| format!("invalid tuple at {path}"))?.iter().enumerate() {
-                self.visit(root, item, &format!("{path}[{index}]"), depth + 1, remaining)?;
+                self.visit(root, item, &format!("{path}[{index}]"), depth + 1, remaining, values)?;
             }
             nested = true;
         }
         if let Some(item) = schema.get("items").filter(|item| **item != false) {
-            self.visit(root, item, &format!("{path}[]"), depth + 1, remaining)?;
+            self.visit(root, item, &format!("{path}[]"), depth + 1, remaining, values)?;
             nested = true;
         }
         if !nested && schema["type"] != "null" && !schema.get("const").is_some_and(Value::is_null) {
@@ -122,4 +141,31 @@ fn intersect(modes: &mut BTreeSet<NodeId>, constraint: BTreeSet<NodeId>) -> Resu
         }
     }
     Ok(())
+}
+
+/// Dictionaries have metadata-defined keys. Their values stay with the controller's parser;
+/// the registration binds every displayed entry as authored text rather than geometry.
+fn string_dictionary(root: &Value, schema: &Value, depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    if let Some(reference) = schema.get("$ref") {
+        return reference
+            .as_str()
+            .and_then(|r| r.strip_prefix('#'))
+            .and_then(|pointer| root.pointer(pointer))
+            .is_some_and(|target| string_dictionary(root, target, depth + 1));
+    }
+    if let Some(branches) = schema.get("anyOf").or_else(|| schema.get("oneOf")).and_then(Value::as_array) {
+        let nonnull: Vec<_> = branches.iter().filter(|branch| branch["type"] != "null").collect();
+        return !nonnull.is_empty() && nonnull.iter().all(|branch| string_dictionary(root, branch, depth + 1));
+    }
+    let object = schema["type"] == "object"
+        || schema["type"]
+            .as_array()
+            .is_some_and(|types| types.iter().any(|kind| kind == "object") && types.iter().all(|kind| kind == "object" || kind == "null"));
+    object
+        && schema.get("properties").is_none()
+        && schema.get("patternProperties").is_none()
+        && schema.get("additionalProperties").is_some_and(|properties| properties == true || properties.is_object())
 }

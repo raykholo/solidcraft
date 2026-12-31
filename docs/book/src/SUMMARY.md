@@ -14,6 +14,7 @@
 - [Sketching and constraints](guide/sketching.md)
   - [Equation curves](guide/equation-curves.md)
 - [Solid features](guide/features.md)
+  - [Press-in hardware tool designs](guide/press-in-tools.md)
 - [Parameters and expressions](guide/parameters.md)
 - [Components and joints](guide/assemblies.md)
 - [Sheet metal](guide/sheet-metal.md)

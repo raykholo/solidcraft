@@ -5444,8 +5444,9 @@ impl Session {
         // live document stays the same document otherwise (undo, checkpoints and Save rely on it).
         let patterns_components = has_component_pattern(&self.doc);
         let no_keep = std::collections::BTreeSet::new();
-        if patterns_components {
-            self.reconcile_component_patterns_if_changed(&no_keep);
+        if patterns_components && self.reconcile_component_patterns_if_changed(&no_keep) && !self.doc.amalgam_new.is_empty() {
+            self.model.evaluate(&self.doc);
+            self.evaluations = self.evaluations.saturating_add(1);
         }
         self.revision += 1;
         self.prune_occurrence_state();
@@ -5555,20 +5556,31 @@ impl Session {
     fn reconcile_component_patterns_if_changed(&mut self, keep: &std::collections::BTreeSet<u64>) -> bool {
         let state = self.model.state();
         let mut doc = (*self.doc).clone();
-        if solidcraft_doc::reconcile_component_patterns(&mut doc, &state).is_ok() {
-            if !keep.is_empty() {
-                for occ in &mut doc.occurrences {
-                    if keep.contains(&occ.id)
-                        && let Some(prev) = self.doc.occurrences.iter().find(|o| o.id == occ.id)
-                    {
-                        occ.transform = prev.transform;
-                    }
+        // Each reconciler is atomic on its own copy. A missing Amalgamate seed must not
+        // discard ordinary pattern changes (nor a failed pattern discard tool placements).
+        if solidcraft_doc::reconcile_component_patterns(&mut doc, &state).is_err() {
+            doc = (*self.doc).clone();
+        }
+        let mut amalgams = doc.clone();
+        if cmd::amalgam_new::reconcile(&mut amalgams, &state).is_ok() {
+            doc = amalgams;
+        }
+        if !keep.is_empty() {
+            // Amalgamate placements stay with their seeds, like their Remove/Add copies.
+            let seeded: std::collections::BTreeSet<u64> =
+                doc.amalgam_new.values().flat_map(|link| link.occurrences.values()).flat_map(|seeds| seeds.values().copied()).collect();
+            for occ in &mut doc.occurrences {
+                if keep.contains(&occ.id)
+                    && !seeded.contains(&occ.id)
+                    && let Some(prev) = self.doc.occurrences.iter().find(|o| o.id == occ.id)
+                {
+                    occ.transform = prev.transform;
                 }
             }
-            if doc != *self.doc {
-                self.set_doc(doc);
-                return true;
-            }
+        }
+        if doc != *self.doc {
+            self.set_doc(doc);
+            return true;
         }
         false
     }
@@ -7306,6 +7318,7 @@ impl Session {
     }
 
     fn execute_spec_inner(&mut self, spec: &cmd::CommandSpec, params: &Value) -> Result<Value> {
+        cmd::amalgam_new::guard_link_command(self, spec.id, params)?;
         if panels::commands::is_command(spec.id) {
             // Layout is application state. Even a missing capability must not
             // clear live links, map picks, snapshot, evaluate or refresh a design.
@@ -7529,7 +7542,14 @@ impl Session {
         // Keep the candidate local across post-command checks. Even an early error drops it.
         let staged_section = self.drawing_scenes.staged_section.take();
         let r = match r {
-            Ok(r) => r,
+            Ok(r) => r.and_then(|value| {
+                // Update Links validates each selected tool separately. A seed missing in
+                // another tool must not roll back successful tools or ordinary links here.
+                if spec.undoable && spec.id != "component.update_links" {
+                    cmd::amalgam_new::sync(self)?;
+                }
+                Ok(value)
+            }),
             Err(p) => {
                 let msg = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
                 Err(EngineError::Internal(spec.id.to_string(), msg))
@@ -10232,18 +10252,18 @@ pub fn script_steps(script: &Value) -> Result<&Vec<Value>> {
     Ok(list)
 }
 
-/// Whether any feature is a component pattern. Only a Pattern can be one, so the id lookup
-/// behind `is_component_pattern` runs for Patterns alone, not for every feature. The answer is
-/// the same: another feature answers yes only when the first feature holding its id is a
-/// component Pattern, and that Pattern is looked up itself.
+/// Whether occurrence reconciliation is needed. Pattern classification still runs only for
+/// Patterns; Amalgamates and their saved ownership maps also need seed placement and cleanup.
 fn has_component_pattern(doc: &solidcraft_doc::Document) -> bool {
-    doc.features.iter().any(|f| {
-        matches!(f.kind, solidcraft_doc::FeatureKind::Pattern { .. }) && {
-            #[cfg(test)]
-            refresh_pattern_tests::count_check();
-            doc.is_component_pattern(f.id)
-        }
-    })
+    !doc.amalgam_new.is_empty()
+        || doc.features.iter().any(|f| matches!(f.kind, solidcraft_doc::FeatureKind::Amalgamate { .. }))
+        || doc.features.iter().any(|f| {
+            matches!(f.kind, solidcraft_doc::FeatureKind::Pattern { .. }) && {
+                #[cfg(test)]
+                refresh_pattern_tests::count_check();
+                doc.is_component_pattern(f.id)
+            }
+        })
 }
 
 #[cfg(test)]
@@ -10718,6 +10738,7 @@ fn same_but_features(a: &Document, b: &Document) -> bool {
         parts,
         gears,
         links,
+        amalgam_new,
         configs,
         favorites,
         canvases,
@@ -10776,6 +10797,7 @@ fn same_but_features(a: &Document, b: &Document) -> bool {
     *plugin_data == b.plugin_data
         && *plugin_data_omissions == b.plugin_data_omissions
         && *markup_images == b.markup_images
+        && *amalgam_new == b.amalgam_new
         && *linked_bodies_left_out == b.linked_bodies_left_out
         && *container_generator == b.container_generator
         && *kernel == b.kernel

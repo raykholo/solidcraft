@@ -259,6 +259,8 @@ pub(crate) fn fields(d: &mut Dialog) -> Option<Vec<Field<'_>>> {
         | Kind::InsertAirfoil { .. }
         | Kind::ShaftSpline { .. }
         | Kind::InsertDesign { .. }
+        | Kind::AmalgamTag(_)
+        | Kind::Amalgamate(_)
         | Kind::Plastic { .. }
         | Kind::Frame { .. }
         | Kind::EndCap { .. }

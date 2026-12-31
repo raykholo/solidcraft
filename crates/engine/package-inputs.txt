@@ -236,3 +236,7 @@ docs/plugin-examples/panorama/plugin.json
 examples/acceptance/midsurface_isogrid_drafted.json
 examples/acceptance/midsurface_stiffened_panel.json
 examples/acceptance/sensor_enclosure.json
+examples/tools/press-in/blind-standoff.json
+examples/tools/press-in/flush-nut.json
+examples/tools/press-in/nut.json
+examples/tools/press-in/stud.json

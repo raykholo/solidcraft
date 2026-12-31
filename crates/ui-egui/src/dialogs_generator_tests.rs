@@ -385,3 +385,167 @@ fn the_installed_folders_are_walked_at_most_once_a_second() {
         assert_ne!(g.fingerprint.as_ref(), Some(&unwalked), "not walked after the second");
     });
 }
+
+/// Editing the placement uses its embedded tool. The authored cuboid is 40 × 7 × 3;
+/// a New-only tool has no boolean targets and changing turns cannot change its volume.
+#[test]
+fn amalgamate_timeline_dialog_preserves_its_tool_and_only_authors_changed_parameters() {
+    let (dir, _) = example();
+    let file = dir.0.join("tnut.sc");
+    let mut tool = Session::default();
+    tool.execute("file.open", &json!({"path":file})).unwrap();
+    tool.execute("solid.amalgam_tag", &json!({"new":"Nut","name":"Nut tool"})).unwrap();
+    tool.execute("file.save", &json!({"path":file})).unwrap();
+    let mut app = SolveApp::new(Session::default(), Services::default());
+    let sketch = app.run("sketch.create", json!({"plane":"XY"})).unwrap()["sketch"].as_u64().unwrap();
+    app.run("sketch.point", json!({"id":"a","point":[0,0]})).unwrap();
+    app.run("sketch.finish", json!({})).unwrap();
+    let feature = app.run("solid.amalgamate", json!({"path":file,"seeds":[{"sketch":sketch,"point":"a"}],"parameters":{"length":"40 mm"}})).unwrap()
+        ["feature"]
+        .as_u64()
+        .unwrap();
+    let before = app.session.doc.feature(feature).unwrap().kind.clone();
+    let mut d = crate::dialogs::for_feature(&app, feature, None).unwrap();
+    let commands = apply_commands(&app, &d).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].0, "timeline.edit");
+    let set = &commands[0].1["set"];
+    for key in ["parameters", "tool", "path", "tag", "configuration"] {
+        assert!(set.get(key).is_none(), "{key}: {set}");
+    }
+    app.run(&commands[0].0, commands[0].1.clone()).unwrap();
+    assert_eq!(app.session.doc.feature(feature).unwrap().kind, before);
+    if let crate::dialogs::Kind::Amalgamate(f) = &mut d.kind {
+        assert_eq!(f.path, file.to_string_lossy());
+        assert_eq!(f.tag, "Nut tool");
+        assert_eq!(f.parameters["length"], "40 mm");
+        f.parameters.insert("length".into(), "50 mm".into());
+        f.turns = 1;
+        f.flip = true;
+    } else {
+        panic!("Amalgamate editor");
+    }
+    let commands = apply_commands(&app, &d).unwrap();
+    assert_eq!(commands[0].1["set"]["parameters"], json!({"length":"50 mm"}));
+    assert_eq!(commands[0].1["set"]["turns"], 1);
+    assert_eq!(commands[0].1["set"]["flip"], true);
+    app.run(&commands[0].0, commands[0].1.clone()).unwrap();
+    let reopened = crate::dialogs::for_feature(&app, feature, None).unwrap();
+    let crate::dialogs::Kind::Amalgamate(f) = &reopened.kind else { panic!("Amalgamate editor") };
+    assert_eq!(f.parameters["length"], "50 mm");
+    assert_eq!(f.turns, 1);
+    assert!(f.flip);
+    assert!(apply_commands(&app, &reopened).unwrap()[0].1["set"].get("parameters").is_none());
+}
+
+/// The tool's cut is 2*2*2 = 8 mm³; its boss joins 1*1*3 = 3 mm³ back after
+/// the cut. The 40*30*5 plate is 5995 mm³, the separate New part with length 50
+/// is 50*7*3 = 1050 mm³, and the neighbouring 2 mm cube stays 8 mm³.
+#[test]
+fn amalgamate_reads_a_saved_tool_fills_the_form_and_ok_builds_the_expected_volumes() {
+    let (dir, _) = example();
+    let file = dir.0.join("tnut.sc");
+    let mut tool = Session::default();
+    tool.execute("file.open", &json!({"path": file})).unwrap();
+    tool.execute("solid.box", &json!({"length":2,"width":2,"height":2,"corner":[0,0,-2],"body_name":"Pocket","operation":"new"})).unwrap();
+    tool.execute("solid.box", &json!({"length":1,"width":1,"height":3,"corner":[0,0,-2],"body_name":"Boss","operation":"new"})).unwrap();
+    tool.execute("solid.amalgam_tag", &json!({"remove":"Pocket","add":"Boss","new":"Nut","name":"Seat tool"})).unwrap();
+    tool.execute("file.save", &json!({"path": file})).unwrap();
+
+    let mut app = SolveApp::new(Session::default(), Services::default());
+    app.run("solid.box", json!({"length":40,"width":30,"height":5,"body_name":"Plate"})).unwrap();
+    app.run("solid.box", json!({"length":2,"width":2,"height":2,"corner":[100,0,0],"body_name":"Neighbour","operation":"new"})).unwrap();
+    let sketch = app.run("sketch.create", json!({"plane":{"origin":[0,0,5],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"Places"})).unwrap()["sketch"]
+        .as_u64()
+        .unwrap();
+    app.run("sketch.point", json!({"id":"a","point":[10,10]})).unwrap();
+    app.run("sketch.finish", json!({})).unwrap();
+    let reply = app.run("amalgam.inspect", json!({"path":file})).unwrap();
+    assert_eq!(reply["tag"], "Seat tool");
+    let mut d = crate::dialogs_amalgam::start(false);
+    if let Kind::Amalgamate(f) = &mut d.kind {
+        f.path = file.to_string_lossy().into_owned();
+        f.receive(serde_json::from_value(reply).unwrap());
+        assert_eq!(f.parameters["length"], "40 mm");
+        f.parameters.insert("length".into(), "50 mm".into());
+    }
+    d.pick(&app.session, Sel::SketchPoint { id: format!("{sketch}:a") });
+    for target in [1, 2] {
+        d.active = target;
+        d.pick(&app.session, Sel::Body { name: "Plate".into() });
+    }
+    let commands = apply_commands(&app, &d).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].0, "solid.amalgamate");
+    assert_eq!(commands[0].1["parameters"], json!({"length":"50 mm"}));
+    run_all(&mut app, commands);
+    let feature = app.session.doc.features.last().unwrap().id;
+    let measure = |app: &SolveApp| {
+        let st = app.session.model.state();
+        let volume = |body: &solidcraft_engine::doc::ModelBody| solidcraft_engine::doc::kernel::measure(&body.body).unwrap().volume;
+        assert!((volume(st.body("Plate").unwrap()) - 5995.0).abs() < 1e-6);
+        assert!((volume(st.body("Neighbour").unwrap()) - 8.0).abs() < 1e-6);
+        let linked: Vec<_> = st.bodies.iter().filter(|b| b.name != "Plate" && b.name != "Neighbour").collect();
+        assert_eq!(linked.len(), 1);
+        assert!((volume(linked[0]) - 1050.0).abs() < 1e-6);
+    };
+    measure(&app);
+    let before = app.session.doc.feature(feature).unwrap().kind.clone();
+    let edit = crate::dialogs::for_feature(&app, feature, None).unwrap();
+    let commands = apply_commands(&app, &edit).unwrap();
+    run_all(&mut app, commands);
+    assert_eq!(app.session.doc.feature(feature).unwrap().kind, before);
+    measure(&app);
+}
+
+/// The choice is a command path and tag, while the size and length remain ordinary tool
+/// parameters. Changing the choice discards values from the previous tool.
+#[test]
+fn amalgamate_builtin_choices_fill_path_and_tag_and_leave_file_tools_available() {
+    let mut form = crate::dialogs_amalgam::Place::default();
+    for (choice, path, tag) in [
+        (1, "builtin:press-in/nut", "Press-in nut"),
+        (2, "builtin:press-in/flush-nut", "Press-in flush nut"),
+        (3, "builtin:press-in/stud", "Press-in stud"),
+        (4, "builtin:press-in/blind-standoff", "Press-in blind standoff"),
+        (0, "", ""),
+    ] {
+        form.parameters.insert("OverallLength".into(), "12 mm".into());
+        form.choose_tool(choice);
+        assert_eq!(form.path, path);
+        assert_eq!(form.tag, tag);
+        assert!(form.parameters.is_empty());
+    }
+}
+
+/// A 2 mm sheet supplies exactly 2 mm, a changed 3 mm sheet supplies exactly 3 mm.
+/// Authoring 4 mm stops those updates; a file tool keeps its 1 mm default unchanged.
+#[test]
+fn amalgamate_sheet_thickness_follows_known_targets_until_the_author_types() {
+    let mut form = crate::dialogs_amalgam::Place::default();
+    form.choose_tool(1);
+    form.receive(
+        serde_json::from_value(json!({
+            "tags":[], "tag":"Press-in nut", "configurations":[],
+            "parameters":[{"name":"SheetThickness","value":"1 mm","limits":""}]
+        }))
+        .unwrap(),
+    );
+    form.fill_sheet_thickness(Some(2.0));
+    assert_eq!(form.parameters["SheetThickness"], "2 mm");
+    assert_eq!(form.overrides()["SheetThickness"], "2 mm");
+    form.fill_sheet_thickness(Some(3.0));
+    assert_eq!(form.parameters["SheetThickness"], "3 mm");
+    form.fill_sheet_thickness(None);
+    assert_eq!(form.parameters["SheetThickness"], "1 mm");
+    assert!(!form.overrides().contains_key("SheetThickness"));
+    form.fill_sheet_thickness(Some(2.0));
+    form.parameters.insert("SheetThickness".into(), "4 mm".into());
+    form.fill_sheet_thickness(Some(3.0));
+    assert_eq!(form.parameters["SheetThickness"], "4 mm");
+    assert_eq!(form.overrides()["SheetThickness"], "4 mm");
+    form.path = "other-tool.sc".into();
+    form.parameters.insert("SheetThickness".into(), "1 mm".into());
+    form.fill_sheet_thickness(Some(3.0));
+    assert_eq!(form.parameters["SheetThickness"], "1 mm");
+}

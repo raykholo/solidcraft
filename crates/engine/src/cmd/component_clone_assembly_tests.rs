@@ -668,6 +668,34 @@ fn an_edge_origin_is_copied_onto_the_copys_edges() {
     );
 }
 
+/// A tool placed by a saved origin inside an independently copied component follows the
+/// copied origin, not the original one; their identities remain distinct after renaming.
+#[test]
+fn a_copied_amalgamate_follows_the_copied_saved_origin() {
+    let (mut source, mut destination) = documents();
+    source.assembly.origins.truncate(1);
+    source.assembly.origins[0].id = 71;
+    destination.assembly.origins.clear();
+    let kind = serde_json::from_value(serde_json::json!({
+        "type": "amalgamate", "tool": {"source": {"path": "tool.sc"}, "tag": "Tool", "records": {"bodies": []}, "roles": []},
+        "seeds": [{"type": "saved_origin", "origin": 71}]
+    }))
+    .unwrap();
+    let placed = destination.add_feature(kind, Some("Tool placement")).unwrap();
+    clone_assembly(
+        &mut destination,
+        &source,
+        &BTreeMap::from([(1, 101), (2, 102)]),
+        &BTreeMap::from([(1, 11), (10, 110), (300, placed)]),
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let origin = destination.assembly.origins.last().unwrap().id;
+    assert_ne!(origin, 71);
+    let solidcraft_doc::FeatureKind::Amalgamate { seeds, .. } = &destination.feature(placed).unwrap().kind else { panic!("Amalgamate") };
+    assert_eq!(seeds, &[solidcraft_doc::amalgam::AmalgamSeed::SavedOrigin { origin }]);
+}
+
 /// Gear sizes and motion study expressions pasted into another design read the parameters that come
 /// with them, under the names they have there, not that design's parameters of the same names.
 #[test]

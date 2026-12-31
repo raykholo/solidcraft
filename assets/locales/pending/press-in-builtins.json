@@ -1,0 +1,66 @@
+{
+  "en": {
+    "amalgam.from_file": "From a file",
+    "amalgam.press_blind_standoff": "Press-in blind standoff",
+    "amalgam.press_flush_nut": "Press-in flush nut",
+    "amalgam.press_nut": "Press-in nut",
+    "amalgam.press_stud": "Press-in stud",
+    "amalgam.tool": "Tool"
+  },
+  "ar": {
+    "amalgam.from_file": "من ملف",
+    "amalgam.press_blind_standoff": "مباعد مغلق بالكبس",
+    "amalgam.press_flush_nut": "صامولة مستوية بالكبس",
+    "amalgam.press_nut": "صامولة بالكبس",
+    "amalgam.press_stud": "مسمار بالكبس",
+    "amalgam.tool": "الأداة"
+  },
+  "de": {
+    "amalgam.from_file": "Aus einer Datei",
+    "amalgam.press_blind_standoff": "Einpress-Blindabstandhalter",
+    "amalgam.press_flush_nut": "Bündige Einpressmutter",
+    "amalgam.press_nut": "Einpressmutter",
+    "amalgam.press_stud": "Einpressbolzen",
+    "amalgam.tool": "Werkzeug"
+  },
+  "he": {
+    "amalgam.from_file": "מקובץ",
+    "amalgam.press_blind_standoff": "מרווח עיוור בלחיצה",
+    "amalgam.press_flush_nut": "אום שטוח בלחיצה",
+    "amalgam.press_nut": "אום בלחיצה",
+    "amalgam.press_stud": "בורג בלחיצה",
+    "amalgam.tool": "כלי"
+  },
+  "ja": {
+    "amalgam.from_file": "ファイルから",
+    "amalgam.press_blind_standoff": "圧入ブラインドスタンドオフ",
+    "amalgam.press_flush_nut": "圧入フラッシュナット",
+    "amalgam.press_nut": "圧入ナット",
+    "amalgam.press_stud": "圧入スタッド",
+    "amalgam.tool": "ツール"
+  },
+  "ko": {
+    "amalgam.from_file": "파일에서",
+    "amalgam.press_blind_standoff": "압입 블라인드 스탠드오프",
+    "amalgam.press_flush_nut": "압입 플러시 너트",
+    "amalgam.press_nut": "압입 너트",
+    "amalgam.press_stud": "압입 스터드",
+    "amalgam.tool": "도구"
+  },
+  "vi": {
+    "amalgam.from_file": "Từ tệp",
+    "amalgam.press_blind_standoff": "Trụ đỡ kín ép vào",
+    "amalgam.press_flush_nut": "Đai ốc phẳng ép vào",
+    "amalgam.press_nut": "Đai ốc ép vào",
+    "amalgam.press_stud": "Chốt ren ép vào",
+    "amalgam.tool": "Công cụ"
+  },
+  "zh": {
+    "amalgam.from_file": "从文件",
+    "amalgam.press_blind_standoff": "压铆盲孔隔柱",
+    "amalgam.press_flush_nut": "压铆平头螺母",
+    "amalgam.press_nut": "压铆螺母",
+    "amalgam.press_stud": "压铆螺柱",
+    "amalgam.tool": "工具"
+  }
+}

@@ -266,7 +266,8 @@ pub(crate) type Stamp = Option<(std::time::SystemTime, u64)>;
 /// Run `component.links` once when disk link tracking is active (`on`, non-wasm, and the design
 /// has links).
 fn query_links(session: &mut solidcraft_engine::Session, on: bool) -> Option<Value> {
-    if cfg!(target_arch = "wasm32") || !on || session.doc.links.is_empty() {
+    let has_tools = session.doc.features.iter().any(|f| matches!(f.kind, solidcraft_engine::doc::FeatureKind::Amalgamate { .. }));
+    if cfg!(target_arch = "wasm32") || !on || (session.doc.links.is_empty() && !has_tools) {
         return None;
     }
     session.execute("component.links", &json!({})).ok()
@@ -281,6 +282,9 @@ fn stamps_from(session: &solidcraft_engine::Session, links: &Value) -> Vec<(u64,
         .flatten()
         .filter_map(|l| {
             let component = l["component"].as_u64()?;
+            if links["amalgams"].as_array().into_iter().flatten().any(|tool| tool["component"].as_u64() == Some(component)) {
+                return None;
+            }
             let found = l["found"].as_bool() == Some(true);
             let stamp = if found { session.last_link_stamps().get(&component).copied().flatten() } else { None };
             Some((component, stamp))
@@ -324,7 +328,8 @@ pub(crate) fn record(stamps: &mut Vec<(u64, Stamp)>, component: u64, stamp: Stam
 /// made) are taken as their files are now, except a file that changed since the design last read
 /// it (#9739): that one counts as not read yet, so [`update_changed`] reads it.
 pub(crate) fn note_unread(app: &mut SolveApp) {
-    if app.session.doc.links.keys().all(|c| app.docs.link_stamps.iter().any(|(k, _)| k == c)) {
+    if app.session.doc.links.keys().filter(|c| !app.session.doc.amalgam_new.contains_key(c)).all(|c| app.docs.link_stamps.iter().any(|(k, _)| k == c))
+    {
         return;
     }
     let Some(links) = query_links(&mut app.session, app.preferences.update_changed_links) else { return };
@@ -2303,6 +2308,56 @@ mod tests {
         let prompt = app.link_folders_prompt.first().cloned().expect("outside stale link asks once");
         assert_eq!(prompt.folders, std::slice::from_ref(&folder));
 
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn changed_tools_wait_for_explicit_update_links() {
+        let root = solidcraft_engine::io::vfs::temp_dir().join(format!("solidcraft-tool-links-{}", std::process::id()));
+        let tool_folder = root.join("tools");
+        let design_folder = root.join("designs");
+        std::fs::create_dir_all(&tool_folder).unwrap();
+        std::fs::create_dir_all(&design_folder).unwrap();
+        let source = tool_folder.join("tool.sc");
+        let mut tool = solidcraft_engine_app::session();
+        tool.execute("solid.box", &json!({"length": 2, "width": 2, "height": 2, "corner": [0, 0, -2], "name": "Cutter", "body_name": "Cutter"}))
+            .unwrap();
+        tool.execute("solid.amalgam_tag", &json!({"remove": "Cutter", "name": "Cut"})).unwrap();
+        tool.execute("file.save", &json!({"path": source, "overwrite": true})).unwrap();
+        let mut app = SolveApp::new(solidcraft_engine_app::session(), Default::default());
+        app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Plate"})).unwrap();
+        app.run("solid.box", json!({"length": 3, "width": 3, "height": 3, "corner": [30, 0, 0], "body_name": "Neighbour", "operation": "new"}))
+            .unwrap();
+        app.run("sketch.create", json!({"plane": {"origin": [0, 0, 10], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "Places"})).unwrap();
+        for (id, point) in [("a", [2, 2]), ("b", [6, 6])] {
+            app.run("sketch.point", json!({"point": point, "id": id})).unwrap();
+        }
+        app.run("sketch.finish", json!({})).unwrap();
+        for point in ["a", "b"] {
+            app.run(
+                "solid.amalgamate",
+                json!({"path": source, "tag": "Cut", "seeds": [{"sketch": "Places", "point": point}], "remove_from": ["Plate"]}),
+            )
+            .unwrap();
+        }
+        app.run("file.save", json!({"path": design_folder.join("target.sc"), "overwrite": true})).unwrap();
+        assert!(app.session.doc.links.is_empty(), "a Remove-only tool has no component link");
+        // Two 2*2*2 cuts from 10^3, plus the untouched 3^3 neighbour: 1011 mm³.
+        assert!((volume(&app) - 1011.0).abs() < 1e-6);
+        tool.execute("timeline.edit", &json!({"feature": "Cutter", "set": {"length": 3}})).unwrap();
+        tool.execute("file.save", &json!({"path": source})).unwrap();
+        app.preferences.linked_file_folders.push(tool_folder.to_string_lossy().into_owned());
+        update_changed(&mut app);
+        assert!(app.file_load.idle(), "a tool waits for explicit Update Links even in an allowed folder");
+        assert!(app.link_folders_prompt.is_empty());
+        assert!((volume(&app) - 1011.0).abs() < 1e-6);
+        crate::network_prompt::update_links(&mut app);
+        settle(&mut app);
+        // The two cuts are now 3*2*2: 1000 - 24 + 27 = 1003 mm³.
+        assert!((volume(&app) - 1003.0).abs() < 1e-6);
+        assert!(
+            app.session.execute("component.links", &json!({})).unwrap()["amalgams"].as_array().unwrap().iter().all(|row| row["outdated"] == false)
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

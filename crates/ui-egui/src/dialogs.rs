@@ -68,6 +68,8 @@ pub const MODIFIERS: &[ToolModifiers] = &[
     ToolModifiers { tool: "solid.emboss", scopes: SELECT_ONLY, bindings: &[], audit: Audit::VerifiedNoOp },
     ToolModifiers { tool: "solid.replace_face", scopes: SELECT_ONLY, bindings: &[], audit: Audit::VerifiedNoOp },
     ToolModifiers { tool: "solid.boundary_fill", scopes: SELECT_ONLY, bindings: &[], audit: Audit::VerifiedNoOp },
+    ToolModifiers { tool: "solid.amalgam_tag", scopes: SELECT_ONLY, bindings: &[], audit: Audit::VerifiedNoOp },
+    ToolModifiers { tool: "solid.amalgamate", scopes: SELECT_ONLY, bindings: &[], audit: Audit::VerifiedNoOp },
     ToolModifiers { tool: "solid.align", scopes: SELECT_ONLY, bindings: &[], audit: Audit::VerifiedNoOp },
     ToolModifiers { tool: "scan.align", scopes: SELECT_ONLY, bindings: &[], audit: Audit::VerifiedNoOp },
     ToolModifiers { tool: "solid.remove", scopes: SELECT_ONLY, bindings: &[], audit: Audit::VerifiedNoOp },
@@ -284,7 +286,7 @@ const INTERSECT_GEOMETRY: Accept = EDGES | FACES | selection::SKETCH_LINES | PLA
 const RIB_AXIS_PICKS: Accept = AXES | EDGES | selection::SKETCH_LINES;
 /// What Align's From and To pick: model geometry, planes and the origin, and sketch points and
 /// circles (a frame the bodies follow, #6257).
-const ALIGN_PICKS: Accept = FACES | EDGES | selection::VERTICES | PLANES | selection::ORIGIN | selection::POINTS | CURVES;
+pub(crate) const ALIGN_PICKS: Accept = FACES | EDGES | selection::VERTICES | PLANES | selection::ORIGIN | selection::POINTS | CURVES;
 const HOLE_TYPES: [&str; 3] = ["simple", "counterbore", "countersink"];
 const HOLE_LABELS: [&str; 3] = ["Simple", "Counterbore", "Countersink"];
 
@@ -817,6 +819,8 @@ crate::dialog_descriptor::dialog_descriptors! {
             ShaftSpline(Box<crate::dialogs_shaft_spline::Spline>),
             /// Insert Design: how the picked design comes in (`dialogs_insert_design`).
             InsertDesign(crate::dialogs_insert_design::InsertDesign),
+            AmalgamTag(crate::dialogs_amalgam::Tag),
+            Amalgamate(Box<crate::dialogs_amalgam::Place>),
             /// Plastic features (`dialogs_plastic`).
             Plastic(crate::dialogs_plastic::Pl),
             /// Frame members (`dialogs_frame`).
@@ -1545,7 +1549,7 @@ fn computes_on_ok(d: &Dialog) -> bool {
 /// were done; beside it, the window goes on and Cancel stops them.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn begin_applying(app: &SolveApp, d: &Dialog) -> Option<Applying> {
-    let wait = app.apply_off_thread?;
+    let wait = if matches!(d.kind, Kind::Amalgamate(_)) { app.apply_off_thread.unwrap_or(std::time::Duration::ZERO) } else { app.apply_off_thread? };
     if !computes_on_ok(d) && !matches!(d.kind, Kind::MeshReduce { .. } | Kind::MeshConvert { .. }) && d.editing.is_none() {
         return None;
     }
@@ -1656,9 +1660,16 @@ pub(crate) fn fits(a: Accept, s: &Sel) -> bool {
         Sel::ExternalSketchPoint { .. } => a & selection::EXTERNAL_POINTS != 0,
         // A point on another copy of a part: a joint's origin there.
         Sel::PlacedSketchPoint { .. } => a & selection::SNAP_POINTS != 0,
+<<<<<<< HEAD
         // An annotation plane's dimension, never a constraint of the open sketch.
         Sel::SketchConstraint { .. } => a & selection::DIMENSIONS != 0 && crate::model_gdt::plane_dimension(s).is_some(),
         Sel::Drawing { .. } | Sel::SketchMidpoint { .. } | Sel::Occurrence { .. } | Sel::JointOrigin { .. } => false,
+||||||| merged common ancestors
+        Sel::Drawing { .. } | Sel::SketchMidpoint { .. } | Sel::SketchConstraint { .. } | Sel::Occurrence { .. } | Sel::JointOrigin { .. } => false,
+=======
+        Sel::JointOrigin { .. } => a & selection::JOINT_ORIGINS != 0,
+        Sel::Drawing { .. } | Sel::SketchMidpoint { .. } | Sel::SketchConstraint { .. } | Sel::Occurrence { .. } => false,
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
     }
 }
 
@@ -1843,6 +1854,8 @@ impl Dialog {
                 let strokes = crate::brush_3d::selected_strokes(app)?;
                 return Some(Dialog::new(Kind::ScaleInk { strokes, factor: "2".into() }, vec![]));
             }
+            "solid.amalgam_tag" => crate::dialogs_amalgam::start(true),
+            "solid.amalgamate" => crate::dialogs_amalgam::start(false),
             "sketch.create" => Dialog::new(Kind::Sketch, vec![SelInput::new("Plane", PLANES | PLANAR_FACES, false)]),
             "solid.parting_draft" => {
                 let mut d = Dialog::new(
@@ -2905,9 +2918,15 @@ impl Dialog {
     /// Does this dialog make a feature that can be previewed live?
     pub fn previews(&self) -> bool {
         match &self.kind {
+<<<<<<< HEAD
             // The distance handle draws a plain offset directly. An attached plane needs
             // the evaluated origin and normal, just like the other construction methods.
             Kind::OffsetPlane { .. } => return self.attachment.is_some(),
+||||||| merged common ancestors
+=======
+            Kind::AmalgamTag(_) => return false,
+            Kind::Amalgamate(_) => return !cfg!(target_arch = "wasm32"),
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
             Kind::Assembly(k) => return k.previews(),
             Kind::Sheet(k) => return k.previews(),
             Kind::Surface(_) => return true,
@@ -3936,7 +3955,16 @@ impl Dialog {
         }
         self.awaiting_pick = false;
         self.pick_refused = None;
+<<<<<<< HEAD
         if section_box::by_plane(&self.kind) {
+||||||| merged common ancestors
+        if matches!(self.kind, Kind::Section { .. }) {
+=======
+        if !crate::dialogs_amalgam::admit(s, self, &sel) {
+            return;
+        }
+        if matches!(self.kind, Kind::Section { .. }) {
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
             section::pick(s, self, sel);
             return;
         }
@@ -4239,10 +4267,32 @@ impl Dialog {
     /// Box selection result: replace (or add to) the active input.
     pub fn take_box(&mut self, s: &Session, sels: Vec<Sel>, add: bool) {
         self.drag_undo.picked();
+<<<<<<< HEAD
         if section_box::by_plane(&self.kind)
             && let Kind::Section { placement, .. } = &self.kind
         {
             if placement.target != 0 || !section::takes_picks(s, self) {
+||||||| merged common ancestors
+        if let Kind::Section { placement, .. } = &self.kind {
+            if placement.target != 0 {
+=======
+        if matches!(self.kind, Kind::AmalgamTag(_) | Kind::Amalgamate(_)) {
+            let active = self.active;
+            if !add && let Some(input) = self.inputs.get_mut(active) {
+                input.items.clear();
+            }
+            for sel in sels {
+                self.active = active;
+                if self.inputs.get(active).is_some_and(|i| fits(i.accept, &sel) && !i.items.contains(&sel)) {
+                    self.pick(s, sel);
+                }
+            }
+            self.active = active;
+            return;
+        }
+        if let Kind::Section { placement, .. } = &self.kind {
+            if placement.target != 0 {
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
                 return;
             }
             let mut items = if add { self.items() } else { Vec::new() };
@@ -5995,6 +6045,8 @@ fn title(k: &Kind) -> &'static str {
         Kind::Gear(g) => crate::dialogs_gear::title(g),
         Kind::ShaftSpline(_) => crate::dialogs_shaft_spline::title(),
         Kind::InsertDesign(_) => crate::dialogs_insert_design::title(),
+        Kind::AmalgamTag(_) => "cmd.solid_amalgam_tag",
+        Kind::Amalgamate(_) => "cmd.solid_amalgamate",
         Kind::Plastic(k) => k.title(),
         Kind::Frame(_) => "FRAME MEMBER",
         Kind::EndCap(_) => "ui.end_cap_title",
@@ -9517,7 +9569,14 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     // OK is offered once the inputs make a feature.
     let has_ok = !matches!(d.kind, Kind::Measure { .. }) && (!matches!(d.kind, Kind::Sketch) || d.attachment.is_some());
     let valid = match &d.kind {
+<<<<<<< HEAD
         Kind::Sketch => d.attachment.is_some() && apply_commands(app, &d).is_ok(),
+||||||| merged common ancestors
+        Kind::Sketch => false,
+=======
+        Kind::Sketch => false,
+        Kind::AmalgamTag(_) | Kind::Amalgamate(_) => apply_commands(app, &d).is_ok() && app.preview.error.is_none(),
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
         // The last text is kept and the next is not placed yet: nothing to apply.
         Kind::Text(k) if k.waiting() => false,
         // Nothing picked is an answer too: OK adds no pill.
@@ -12536,6 +12595,7 @@ fn with_lengths_in_unit(app: &SolveApp, mut d: Dialog) -> Dialog {
 }
 
 fn commands_for_apply(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(String, Value)>, String> {
+<<<<<<< HEAD
     // A pattern's handle pulled a parameter: its new value goes first, and the pattern keeps the
     // parameter's name (#41262).
     if let Some((named, change)) = crate::canvas::pattern_handles::parameter_change(app, d) {
@@ -12555,6 +12615,12 @@ fn commands_for_apply(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(
 
 /// [`commands_for_apply`] for the dialog's own feature.
 fn commands_without_parameter(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(String, Value)>, String> {
+||||||| merged common ancestors
+=======
+    if matches!(d.kind, Kind::AmalgamTag(_) | Kind::Amalgamate(_)) {
+        return crate::dialogs_amalgam::commands(app, d);
+    }
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
     if let Some(matches) = &d.align_matches {
         return matches.commands(app, d, preview);
     }
@@ -14124,6 +14190,7 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
             ("face.delete", with_single_body(json!({"faces": face_points(0), "heal": heal}), sels(d, 0)))
         }
         Kind::Align { .. } => crate::dialogs_align::command(app, d)?,
+        Kind::AmalgamTag(_) | Kind::Amalgamate(_) => return crate::dialogs_amalgam::commands(app, d),
         Kind::ScanAlign(form) => crate::dialogs_scan_align::command(app, d, form)?,
         Kind::Remove => {
             need(0, "bodies")?;
@@ -16995,6 +17062,7 @@ fn for_feature_filled(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<
     let st = crate::open_meshing::session_world(s);
     let start = |cmd: &str| Dialog::for_command(app, cmd);
     let mut d = match &f.kind {
+        FeatureKind::AmalgamTag { .. } | FeatureKind::Amalgamate { .. } => crate::dialogs_amalgam::restore(&f)?,
         FeatureKind::Extrude { sketch, profiles, extent, operation, thin, .. } => {
             let mut d = start("solid.extrude")?;
             d.kind = Kind::Extrude {

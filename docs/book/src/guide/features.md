@@ -1231,6 +1231,7 @@ The optional `seat` uses the same frame picks as Align's `from_frame`: a sketch 
 a sketch circle's centre or a joint origin. Without it, the seat is the design origin.
 A body rename follows through to its tags; a missing body makes its tag report an error.
 Tags can be edited with the timeline commands and are checked again on rebuild.
+<<<<<<< HEAD
 
 ## Amalgamate
 
@@ -1266,3 +1267,142 @@ Use `timeline.edit {feature, set: {parameters: {Depth: "6 mm"}}}` to change the 
 This reads the tool again and refuses the edit if the file is missing or invalid. An empty
 map or `null` clears the overrides and uses the configuration row again. Other edits and
 ordinary rebuilds use the embedded tool records without rereading its source.
+||||||| merged common ancestors
+=======
+
+## Amalgamate
+
+`solid.amalgamate` reads a tagged `.sc` tool at `path` (optionally selecting a
+`configuration` row and named `tag`, otherwise the last active tag) and places it at
+`seeds`. The Amalgamate dialog also offers built-in press-in nuts, flush nuts, studs and
+blind standoffs. Both placement and `amalgam.inspect` accept `builtin:press-in/nut`,
+`builtin:press-in/flush-nut`, `builtin:press-in/stud` and `builtin:press-in/blind-standoff`
+in `path`; their source is the app, and only Update Links reads a changed built-in tool.
+See [Press-in hardware tool designs](press-in-tools.md).
+
+Pick sketch points, circle centres (including circular arcs), or joint origins.
+A saved joint origin takes its name or stable `id`; an inline origin between two faces
+is also allowed. Seeds may lie anywhere in the design. Direct face centres, ordinary
+edges, ellipse centres and bare clicked points are refused. Moving a seed moves its tool copy; a saved
+origin keeps that relationship when renamed or edited.
+
+Remove and Add always need targets: `remove_from` for Remove and `add_to` for Add.
+All Remove bodies are cut at every seed before any Add body is joined. An Add body that
+touches none of its targets comes in as a body of its own, as in a join. `turns` is
+0–3 quarter turns about the seed's z axis; `flip` turns each copy over. Face names
+follow the seed, never its order in the list.
+
+Rectangular, Circular and Path Pattern can copy an Amalgamate feature. Mirror can
+copy its Remove and Add roles. Each copy cuts and joins the source's targets. For
+each Amalgamate source, all copied Remove bodies run before any copied Add body;
+a later copy cannot cut an earlier copy's Add. The original is already in the design by
+then, so a copy's Remove that reaches the original's Add cuts it: where they overlap, add
+places to the Amalgamate instead. A Remove copy that misses its targets
+is skipped, as for other patterned cuts. An Add copy that touches none of its targets
+becomes a body of its own. When other source features are included, their timeline
+order is kept. Copy face names combine the source seed with the pattern's copy
+identity, so adding seeds or changing the count preserves surviving names.
+Built-in press-in copies get the same sheet thickness, edge, bend and other-hole
+clearance checks as placed tools. The pattern shows the warnings; copies
+left out are not checked. These checks do not change the geometry.
+
+The tool's exact bodies are embedded in the receiving design, which opens and
+rebuilds without the tool file. Editing that file leaves existing placements alone.
+New bodies come in as linked components: one definition per tool file, tag, configuration
+row and set of parameter values, with one occurrence per seed. Two Amalgamates using the
+same selection share that definition, so ten M3 nuts are one parts-list row of ten;
+a second size gets its own row. `new: false` leaves New bodies out (default: true).
+New is the only optional role, and a New-only tool needs no targets. Occurrences follow
+their seed identities through reordering, additions and moves, retaining their individual
+visibility and the shared definition's colour. Suppressing or deleting the feature
+removes its occurrences; undo restores them. The exact New bodies stay embedded even when saving with
+`linked_bodies: false`.
+
+Patterns place New bodies as further occurrences of the same linked component,
+one per seed at each retained copy. Four placements of a one-seed nut tool give
+one parts-list row of four; two seeds give eight. Skipping or removing a copy removes
+its occurrences, and undo restores them. Mirror refuses an Amalgamate that includes
+New bodies: a reflected part cannot be represented by a placement of the same
+component without a symmetry check. Use `new: false` to mirror only Remove and Add.
+
+`component.update_links` refreshes the whole tool: Remove, Add and New together, in
+every Amalgamate using the same file, tag, row and parameters, including its pattern
+and mirror copies, as one undo step. With
+no selection it also updates tools without New bodies and every ordinary link. Selecting
+a New component selects its whole tool; `amalgams: [feature id or name]` selects tools
+by their Amalgamate features, including tools without New components. Component and
+Amalgamate selections may be combined. A tool whose file, tag, row, seed or target is
+missing, or whose link would form a circle, keeps all its stored roles. A new role
+needing an unassigned target also keeps the whole old tool. The reply names failures
+and other links continue. `failed[].feature` identifies a failed tool; its `component`
+is 0 when it has no New component. Later features keep their seed-based face and edge
+references through size-only updates. Surviving occurrences keep their ids, names and
+visibility. A new component is named after the tool file, including the selected row's
+name where present, for example `nut (M3)`.
+
+`amalgam.inspect {feature?}` is read-only. With no feature it lists every Amalgamate;
+otherwise select one by id or name. Each entry gives its file, tag, configuration id and
+stored row name, parameters, seeds by stable name, Remove and Add targets, New choice,
+New component and seed occurrences. `outdated` compares the current file with the stored
+digest, as ordinary links do; it is null if no comparison is available. `state` and
+`reason` explain missing or unreadable files without failing inspection. `component.links`
+also includes these entries in `amalgams`, covering tools with no New component.
+
+To fill a placement form before placing a tool, use
+`amalgam.inspect {path, tag?, configuration?, parameters?}` instead. `path` and `feature`
+are mutually exclusive. This form uses the same reader as `solid.amalgamate`, including
+the same file, tag, configuration and parameter-rule refusals. It returns
+`{tags: [{name, remove, add, new}], tag, configurations: [{id, name}], parameters: [{name, value, limits}]}`.
+The tag entries list each role's body names; `tag` names the chosen tag. The configurations
+list contains the tool's saved rows. Parameter `value` and `limits` are text in each
+parameter's own tool units after the selected row and overrides. Limits name the applicable
+enabled range and allowed-values rules, separated by semicolons; `limits` is empty when
+the parameter has no applicable rule. Inspection does not place or change the tool.
+
+Relink Source, Set Link Parameters, Link Mode, Break Link and Replace with Link refuse
+these managed components: use Update Links for the whole tool or edit its Amalgamate
+feature's parameters. Colours and notes belong to the shared component definition;
+individual occurrence colours and notes are not supported.
+
+Through Remove cuts on sheets follow the flat pattern through unfolding and refolding.
+Add keeps its material on the body, with the same flat-pattern limitations as Join.
+
+### Tool sizes
+
+`parameters` on `solid.amalgamate` supplies tool-design parameter names and expressions
+(or numbers in the tool's design units). These override its selected configuration row
+and must satisfy the tool's own rules. Unknown names and values outside a rule's limits
+are refused. Each placement keeps its values and exact geometry independently.
+
+Use `timeline.edit {feature, set: {parameters: {Depth: "6 mm"}}}` to change the values.
+This reads the tool again and refuses the edit if the file is missing or invalid. An empty
+map or `null` clears the overrides and uses the configuration row again. Other edits and
+ordinary rebuilds use the embedded tool records without rereading its source.
+
+### Amalgam dialogs
+
+Open **Amalgam Tag** to prepare a tool. Pick its **Remove**, **Add** and **New**
+bodies in the three lists. Picking a body for another role moves it to that list.
+Remove bodies appear as ghosts while the dialog is open. Pick the **Seat** as in
+Align, or leave it empty for the design origin. Give the tag a **Name** and press
+**OK**, then save the tool design.
+
+Open **Amalgamate** in the receiving design. Choose the saved **Tool file**, then
+its **Tag** if it has several and its **Configuration**. Parameter fields show the
+tool's values and limits. Values left unchanged do not create parameter overrides.
+Pick **Places** in the view: sketch points, circle centres or saved joint origins
+in the browser. Clicking a face explains how to create a named point first.
+Click a listed place's remove control to take it out; the other copies keep their
+names. Select **Remove from** and **Add to** for each role the tool has. Both are
+required when shown. **New bodies** is optional. Choose **Quarter turns** and
+**Flip** before pressing **OK**. The reason below the fields explains any missing
+input while OK is disabled. File reading and the live preview run beside the window.
+
+Editing either feature from the timeline opens the same dialog with its saved
+values. Amalgamate's file, tag and configuration are read-only there because
+`timeline.edit` keeps the source selection. Changes to places, targets, turns or
+Flip preserve the saved tool geometry. Changing a tool parameter deliberately reads
+the tool again; ordinary rebuilds do not. Use **Update Links** to adopt changes made
+to the tool design. The dialog never substitutes another command to replace a
+read-only source selection.
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d

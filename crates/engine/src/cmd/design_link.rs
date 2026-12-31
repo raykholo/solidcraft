@@ -98,6 +98,9 @@ fn relative(base: &Path, target: &Path) -> Option<PathBuf> {
 
 /// How a link stores `file` for a design saved at `design` (`None`: not saved yet).
 pub(super) fn stored(design: Option<&str>, file: &Path) -> String {
+    if super::amalgam_builtin::is_builtin(&file.to_string_lossy()) {
+        return file.to_string_lossy().into_owned();
+    }
     let whole = absolute(file);
     let Some(base) = base_dir(design) else {
         return whole.to_string_lossy().into_owned();
@@ -191,6 +194,9 @@ fn win32_name(name: &str) -> bool {
 
 /// The file a stored link path names, for a design saved at `design`.
 pub fn resolve(design: Option<&str>, link: &str) -> PathBuf {
+    if super::amalgam_builtin::is_builtin(link) {
+        return PathBuf::from(link);
+    }
     let p = Path::new(link);
     match p.is_relative().then(|| base_dir(design)).flatten() {
         // Browser storage keys do not let the OS resolve `..` for us.
@@ -215,6 +221,9 @@ pub(super) fn inside_design_folder(design: Option<&str>, file: &Path) -> bool {
 /// One link's path, kept for a design saved at `from`, as a design saved at `to` keeps it: the
 /// one Save As rule every kind of link follows.
 pub(super) fn rebase(link: &str, from: Option<&str>, to: &str) -> String {
+    if super::amalgam_builtin::is_builtin(link) {
+        return link.to_string();
+    }
     stored(Some(to), &resolve(from, link))
 }
 
@@ -363,6 +372,7 @@ pub(crate) fn map_paths(design: &mut Cow<'_, Document>, map: impl Fn(&str) -> St
     }
 }
 
+<<<<<<< HEAD
 /// Frozen tool records rebuild without a file; only their source path is rebased on Save As.
 fn amalgam_paths_through(design: &mut Cow<'_, Document>, map: impl Fn(&str) -> String) {
     let changed: Vec<(usize, String)> = design
@@ -385,12 +395,56 @@ fn amalgam_paths_through(design: &mut Cow<'_, Document>, map: impl Fn(&str) -> S
     }
 }
 
+||||||| merged common ancestors
+=======
+/// Frozen tool records rebuild without a file; only their source path is rebased on Save As.
+fn amalgam_paths_through(design: &mut Cow<'_, Document>, map: impl Fn(&str) -> String) {
+    let changed: Vec<(usize, String)> = design
+        .features
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            let FeatureKind::Amalgamate { tool, .. } = &f.kind else { return None };
+            if super::amalgam_builtin::is_builtin(&tool.source.path) {
+                return None;
+            }
+            let next = map(&tool.source.path);
+            (next != tool.source.path).then_some((i, next))
+        })
+        .collect();
+    let definitions: Vec<_> = design
+        .amalgam_new
+        .iter()
+        .filter_map(|(id, link)| {
+            if super::amalgam_builtin::is_builtin(&link.tool.source.path) {
+                return None;
+            }
+            let next = map(&link.tool.source.path);
+            (next != link.tool.source.path).then_some((*id, next))
+        })
+        .collect();
+    if changed.is_empty() && definitions.is_empty() {
+        return;
+    }
+    for (id, path) in definitions {
+        if let Some(link) = design.to_mut().amalgam_new.get_mut(&id) {
+            link.tool.source.path = path;
+        }
+    }
+    for (i, path) in changed {
+        if let Some(FeatureKind::Amalgamate { tool, .. }) = design.to_mut().features.get_mut(i).map(|f| &mut f.kind) {
+            tool.source.path = path;
+        }
+    }
+}
+
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
 /// Each whole file a link path of `doc`, a design saved at `from`, names, once, in the order first
 /// named: its component links', then its drawings' sources'. The read-only side of [`map_paths`].
 #[cfg_attr(not(test), expect(dead_code, reason = "a design pack (#9857) lists the files it packs here"))]
 pub(crate) fn linked_files(doc: &Document, from: Option<&str>) -> Vec<PathBuf> {
     // A link to a design that came from the session names no file: it is not a file to pack.
-    let links = doc.links.values().map(|link| link.path.as_str()).filter(|path| !path.is_empty());
+    let links = doc.links.values().map(|link| link.path.as_str()).filter(|path| !path.is_empty() && !super::amalgam_builtin::is_builtin(path));
     let sources = doc.drawings.iter().flat_map(|d| d.sources.iter().filter_map(|source| source.path.as_deref()));
     let mut seen = BTreeSet::new();
     links.chain(sources).map(|path| absolute(&resolve(from, path))).filter(|file| seen.insert(file.clone())).collect()
@@ -403,8 +457,14 @@ type Mapped = (Option<BTreeMap<u64, DesignLink>>, Option<Vec<Arc<Drawing>>>);
 /// What `map` makes of `doc`'s link paths ([`map_paths`]): the one list of the kinds of link path.
 fn mapped(doc: &Document, map: &impl Fn(&str) -> String) -> Mapped {
     // A link to a design that came from the session names no file: it stays as it is.
-    let links: BTreeMap<u64, DesignLink> =
-        doc.links.iter().map(|(c, l)| (*c, DesignLink { path: if l.path.is_empty() { String::new() } else { map(&l.path) }, ..l.clone() })).collect();
+    let links: BTreeMap<u64, DesignLink> = doc
+        .links
+        .iter()
+        .map(|(c, l)| {
+            let path = if l.path.is_empty() || super::amalgam_builtin::is_builtin(&l.path) { l.path.clone() } else { map(&l.path) };
+            (*c, DesignLink { path, ..l.clone() })
+        })
+        .collect();
     let mut drawings = doc.drawings.clone();
     let sources = sources_through(&mut drawings, map);
     ((links != doc.links).then_some(links), sources.then_some(drawings))
@@ -513,6 +573,9 @@ type CachedPathsMap = std::collections::HashMap<PathBuf, CachedPathEntry>;
 pub(super) struct CycleWalkCache {
     locations: std::sync::Mutex<std::collections::HashMap<PathBuf, LinkLocation>>,
     paths: std::sync::Mutex<CachedPathsMap>,
+    // Tools can link other tools without a New component. Their graph includes feature
+    // sources as well as component links; ordinary component scans keep their small reader.
+    include_amalgams: bool,
     #[cfg(test)]
     disk_reads: std::sync::atomic::AtomicUsize,
 }
@@ -555,17 +618,25 @@ impl CycleWalkCache {
         #[cfg(test)]
         self.disk_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let before = *scan_left;
-        match solidcraft_io::read_design_link_paths_file(shown, root, scan_left) {
-            Ok(Some(children)) => {
+        let read = if self.include_amalgams {
+            read_tool_link_paths(shown, root, scan_left)
+        } else {
+            match solidcraft_io::read_design_link_paths_file(shown, root, scan_left) {
+                Ok(Some(paths)) => CachedLinkRead::Paths(Arc::new(paths)),
+                Ok(None) => CachedLinkRead::BudgetExceeded,
+                Err(_) => CachedLinkRead::Unreadable,
+            }
+        };
+        match read {
+            CachedLinkRead::Paths(children) => {
                 let charged = before.saturating_sub(*scan_left);
-                let children = Arc::new(children);
                 if let Ok(mut paths) = self.paths.lock() {
                     paths.insert(identity.to_path_buf(), CachedPathEntry::Paths { children: Arc::clone(&children), charged });
                 }
                 CachedLinkRead::Paths(children)
             }
-            Ok(None) => CachedLinkRead::BudgetExceeded,
-            Err(_) => {
+            CachedLinkRead::BudgetExceeded => CachedLinkRead::BudgetExceeded,
+            CachedLinkRead::Unreadable => {
                 let charged = before.saturating_sub(*scan_left);
                 if let Ok(mut paths) = self.paths.lock() {
                     paths.insert(identity.to_path_buf(), CachedPathEntry::Unreadable { charged });
@@ -579,6 +650,38 @@ impl CycleWalkCache {
     pub(super) fn disk_reads(&self) -> usize {
         self.disk_reads.load(std::sync::atomic::Ordering::Relaxed)
     }
+}
+
+/// Dependency paths of a tool, including Amalgamates that have no New component.
+fn tool_paths(doc: &Document) -> Vec<String> {
+    doc.links
+        .values()
+        .map(|link| link.path.clone())
+        .chain(doc.features.iter().filter_map(|f| {
+            let FeatureKind::Amalgamate { tool, .. } = &f.kind else { return None };
+            Some(tool.source.path.clone())
+        }))
+        .filter(|path| !path.is_empty() && !super::amalgam_builtin::is_builtin(path))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn read_tool_link_paths(shown: &str, root: Option<&str>, scan_left: &mut u64) -> CachedLinkRead {
+    let Ok(bytes) = read_linked_file(Path::new(shown), root, false) else { return CachedLinkRead::Unreadable };
+    let Some(left) = scan_left.checked_sub(bytes.len() as u64) else { return CachedLinkRead::BudgetExceeded };
+    *scan_left = left;
+    match solidcraft_io::read_design(&bytes) {
+        Ok(doc) => CachedLinkRead::Paths(Arc::new(tool_paths(&doc))),
+        Err(_) => CachedLinkRead::Unreadable,
+    }
+}
+
+/// The regular bounded cycle walk, with tool sources included at every depth. The caller
+/// already read the root tool, so its paths need no second file read here.
+pub(super) fn check_amalgam_cycles(root: Option<&str>, source: &Path, doc: &Document) -> crate::Result<bool> {
+    let cache = CycleWalkCache { include_amalgams: true, ..Default::default() };
+    check_component_cycles_cached(root, source, tool_paths(doc), &cache)
 }
 
 fn link_location(file: &Path, root: Option<&str>) -> LinkLocation {
@@ -704,6 +807,9 @@ fn walk_component_cycles_with_limits(
             let Some(path) = frame.children.get(next) else {
                 continue;
             };
+            if super::amalgam_builtin::is_builtin(path) {
+                continue;
+            }
             edges += 1;
             if edges > limits.max_edges || retained > limits.max_path_bytes {
                 complete = false;
@@ -853,6 +959,11 @@ fn refusal(shown: &str, design: Option<&str>) -> Option<LinkProblem> {
 /// or device path is judged from its text alone, with nothing asked of the disk or the network.
 pub(super) fn link_presence(file: &Path, design: Option<&str>) -> Option<LinkProblem> {
     let shown = file.display().to_string();
+    if super::amalgam_builtin::is_builtin(&shown) {
+        return super::amalgam_builtin::script(&shown)
+            .is_none()
+            .then(|| problem(LinkState::Unreadable, "this build has no such built-in tool; its saved snapshot is kept".into()));
+    }
     refusal(&shown, design).or_else(|| solidcraft_io::vfs::len(&shown).err().map(|e| io_problem(&shown, &e)))
 }
 
@@ -860,6 +971,9 @@ pub(super) fn link_presence(file: &Path, design: Option<&str>) -> Option<LinkPro
 /// VFS/filesystem metadata call, and zero calls when [`design_path_refusal`] refuses the path.
 pub(super) fn link_stat(file: &Path, design: Option<&str>) -> (Option<bool>, Option<LinkProblem>, Option<(std::time::SystemTime, u64)>) {
     let shown = file.display().to_string();
+    if super::amalgam_builtin::is_builtin(&shown) {
+        return (Some(true), link_presence(file, design), None);
+    }
     match solidcraft_io::vfs::design_path_stat(&shown, design) {
         None => (None, refusal(&shown, design), None),
         Some(Ok(stat)) => (Some(stat.is_file), None, stat.stamp),

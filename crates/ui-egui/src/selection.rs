@@ -132,6 +132,8 @@ pub const SNAP_POINTS: Accept = 65536;
 pub const OCCURRENCES: Accept = 131072;
 /// Sampled points of a visible point cloud (#8933).
 pub const CLOUD_POINTS: Accept = 262144;
+/// Named saved joint origins, offered by the Browser.
+pub const JOINT_ORIGINS: Accept = 2_097_152;
 /// The place on a sketch curve where it is clicked, picked as a point of no body (#37017).
 pub const CURVE_PLACES: Accept = 524288;
 /// Dimensions of annotation planes, picked by their value text in the view: a `SketchConstraint`
@@ -786,8 +788,13 @@ mod shared_geometry_baseline_tests {
             CURVE_PLACES,
             DIMENSIONS,
             CUT_FACES,
+<<<<<<< HEAD
             CUT_EDGES,
             CUT_VERTICES,
+||||||| merged common ancestors
+=======
+            JOINT_ORIGINS,
+>>>>>>> d4418080da3801456bf5677ae739a1e5ebd7d83d
         ];
         assert!(bits.iter().all(|b| b.count_ones() == 1));
         assert_eq!(bits.iter().fold(0, |all, b| all | b).count_ones() as usize, bits.len());

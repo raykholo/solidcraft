@@ -1101,3 +1101,107 @@ fn registration_intersects_finite_mode_constraints() {
     let disjoint = json!({"properties":{"mode":{"allOf":[{"const":"split"},{"const":"full"}]}}});
     assert!(check(disjoint).unwrap_err().contains("disjoint mode constraints"));
 }
+
+/// A geometry resolver owns the compound pick; a dictionary binds its actual string rows.
+/// Neither declaration accounts for an extra command input or an unrelated draft field.
+fn registered_compound_tool(extra_field: bool, pick_parameter: &str) -> Result<form::registration::Mode, String> {
+    use form::registration::{Input, Route, Visit};
+    use form::{Accessory, Field, GeometryPick, PickOutcome};
+
+    let pick = GeometryPick {
+        label: "Place",
+        prompt: "Pick a named place",
+        help: "",
+        active: true,
+        filled: false,
+        available: true,
+        clearable: false,
+        expanded: None,
+        chain: None,
+        listed: None,
+        colour: None,
+    };
+    let mut outcome = PickOutcome::default();
+    let mut expression = "4 mm".to_owned();
+    let dictionary = Field::section("parameters", "Parameters", false, vec![Field::text("depth", "Depth", &mut expression, "")]);
+    let mut visit =
+        Visit::new(id("tool")).batch(&[Field::accessory("place", Accessory::GeometryPick(&pick, &mut outcome))])?.dictionary(&dictionary)?;
+    let mut extra = false;
+    if extra_field {
+        visit = visit.batch(&[Field::toggle("unbound", "Unbound", &mut extra)])?;
+    }
+    visit.finish(
+        id("place"),
+        &[
+            Input { parameter: Some(pick_parameter), route: Route::PickValue { field: id("tool/place"), role: id("place") } },
+            Input { parameter: Some("parameters"), route: Route::Dictionary(id("tool/parameters")) },
+        ],
+        None,
+    )
+}
+
+#[test]
+fn compound_pick_and_dictionary_routes_leave_other_schema_inputs_and_fields_strict() {
+    use form::registration::{Registration, audit};
+
+    let schema = json!({"type":"object", "properties":{
+        "seed":{"anyOf":[{"type":"string"},{"type":"object","if":{"required":["faces"]},"then":{"required":["snap"]}}]},
+        "parameters":{"anyOf":[{"type":"object","additionalProperties":{}},{"type":"null"}]}
+    }});
+    let definition = || {
+        Ok(Registration::Interactive {
+            command: "test.compound",
+            boundary: id("tool"),
+            modes: vec![registered_compound_tool(false, "seed")?],
+            inventory: None,
+        })
+    };
+    let check = |schema: serde_json::Value| audit(["test.compound"], "", &[definition], |_| Some(schema.clone()), |_| true);
+    check(schema.clone()).unwrap();
+    let mut extra = schema.clone();
+    extra["properties"]["unbound"] = json!({"type":"boolean"});
+    assert!(check(extra).unwrap_err().contains("unbound"));
+    let mut wrong_dictionary = schema;
+    wrong_dictionary["properties"]["parameters"] = json!({"type":"string"});
+    assert!(check(wrong_dictionary).unwrap_err().contains("dictionary schema"));
+    assert!(registered_compound_tool(true, "seed").unwrap_err().contains("unclassified fields"));
+}
+
+#[test]
+fn string_dictionary_cannot_hide_spatial_or_duplicate_draft_fields() {
+    use form::registration::Visit;
+    use form::{Field, Quantity};
+
+    let mut expression = "4 mm".to_owned();
+    let spatial =
+        Field::section("parameters", "Parameters", true, vec![Field::expr("depth", "Depth", &mut expression, "").with_quantity(Quantity::Length)]);
+    assert!(Visit::new(id("tool")).dictionary(&spatial).is_err());
+    let (mut first, mut second) = (String::new(), String::new());
+    let duplicate = Field::section(
+        "parameters",
+        "Parameters",
+        true,
+        vec![Field::text("depth", "Depth", &mut first, ""), Field::text("depth", "Depth", &mut second, "")],
+    );
+    assert!(Visit::new(id("tool")).dictionary(&duplicate).is_err());
+}
+
+#[test]
+fn whole_value_picks_cannot_hide_a_finite_mode_discriminator() {
+    use form::registration::{Registration, audit};
+
+    let definition = || {
+        Ok(Registration::Interactive {
+            command: "test.mode",
+            boundary: id("tool"),
+            modes: vec![registered_compound_tool(false, "mode")?],
+            inventory: None,
+        })
+    };
+    let schema = json!({"type":"object", "properties":{
+        "mode":{"type":"string","enum":["place","other"]},
+        "parameters":{"type":"object","additionalProperties":{}}
+    }});
+    let error = audit(["test.mode"], "", &[definition], |_| Some(schema.clone()), |_| true).unwrap_err();
+    assert!(error.contains("mode discriminator"), "{error}");
+}
