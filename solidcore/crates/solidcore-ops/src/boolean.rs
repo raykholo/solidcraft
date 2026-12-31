@@ -1578,7 +1578,15 @@ fn finish_or_refute_empty(
                 Some(at) => Done::Refused(Error::PieceLost { at }),
                 None => match witnesses.refute_whole(k, Done::Body(Box::new(b), outward))? {
                     // an intersection that is no whole operand, but holds a vertex outside one
-                    Done::Body(b, outward) => match witnesses.excess(k, &b)? {
+                    Done::Body(b, outward) => match witnesses
+                        .excess(k, &b)
+                        .inspect(|r| {
+                            if let Some(at) = r {
+                                eprintln!("PROBE excess refuses {at:?}")
+                            }
+                        })
+                        .inspect_err(|e| eprintln!("PROBE excess err {e:?}"))?
+                    {
                         Some(at) => Done::Refused(Error::IntersectionOutsideOperand { at }),
                         None => Done::Body(b, outward),
                     },
@@ -1954,9 +1962,49 @@ impl Witnesses {
                 .collect();
             let located = locate_points_with_tolerances(k, &check.against, &points);
             for (&(at, reach), l) in points.iter().zip(located) {
-                if in_void(&l)
-                    && void_around(k, &check.against, at, reach)
-                    && off_boundary(k, &check.against, at, reach)?
+                if !in_void(&l) || !void_around(k, &check.against, at, reach) {
+                    continue;
+                }
+                // The boolean shares what it remembers of the faces it splits with the operand kept
+                // here, and a point on a ball was then placed outside it: a copy of its own is asked
+                // again, as in [`Witnesses::first_kept`].
+                let mut own = brep_copy(k, &check.against)?;
+                let again = locate_points_with_tolerances(k, &own, &[(at, reach)]);
+                let around = void_around(k, &own, at, reach);
+                let mut shared = check.against.clone_sharing_surface_caches();
+                let (fs, fo) = (shared.face_list().to_vec(), own.face_list().to_vec());
+                let id = BrepId::from_index(0);
+                let show = |r: KernelResult<
+                    Vec<Option<solidcore::query::api_queries::NearestFace>>,
+                >| match r {
+                    Ok(v) => format!(
+                        "{:?}",
+                        v.first()
+                            .and_then(Option::as_ref)
+                            .map(|n| (n.distance, n.material))
+                    ),
+                    Err(e) => format!("err {e:?}"),
+                };
+                let ds = show(nearest_face_distances(
+                    k,
+                    &mut shared,
+                    id,
+                    &fs,
+                    &[at.into()],
+                    0.0,
+                ));
+                let d_own = show(nearest_face_distances(
+                    k,
+                    &mut own,
+                    id,
+                    &fo,
+                    &[at.into()],
+                    0.0,
+                ));
+                eprintln!("PROBE excess {at:?} reach {reach:e} faces {} own void {} around {around} shared dist {ds} own dist {d_own}", fo.len(), again.iter().all(in_void));
+                if again.iter().all(in_void)
+                    && void_around(k, &own, at, reach)
+                    && off_boundary(k, &mut own, at, reach)?
                 {
                     return Ok(Some(at));
                 }
@@ -2119,11 +2167,10 @@ fn void_around(k: &Kernel, b: &Brep, at: [f64; 3], reach: f64) -> bool {
 ///
 /// # Errors
 /// A cancellation or a spent work budget.
-fn off_boundary(k: &mut Kernel, b: &Brep, at: [f64; 3], reach: f64) -> KernelResult<bool> {
-    let mut b = b.clone_sharing_surface_caches();
+fn off_boundary(k: &mut Kernel, b: &mut Brep, at: [f64; 3], reach: f64) -> KernelResult<bool> {
     let faces = b.face_list().to_vec();
     let id = BrepId::from_index(0);
-    match nearest_face_distances(k, &mut b, id, &faces, &[at.into()], 0.0) {
+    match nearest_face_distances(k, b, id, &faces, &[at.into()], 0.0) {
         Ok(near) => Ok(near
             .first()
             .and_then(Option::as_ref)
