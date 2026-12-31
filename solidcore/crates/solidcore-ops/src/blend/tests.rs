@@ -1366,3 +1366,84 @@ fn an_inconclusive_run_out_probe_leaves_the_session_its_turn_unless_stopped() {
         Err(Error::ChangedMeanwhile)
     ));
 }
+
+/// A cone of radius 10.38 to 6.955, 23.14 high, with the flat y = -5.8422 on it (solidcraft#42377); its two
+/// long edges, at +X and at -X, and the straight one between the flat and the foot, which meets both.
+fn flatted_shaft() -> (Body, [usize; 3]) {
+    let cone = crate::body::make_cone([0.0; 3], 10.38, 6.955, 23.14).unwrap();
+    let past = crate::make_box([-99.0, -99.0, -9.0], [198.0, 93.1578, 45.0]).unwrap();
+    let part = crate::boolean::boolean(cone, past, crate::BooleanOp::Subtract);
+    let part = part.unwrap().unwrap();
+    let edges = [
+        [6.402_675_6, -5.8422, 11.57],
+        [-6.402_675_6, -5.8422, 11.57],
+        [0.0, -5.8422, 0.0],
+    ]
+    .map(|at| crate::pick::edges(&part, &[at], 1e-4).unwrap().unwrap()[0]);
+    (part, edges)
+}
+
+/// [`edges_in_turn::or_in_turn`] of `edges` of `part`, by 1 along the round side and 1.57 along the flat, after a
+/// refusal; and how often one edge was chamfered for it, each by `times` those distances.
+fn in_turn_after_a_refusal(
+    part: &Body,
+    edges: &[usize],
+    times: f64,
+) -> (Result<Vec<usize>>, usize) {
+    let asked = edges_in_turn::Asked {
+        order: None,
+        edges,
+        along: Some(Along::Facing([0.0, 1.0, 0.0])),
+        sizes: &[[1.0, 1.57]],
+        contract: Contract::Closed,
+        judge: None,
+    };
+    let named = NamedEdge::all(part, None, edges);
+    let calls = std::cell::Cell::new(0);
+    let refused = Error::Unsupported("refused together");
+    let made = edges_in_turn::or_in_turn(part, asked, named.as_deref(), refused, |body, one| {
+        calls.set(calls.get() + 1);
+        let [distance, second] = one.size.map(|d| times * d);
+        chamfer_sides_impl(
+            body,
+            None,
+            &[one.edge],
+            Along::Facing(one.normal),
+            distance,
+            ChamferSecond::Distance(second),
+            Contract::Closed,
+            InTurn::No,
+        )
+        .map(|()| Vec::new())
+    });
+    (made, calls.get())
+}
+
+/// Edges that share a corner are not chamfered one after another, nor is one edge, nor one named twice: the
+/// refusal stands, and no chamfer is tried.
+#[test]
+fn edges_that_share_a_corner_are_not_chamfered_in_turn() {
+    let (part, [right, left, foot]) = flatted_shaft();
+    for edges in [
+        vec![right, foot],
+        vec![right, left, foot],
+        vec![right],
+        vec![right, right],
+    ] {
+        let (made, tried) = in_turn_after_a_refusal(&part, &edges, 1.0);
+        assert_eq!(made, Err(Error::Unsupported("refused together")));
+        assert_eq!(tried, 0, "{edges:?}");
+    }
+}
+
+/// Chamfers in turn that come out at other distances than asked are not taken: here 5 % less on both. The part
+/// is left as it was, and the first refusal stands.
+#[test]
+fn chamfers_in_turn_at_other_distances_are_not_taken() {
+    let (part, [right, left, _]) = flatted_shaft();
+    let before = part.volume(1e-10).unwrap();
+    let (made, tried) = in_turn_after_a_refusal(&part, &[right, left], 0.95);
+    assert_eq!(made, Err(Error::Unsupported("refused together")));
+    assert!(tried >= 2, "{tried}");
+    assert!((part.volume(1e-10).unwrap() - before).abs() < 1e-9);
+}

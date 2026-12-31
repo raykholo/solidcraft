@@ -51141,6 +51141,263 @@ fn a_two_distance_chamfer_beside_a_flat_on_a_cone_is_built_exchanged_on_the_othe
     check_refused_on_flatted_cones(1);
 }
 
+/// A cylinder about +Z of radius `radius`, `height` high, cut by the flat `y = -flat + lean z`, which keeps the
+/// side of the axis; a chamfer of one of the two long edges between them.
+struct NarrowFlat {
+    name: &'static str,
+    radius: f64,
+    height: f64,
+    flat: f64,
+    lean: f64,
+    /// The distances asked, along the round side and along the flat.
+    sizes: [f64; 2],
+    /// The volume before the chamfer, and what it takes off.
+    whole: f64,
+    taken: f64,
+}
+
+/// Flats 2 to 4 mm wide that lean by a few thousandths against a cylinder's axis. On the first, as it was
+/// reported (tangency-labs/solidcraft#42377), 14.91 mm3 came off for 0.9384 with nothing said. The last leans the
+/// other way: its flat looks down, not up.
+///
+/// The volumes are worked out by hand, by the integral of [`check_two_distance_chamfers_on_leaning_flats`]
+/// and [`FLATTED_CONES`]: at the angle `t` about the axis the cylinder's normal is `n = (cos t, sin t, 0)` and
+/// the flat's `m = (0, -1, lean) / s`, `s = sqrt(1 + lean^2)`. With `d = n.m` and `S = sqrt(1 - d^2)` the contact on
+/// the cylinder is `Q = (R cos t, R sin t, (dC S s - flat - R sin t) / -lean)`, the tangents cross at
+/// `M = Q + (m - d n) dC / S`, and the contact on the flat is `P = M - (n - d m) dF / S`. The slice at each height is
+/// bounded by the lines `PQ`, the flat and the cylinder, and is integrated over the height. 24 Gauss points
+/// along the height by 12 along the slice agree with 16 by 10 to 1e-11 mm3, and the same steps give the
+/// known volumes of both those tables. What was there before is `R^2 (pi - acos(q / R)) + q sqrt(R^2 - q^2)` over the
+/// height, `q = flat - lean z`.
+///
+/// One pair of offsets from the straight section at the edge would make, for the distances along the flat and
+/// along the cylinder: 2.40 and 2.52 for 0.593 and 0.97; 1.10 and 1.27 for 0.5 and 0.8; 1.22 and 1.29
+/// for 0.4 and 0.6; 1.09 and 1.00 for 0.7 and 0.55.
+const NARROW_FLATS: [NarrowFlat; 4] = [
+    NarrowFlat {
+        name: "reported, 3.5 wide",
+        radius: 5.73,
+        height: 8.64,
+        flat: 5.459,
+        lean: 0.003,
+        sizes: [0.97, 0.593],
+        whole: 885.336_757_6,
+        taken: 0.938_366_5,
+    },
+    NarrowFlat {
+        name: "3.9 wide",
+        radius: 8.0,
+        height: 12.0,
+        flat: 7.76,
+        lean: 0.002,
+        sizes: [0.8, 0.5],
+        whole: 2_404.683_088_5,
+        taken: 0.705_263_5,
+    },
+    NarrowFlat {
+        name: "2.4 wide",
+        radius: 4.2,
+        height: 6.5,
+        flat: 4.03,
+        lean: 0.004,
+        sizes: [0.6, 0.4],
+        whole: 358.260_331_9,
+        taken: 0.279_917_7,
+    },
+    NarrowFlat {
+        name: "leaning back, 3.9 wide",
+        radius: 6.4,
+        height: 10.0,
+        flat: 6.1,
+        lean: -0.005,
+        sizes: [0.55, 0.7],
+        whole: 1_279.954_707_3,
+        taken: 0.683_009_3,
+    },
+];
+
+impl NarrowFlat {
+    /// The part before its chamfers and its long edges at +X and at -X; `up` is -1 as given and 1 for its
+    /// mirror image in y.
+    fn part(&self, up: f64) -> (Body, [usize; 2]) {
+        use solidcore_ops::boolean::{boolean, BooleanOp};
+
+        all_fixes();
+        let s = (1.0 + self.lean * self.lean).sqrt();
+        let shaft = make_cylinder([0.0; 3], self.radius, self.height).unwrap();
+        // a wide disc on the flat, drawn out along its outward normal
+        let cutter = extrude(
+            &[Curve::Arc {
+                center: [0.0, up * self.flat, 0.0],
+                axis: [0.0, up / s, self.lean / s],
+                reference: [1.0, 0.0, 0.0],
+                radius: 10.0 * self.radius,
+                start: 0.6131,
+                end: 0.6131 + 2.0 * PI,
+            }],
+            [0.0, up / s, self.lean / s],
+            10.0 * self.radius,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap();
+        let part = boolean(shaft, cutter, BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        let q = self.flat - 0.5 * self.lean * self.height;
+        let x = (self.radius * self.radius - q * q).sqrt();
+        let edges = [x, -x].map(|x| nearest_edge(&part, [x, up * q, 0.5 * self.height]));
+        assert_ne!(edges[0], edges[1], "{}", self.name);
+        (part, edges)
+    }
+
+    /// `part` with `edges` chamfered in one command, where it is not `taken` less or is no sound body with a
+    /// face more for each.
+    fn wrong(&self, up: f64, side: Option<usize>) -> Option<String> {
+        let (part, edges) = self.part(up);
+        let before = volume(&part);
+        assert!((before - self.whole).abs() < 1e-6, "{}: {before}", self.name);
+        let edges = side.map_or_else(|| edges.to_vec(), |side| vec![edges[side]]);
+        let faces = part.counts().unwrap()[0];
+        let [round, flat] = self.sizes;
+        let made = chamfer_sides_facing(
+            &part,
+            &edges,
+            round,
+            ChamferSecond::Distance(flat),
+            [0.0, -up, 0.0],
+        );
+        let got = before - part.volume(1e-10).unwrap();
+        let want = self.taken * edges.len() as f64;
+        let sound = part.check(CheckLevel::All).unwrap().failures == 0
+            && part.counts().unwrap()[0] == faces + edges.len();
+        (made.is_err() || !sound || (got - want).abs() >= 1e-3).then(|| {
+            format!(
+                "{}, y {up}, edge {side:?}: {made:?}, sound {sound}, {got} off, not {want}",
+                self.name
+            )
+        })
+    }
+}
+
+/// Both edges of the reported part, and of its mirror image.
+#[test]
+fn a_chamfer_beside_a_narrow_leaning_flat_on_a_cylinder_has_its_distances() {
+    let part = &NARROW_FLATS[0];
+    let wrong: Vec<String> = [(-1.0, 0), (-1.0, 1), (1.0, 0), (1.0, 1)]
+        .into_iter()
+        .filter_map(|(up, side)| part.wrong(up, Some(side)))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The others, on either edge and as given or mirrored by turns.
+#[test]
+fn chamfers_beside_more_narrow_flats_on_cylinders_have_their_distances() {
+    let wrong: Vec<String> = NARROW_FLATS[1..]
+        .iter()
+        .enumerate()
+        .flat_map(|(i, part)| {
+            let up = if i.is_multiple_of(2) { -1.0 } else { 1.0 };
+            [part.wrong(up, Some(0)), part.wrong(-up, Some(1))]
+        })
+        .flatten()
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Both edges of the reported part in one command: twice what one takes off, and two faces more. The two
+/// contacts on the flat are 1.40 from its middle or more, so the chamfers are clear of each other.
+#[test]
+fn both_edges_of_a_narrow_flat_on_a_cylinder_are_chamfered_together() {
+    assert_eq!(NARROW_FLATS[0].wrong(-1.0, None), None);
+}
+
+/// The shaft whose two edges each took their chamfer and were refused together
+/// (tangency-labs/solidcraft#42377). By the integral at [`FLATTED_CONES`], one edge loses 14.4379342 mm3 with 1 along the
+/// round side and 1.57 along the flat, and 13.7464859 with the two exchanged, off the 4913.4552463 of the shaft.
+/// The report does not say which way round it was, so both are held.
+const BOTH_EDGES: FlattedCone = FlattedCone {
+    name: "both edges",
+    foot: 10.38,
+    top: 6.955,
+    height: 23.14,
+    flat: 0.84 * 6.955,
+    sizes: [1.0, 1.57],
+    left: [4_899.017_312_1, 4_899.708_760_5],
+};
+
+/// Both edges of [`BOTH_EDGES`] in one command, `exchanged` (1) or not (0), at `placed`
+/// ([`FlattedCone::part`]): the two losses add up, as the contacts on the flat are 2.277 from its middle or more
+/// even at the narrow end, and each edge gets one face.
+fn check_both_edges(exchanged: usize, placed: usize) {
+    let shaft = &BOTH_EDGES;
+    let whole = 4_913.455_246_3;
+    let [a, b] = shaft.sizes;
+    let sizes = [[a, b], [b, a]][exchanged];
+    let one = shaft.left[exchanged];
+    assert!((shaft.left_by_hand(sizes, 128, 64) - one).abs() < 1e-4);
+    let (part, edge, up) = shaft.part(1.0, placed);
+    // the same part again gives the other edge's place in the same list
+    let (_, other, _) = shaft.part(-1.0, placed);
+    assert_ne!(edge, other);
+    let faces = part.counts().unwrap()[0];
+    assert!((volume(&part) - whole).abs() < 1e-6 * whole);
+    chamfer_sides_facing(
+        &part,
+        &[edge, other],
+        sizes[0],
+        ChamferSecond::Distance(sizes[1]),
+        [0.0, -up, 0.0],
+    )
+    .unwrap_or_else(|e| panic!("{sizes:?}, place {placed}: {e:?}"));
+    assert_eq!(part.check(CheckLevel::All).unwrap().failures, 0);
+    assert_eq!(part.counts().unwrap()[0], faces + 2);
+    let (got, want) = (part.volume(1e-10).unwrap(), whole - 2.0 * (whole - one));
+    assert!(
+        (got - want).abs() < 2e-3,
+        "{sizes:?}, place {placed}: {got}, not {want}"
+    );
+}
+
+#[test]
+fn both_edges_of_a_flat_on_a_cone_are_chamfered_in_one_command() {
+    check_both_edges(0, 0);
+}
+
+#[test]
+fn both_edges_of_a_flat_on_a_cone_are_chamfered_with_the_distances_exchanged() {
+    check_both_edges(1, 0);
+}
+
+#[test]
+fn both_edges_of_the_mirrored_flat_on_a_cone_are_chamfered_in_one_command() {
+    check_both_edges(0, 1);
+}
+
+/// Two edges of a box that share a corner stay one chamfer with a mitre. With 1 along the top and 2 down, each
+/// takes a prism of section 1 off the length of 10. Over the unit square at the corner, `x` and `y` from
+/// the two sides, both reach down to `2 (1 - max(x, y))`, which is 2/3 in all: 10 + 10 - 2/3 off 1000.
+#[test]
+fn two_chamfers_that_share_a_corner_still_meet_in_a_mitre() {
+    all_fixes();
+    let part = make_box([0.0; 3], [10.0; 3]).unwrap();
+    let edges = [[5.0, 0.0, 10.0], [0.0, 5.0, 10.0]].map(|at| edge_at(&part, at));
+    chamfer_sides_facing(
+        &part,
+        &edges,
+        1.0,
+        ChamferSecond::Distance(2.0),
+        [0.0, 0.0, 1.0],
+    )
+    .unwrap();
+    assert_eq!(part.check(CheckLevel::All).unwrap().failures, 0);
+    assert_eq!(part.counts().unwrap()[0], 8);
+    let got = part.volume(1e-10).unwrap();
+    assert!((got - (980.0 + 2.0 / 3.0)).abs() < 1e-6, "{got}");
+}
+
 /// Equal distances built before and stay as they were: a longer shaft, its volume by the same integral.
 #[test]
 fn an_equal_chamfer_beside_a_flat_on_a_long_cone_stays_as_it_was() {
