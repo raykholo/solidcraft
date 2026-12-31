@@ -27411,11 +27411,11 @@ fn feature_tools_with_constructor(
                     if picked.len() < 9 {
                         for (i, r) in picked.iter().enumerate() {
                             for g in &r.outer.segs {
-                                eprintln!("PROBE  p{i} {:?} -> {:?} {}", g.start(), g.end(), matches!(g, Seg2::Line { .. }));
+                                eprintln!("PROBE  p{i} {:?} -> {:?} {}", g.start(), g.end(), matches!(g, cad_values::Seg2::Line { .. }));
                             }
                         }
                         for g in merged.iter().flat_map(|r| &r.outer.segs) {
-                            eprintln!("PROBE  m {:?} -> {:?} {}", g.start(), g.end(), matches!(g, Seg2::Line { .. }));
+                            eprintln!("PROBE  m {:?} -> {:?} {}", g.start(), g.end(), matches!(g, cad_values::Seg2::Line { .. }));
                         }
                     }
                     merged
