@@ -207,15 +207,14 @@ fn plan(
             _ => return Ok(None),
         }
     }
-    let firsts = match asked.along {
-        Some(along) => first_faces(k, b, order, &picked, along)?,
-        None => {
-            let mut either = Vec::new();
-            for &e in &picked {
-                either.extend(edge::faces(b, e, None)?.first().copied());
-            }
-            Some(either)
+    let firsts = if let Some(along) = asked.along {
+        first_faces(k, b, order, &picked, along)?
+    } else {
+        let mut either = Vec::new();
+        for &e in &picked {
+            either.extend(edge::faces(b, e, None)?.first().copied());
         }
+        Some(either)
     };
     let Some(firsts) = firsts.filter(|firsts| firsts.len() == picked.len()) else {
         return Ok(None);

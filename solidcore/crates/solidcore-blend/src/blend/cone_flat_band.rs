@@ -393,6 +393,18 @@ impl OwnLines {
         part * self.smaller
     }
 
+    /// Whether this chamfer reaches over the end of the line `[p, q]` of another one on the face the two
+    /// share: the flat, where `p` is, if `on_flat`, else the round one, where `q` is.
+    #[must_use]
+    pub fn reach_over(&self, &[p, q]: &[Point3; 2], on_flat: bool) -> bool {
+        let (own, inward) = if on_flat { (p, p - q) } else { (q, q - p) };
+        self.between
+            .iter()
+            .map(|&[p, q]| if on_flat { p } else { q })
+            .min_by(|a, b| a.distance(own).total_cmp(&b.distance(own)))
+            .is_some_and(|nearest| (nearest - own).dot(inward) <= 0.0)
+    }
+
     /// The line `at` of [`Self::between`], and the length that is `part` of how far the faces' tangents
     /// cross from it. A chamfer with both distances larger or smaller by a part of them is off its lines by
     /// that part of this, however flat the corner: on a narrow flat it is a small part of either distance.

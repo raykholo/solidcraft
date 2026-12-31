@@ -209,7 +209,7 @@ impl OwnMarks {
                 .filter(|(line, _)| {
                     !beside
                         .iter()
-                        .any(|(theirs, on_flat)| reached_over(line, theirs, *on_flat))
+                        .any(|(theirs, on_flat)| theirs.reach_over(line, *on_flat))
                 })
                 .map(|([p, q], near)| ([p, p + (q - p) * 0.5, q].map(|x| [x.x, x.y, x.z]), near))
                 .filter(|(line, _)| {
@@ -281,18 +281,6 @@ fn shares_a_face(b: &Brep, one: EdgeId, other: EdgeId) -> solidcore::Result<Opti
         }
     }
     Ok(shared)
-}
-
-/// Whether the chamfer of the lines `theirs` reaches over the end of `line` on the face the two share: the flat
-/// where `on_flat`, else the round one.
-fn reached_over(&[p, q]: &[Point3; 2], theirs: &OwnLines, on_flat: bool) -> bool {
-    let (own, inward) = if on_flat { (p, p - q) } else { (q, q - p) };
-    theirs
-        .between
-        .iter()
-        .map(|&[p, q]| if on_flat { p } else { q })
-        .min_by(|a, b| a.distance(own).total_cmp(&b.distance(own)))
-        .is_some_and(|nearest| (nearest - own).dot(inward) <= 0.0)
 }
 
 impl Watch {
