@@ -218,6 +218,14 @@ impl State {
     }
 }
 
+/// Hands the session the camera as the window draws it now, for `view.camera` and for a plugin that
+/// reads it on a copy of the session: a command can have moved the view since the last frame.
+pub(crate) fn note_camera(app: &mut SolveApp) -> solidcraft_viewport::Camera {
+    let camera = crate::control::drawn(app);
+    app.session.plugin_state.view_camera = Some(camera);
+    camera
+}
+
 pub(crate) fn observe(app: &mut SolveApp) {
     let token = app.session.design_token();
     if app.plugins.events.observed_uid != Some(app.session.uid) {
@@ -233,9 +241,7 @@ pub(crate) fn observe(app: &mut SolveApp) {
         app.plugins.events.observe(Some(token), app.now);
         app.plugins.events.observe_sketch(app.session.active_sketch, app.now);
     }
-    let mut camera = app.cam;
-    camera.fov = app.view_fov();
-    app.session.plugin_state.view_camera = Some(camera);
+    let camera = note_camera(app);
     if let Ok(view) = serde_json::to_value(camera) {
         app.plugins.events.observe_view(view, app.now);
     }
@@ -296,9 +302,7 @@ fn completed(app: &mut SolveApp, job: Job, mut state: AppState) {
     if job.uid != app.session.uid {
         return;
     }
-    let mut camera = app.cam;
-    camera.fov = app.view_fov();
-    if job.notification.view_changed && job.camera != camera {
+    if job.notification.view_changed && job.camera != crate::control::drawn(app) {
         observe(app);
         app.plugins.events.retry(job.notification, app.now);
         return;
@@ -487,8 +491,7 @@ fn tick_with_spawner(
             // packages without current approval. Other event subscriptions keep their data.
             let mut scratch = app.session.scratch();
             scratch.plugin_state.listener_open_plugins = Some(open_plugins(app));
-            let mut camera = app.cam;
-            camera.fov = app.view_fov();
+            let camera = crate::control::drawn(app);
             scratch.camera = Some(camera);
             let retry = notification.clone();
             if let Some(done) = spawn(scratch, notification) {

@@ -5158,13 +5158,17 @@ mod native {
         let folder = h.dir.join("sample");
         let listeners = json!([{"entry":"make","on":["view.changed"]}]);
         write_panel_plugin_running(&folder, "view.camera", json!(["commands@0.2", "ui@0.1", "view@0.1"]), listeners);
-        h.app.session.plugin_state.plugins_dir = Some(h.dir.clone());
+        h.use_plugins_dir(h.dir.clone());
         let inspected = h.app.run("plugin.inspect", json!({"path":folder.to_string_lossy()})).unwrap();
         // A listener runs by itself, so the user must have approved this exact package.
         h.app.preferences.plugin_grants.insert(
             "sample".into(),
             solidcraft_engine::plugin::Grants { package_hash: Some(inspected["approval"].as_str().unwrap().into()), ..Default::default() },
         );
+        // The folder is read beside the window, in its own time: the frame starts that, and the panel
+        // is there once it has ended.
+        h.frame();
+        crate::plugin_slots::wait_for_discovery(&mut h.app);
         // Frames are 1/60 s apart, so 90 are 1.5 s: longer than the first fit of the view and the
         // 0.1 s a listener waits for the view to rest.
         listener_answers(&mut h, 90);

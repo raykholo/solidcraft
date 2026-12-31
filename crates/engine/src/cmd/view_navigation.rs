@@ -2558,6 +2558,9 @@ fn render_inspector_visibility_is_validated_without_mutation() {
 }
 
 fn camera_query(s: &mut Session, p: &Value) -> Result<Value> {
+    if !p.is_object() {
+        return Err(bad("view.camera", "parameters must be an empty object"));
+    }
     let _: crate::schema::view_navigation::StatusItemsParams = serde_json::from_value(p.clone()).map_err(|e| bad("view.camera", e.to_string()))?;
     let camera = s.camera.or(s.plugin_state.view_camera).map(Ok).unwrap_or_else(|| crate::view::home_camera(s))?;
     let vector = |v: Vec3| [v.x, v.y, v.z];
