@@ -340,7 +340,7 @@ pub fn seed_motion(doc: &Document, st: &ModelState, seed: &AmalgamSeed, componen
         3 => 270.0_f64.to_radians(),
         _ => return Err(DocError::Invalid("quarter turns: give 0 to 3".into())),
     };
-    crate::AlignFrame::motion(&crate::IDENTITY, &local, !flip, angle, [true; 6])
+    AlignFrame::motion(&crate::IDENTITY, &local, !flip, angle, [true; 6])
 }
 
 /// The seeds of an edited Amalgamate, `seeds`, take the names the copies at the same places had
