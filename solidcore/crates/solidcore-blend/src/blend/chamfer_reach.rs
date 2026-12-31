@@ -154,6 +154,15 @@ impl ChamferReach {
         self.boxes.iter().any(|grown| grown.contains_point(p, tol))
     }
 
+    /// Whether nothing within `tol` of what this chamfer may change is changed by the `other` one: made one
+    /// after the other, on the same part, the two then come out alike in either order.
+    #[must_use]
+    pub fn apart(&self, other: &Self, tol: f64) -> bool {
+        self.boxes
+            .iter()
+            .all(|own| other.boxes.iter().all(|b| own.are_disjoint(b, tol)))
+    }
+
     /// The points of `b`, the part before its chamfer of `edges`, that the chamfer leaves where
     /// they are (module docs).
     ///
@@ -468,6 +477,26 @@ mod tests {
             );
         }
         assert!(beyond.iter().all(|w| w.still_named(&k, &b)));
+    }
+
+    /// The top front and the top back edge of that box are 10 apart. Chamfers of 1 and 0.5 reach 3 from each,
+    /// ones of 2 and 1.5 reach 7: the first two are clear of each other, the others are not, nor is one of
+    /// itself.
+    #[test]
+    fn chamfers_are_apart_where_their_reaches_do_not_meet() {
+        let mut k = Kernel::default();
+        let mut b = create_box(&mut k, Vec3::ZERO, 10.0, 10.0, 10.0).unwrap();
+        let edges = [0.0, 10.0].map(|y| edge_at(&k, &b, Vec3::new(5.0, y, 10.0)));
+        for (sizes, apart) in [([1.0, 0.5], true), ([2.0, 1.5], false)] {
+            let [front, back] = edges.map(|e| {
+                ChamferReach::of(&k, &mut b, &[e], &[ChamferSize::Distances(sizes)])
+                    .unwrap()
+                    .unwrap()
+            });
+            assert_eq!(front.apart(&back, 1e-6), apart, "{sizes:?}");
+            assert_eq!(back.apart(&front, 1e-6), apart, "{sizes:?}");
+            assert!(!front.apart(&front, 1e-6));
+        }
     }
 
     /// The box past the flat x = 3 from the edge's side at larger x: it starts at that flat, whichever

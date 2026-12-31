@@ -51141,11 +51141,12 @@ fn a_two_distance_chamfer_beside_a_flat_on_a_cone_is_built_exchanged_on_the_othe
     check_refused_on_flatted_cones(1);
 }
 
-/// A cylinder about +Z of radius `radius`, `height` high, cut by the flat `y = -flat + lean z`, which keeps the
-/// side of the axis; a chamfer of one of the two long edges between them.
+/// A cylinder or a cone about +Z, of radius `radius` at z = 0 and `top` at z = `height`, cut by the flat
+/// `y = -flat + lean z`, which keeps the side of the axis; a chamfer of one of the two long edges between them.
 struct NarrowFlat {
     name: &'static str,
     radius: f64,
+    top: f64,
     height: f64,
     flat: f64,
     lean: f64,
@@ -51177,6 +51178,7 @@ const NARROW_FLATS: [NarrowFlat; 4] = [
     NarrowFlat {
         name: "reported, 3.5 wide",
         radius: 5.73,
+        top: 5.73,
         height: 8.64,
         flat: 5.459,
         lean: 0.003,
@@ -51187,6 +51189,7 @@ const NARROW_FLATS: [NarrowFlat; 4] = [
     NarrowFlat {
         name: "3.9 wide",
         radius: 8.0,
+        top: 8.0,
         height: 12.0,
         flat: 7.76,
         lean: 0.002,
@@ -51197,6 +51200,7 @@ const NARROW_FLATS: [NarrowFlat; 4] = [
     NarrowFlat {
         name: "2.4 wide",
         radius: 4.2,
+        top: 4.2,
         height: 6.5,
         flat: 4.03,
         lean: 0.004,
@@ -51207,6 +51211,7 @@ const NARROW_FLATS: [NarrowFlat; 4] = [
     NarrowFlat {
         name: "leaning back, 3.9 wide",
         radius: 6.4,
+        top: 6.4,
         height: 10.0,
         flat: 6.1,
         lean: -0.005,
@@ -51224,7 +51229,12 @@ impl NarrowFlat {
 
         all_fixes();
         let s = (1.0 + self.lean * self.lean).sqrt();
-        let shaft = make_cylinder([0.0; 3], self.radius, self.height).unwrap();
+        let shaft = if self.top == self.radius {
+            make_cylinder([0.0; 3], self.radius, self.height)
+        } else {
+            make_cone([0.0; 3], self.radius, self.top, self.height)
+        }
+        .unwrap();
         // a wide disc on the flat, drawn out along its outward normal
         let cutter = extrude(
             &[Curve::Arc {
@@ -51246,14 +51256,16 @@ impl NarrowFlat {
             .unwrap()
             .unwrap();
         let q = self.flat - 0.5 * self.lean * self.height;
-        let x = (self.radius * self.radius - q * q).sqrt();
+        let half = 0.5 * (self.radius + self.top);
+        let x = (half * half - q * q).sqrt();
         let edges = [x, -x].map(|x| nearest_edge(&part, [x, up * q, 0.5 * self.height]));
         assert_ne!(edges[0], edges[1], "{}", self.name);
         (part, edges)
     }
 
-    /// `part` with `edges` chamfered in one command, where it is not `taken` less or is no sound body with a
-    /// face more for each.
+    /// The part with the edge at `side` (0: +X, 1: -X) or both chamfered in one command, where it is not `taken` less
+    /// for each, or is no sound body with a face more for each. A chamfer puts two long edges for one, and one at
+    /// each end of it: three edges more.
     fn wrong(&self, up: f64, side: Option<usize>) -> Option<String> {
         let (part, edges) = self.part(up);
         let before = part.volume(1e-10).unwrap();
@@ -51263,7 +51275,7 @@ impl NarrowFlat {
             self.name
         );
         let edges = side.map_or_else(|| edges.to_vec(), |side| vec![edges[side]]);
-        let faces = part.counts().unwrap()[0];
+        let [faces, lines, _] = part.counts().unwrap();
         let [round, flat] = self.sizes;
         let made = chamfer_sides_facing(
             &part,
@@ -51274,9 +51286,12 @@ impl NarrowFlat {
         );
         let got = before - part.volume(1e-10).unwrap();
         let want = self.taken * edges.len() as f64;
+        let [now_faces, now_lines, _] = part.counts().unwrap();
         let sound = part.check(CheckLevel::All).unwrap().failures == 0
-            && part.counts().unwrap()[0] == faces + edges.len();
-        (made.is_err() || !sound || (got - want).abs() >= 1e-3).then(|| {
+            && now_faces == faces + edges.len()
+            && now_lines == lines + 3 * edges.len();
+        let within = f64::max(1e-3, 1e-4 * want);
+        (made.is_err() || !sound || (got - want).abs() >= within).then(|| {
             format!(
                 "{}, y {up}, edge {side:?}: {made:?}, sound {sound}, {got} off, not {want}",
                 self.name
@@ -51335,6 +51350,155 @@ fn an_equal_chamfer_beside_a_narrow_leaning_flat_has_its_distance() {
     assert_eq!(body.check(CheckLevel::All).unwrap().failures, 0);
     let got = part.whole - body.volume(1e-10).unwrap();
     assert!((got - part.taken).abs() < 1e-3, "{got}");
+}
+
+/// Flats on cones where both edges in one command, or one of the two, came out too large with nothing said
+/// (tangency-labs/solidcraft#42377): 90.0129, 4.5954, 74.8314, 6.7476 and 23.1827 mm3 off for both, and on the
+/// second 2.2977 for the edge at -X. The distances are along the round side and along the flat.
+///
+/// The volumes are by the integral at [`NARROW_FLATS`] with the cone's normal of [`FLATTED_CONES`]. With
+/// `k = (top - radius) / height`, the contact `Q` at the angle `t` is at the height
+/// `(dC S s - flat - radius sin t) / (k sin t - lean)`, and `M` and `P` follow from it as there. 14 Gauss points along
+/// the height agree with 18 or more to 1e-10 mm3 (on the second, 16 with 32), and the same steps give the
+/// volumes of the first of [`NARROW_FLATS`] and of [`BOTH_EDGES`] to the last digit given there. Both edges take
+/// off twice what one does, by symmetry: at the top, where the flat is narrowest, the contacts on it are 1.39,
+/// 0.254, 2.09, 1.28 and 2.38 from its middle.
+const LEANING_ON_CONES: [NarrowFlat; 5] = [
+    NarrowFlat {
+        name: "cone, wide",
+        radius: 7.898_063_03,
+        top: 6.095_440_85,
+        height: 12.280_956_9,
+        flat: 4.117_056_92,
+        lean: 0.002_101_114_09,
+        sizes: [2.258_252_43, 3.603_215_22],
+        whole: 1_611.856_531_5,
+        taken: 44.898_902_2,
+    },
+    NarrowFlat {
+        name: "cone, narrow at the top",
+        radius: 4.177_669_5,
+        top: 2.423_551_47,
+        height: 7.920_407_41,
+        flat: 2.259_93,
+        lean: -0.001_629_258_32,
+        sizes: [0.831_109_936, 0.831_109_936],
+        whole: 246.631_082_0,
+        taken: 2.219_160_7,
+    },
+    NarrowFlat {
+        name: "cone, flat near the axis",
+        radius: 7.877_748_08,
+        top: 4.565_151_39,
+        height: 18.064_109,
+        flat: 1.986_277_8,
+        lean: -8.718_308_92e-5,
+        sizes: [1.734_475_01, 2.328_562_31],
+        whole: 1_562.937_645_8,
+        taken: 34.416_598_7,
+    },
+    NarrowFlat {
+        name: "cone, leaning back",
+        radius: 7.392_253_87,
+        top: 4.822_928_7,
+        height: 8.300_163_2,
+        flat: 4.344_361_77,
+        lean: -0.009_890_229_05,
+        sizes: [1.193_521_04, 0.755_846_409],
+        whole: 894.658_533_1,
+        taken: 2.971_388_6,
+    },
+    NarrowFlat {
+        name: "cone, short",
+        radius: 6.719_185_35,
+        top: 5.633_702_01,
+        height: 7.832_938_03,
+        flat: 3.418_367_38,
+        lean: 0.000_117_608_685,
+        sizes: [1.411_411_08, 2.286_129_94],
+        whole: 783.486_132_7,
+        taken: 11.397_131_4,
+    },
+];
+
+/// The `i`-th of [`LEANING_ON_CONES`]: the edge at +X, that at -X, and both in one command.
+fn check_leaning_on_cone(i: usize) {
+    let part = &LEANING_ON_CONES[i];
+    let wrong: Vec<String> = [Some(0), Some(1), None]
+        .into_iter()
+        .filter_map(|side| part.wrong(-1.0, side))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn chamfers_by_a_wide_flat_on_a_cone_have_their_distances_alone_and_together() {
+    check_leaning_on_cone(0);
+}
+
+/// Also as one distance, both edges at once.
+#[test]
+fn chamfers_by_a_flat_narrow_at_the_top_have_their_distances_alone_and_together() {
+    check_leaning_on_cone(1);
+    let part = &LEANING_ON_CONES[1];
+    let (body, edges) = part.part(-1.0);
+    let [size, _] = part.sizes;
+    blend(&body, Blend::Chamfer, &edges, &[size], &[], Corners::Filled).unwrap();
+    assert_eq!(body.check(CheckLevel::All).unwrap().failures, 0);
+    let got = part.whole - body.volume(1e-10).unwrap();
+    assert!((got - 2.0 * part.taken).abs() < 1e-3, "{got}");
+}
+
+#[test]
+fn chamfers_by_a_flat_near_the_axis_of_a_cone_have_their_distances_alone_and_together() {
+    check_leaning_on_cone(2);
+}
+
+#[test]
+fn chamfers_by_a_flat_leaning_back_on_a_cone_have_their_distances_alone_and_together() {
+    check_leaning_on_cone(3);
+}
+
+#[test]
+fn chamfers_by_a_flat_on_a_short_cone_have_their_distances_alone_and_together() {
+    check_leaning_on_cone(4);
+}
+
+/// Both edges of the flat of the fourth of [`LEANING_ON_CONES`] together with an edge far from them: one of a post
+/// 2 by 2 on the shaft's top, at z = 60. The first distance is along the post's side at +Y, so the section there is
+/// half of 1.19352104 by 0.755846409, and 2 mm of it are 0.9021186 mm3. One pass took 13.5 % too much off by the flat;
+/// the edge on the post, whose chamfer is no matter of the flat, is no reason to let that pass.
+#[test]
+fn both_edges_of_a_flat_on_a_cone_and_one_far_off_have_their_distances_in_one_command() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    let shaft = &LEANING_ON_CONES[3];
+    let (body, _) = shaft.part(-1.0);
+    let post = make_box([-1.0, -1.0, 7.0], [2.0, 2.0, 53.0]).unwrap();
+    let part = boolean(body, post, BooleanOp::Union).unwrap().unwrap();
+    let edges = [
+        [4.250_985_4, -4.385_407, 4.150_081_6],
+        [-4.250_985_4, -4.385_407, 4.150_081_6],
+        [0.0, 1.0, 60.0],
+    ]
+    .map(|at| nearest_edge(&part, at));
+    let before = part.volume(1e-10).unwrap();
+    let [faces, lines, _] = part.counts().unwrap();
+    let [round, flat] = shaft.sizes;
+    chamfer_sides_facing(
+        &part,
+        &edges,
+        round,
+        ChamferSecond::Distance(flat),
+        [0.0, 1.0, 0.0],
+    )
+    .unwrap();
+    assert_eq!(part.check(CheckLevel::All).unwrap().failures, 0);
+    let [now_faces, now_lines, _] = part.counts().unwrap();
+    assert_eq!([now_faces, now_lines], [faces + 3, lines + 9]);
+    let got = before - part.volume(1e-10).unwrap();
+    let want = 2.0 * shaft.taken + 0.902_118_6;
+    assert!((got - want).abs() < 1e-3, "{got}, not {want}");
 }
 
 /// The shaft whose two edges each took their chamfer and were refused together

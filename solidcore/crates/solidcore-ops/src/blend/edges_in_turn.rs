@@ -1,17 +1,20 @@
 //! Not upstream (tangency-labs/solidcraft#42377): the chamfers of several separate edges, each made on what
-//! the ones before it left, where all of them in one pass are refused.
+//! the ones before it left, where all of them in one pass are refused, or come out off their own lines
+//! ([`super::other_side::on_its_lines_first`]).
 //!
 //! The two edges of a flat on a tapered shaft have the same two faces, so in one pass each trace can end on
 //! the other edge, and the ways that keep them apart ([`super::other_side`]) are for one edge only. One after
 //! the other each is a chamfer of one edge. Edges with no corner in common, whose chamfers do not reach
 //! each other, give the same part in any order, and that is all this is asked of. It is tried last, so
-//! nothing that builds in one pass comes out differently.
+//! nothing that builds in one pass with the distances asked comes out differently.
 //!
 //! What comes out is taken only where each edge's chamfer lies along its own lines
 //! ([`own_lines`]), as for one edge: chamfers that reach each other do not, nor does one whose size was let
-//! go. So edges whose lines are not known (any but those between a flat and the outside of a cone or a
-//! cylinder) are left refused.
+//! go. An edge whose lines are not known (any but one between a flat and the outside of a cone or a
+//! cylinder) is taken along with such ones only where its chamfer's reach ([`ChamferReach`]) is clear of every
+//! other's: it is then the chamfer that edge has alone. Edges none of whose lines are known are left refused.
 
+use solidcore::blend::chamfer_reach::ChamferReach;
 use solidcore::blend::chamfer_side::faces_along;
 use solidcore::blend::cone_flat_band::{own_lines, OwnLines};
 use solidcore::geom::attribute::{ids, Attribute, AttributeHandle, Behavior};
@@ -68,7 +71,8 @@ struct Planned {
     /// The outward normal at the middle of the face the first distance is along.
     normal: [f64; 3],
     size: [f64; 2],
-    lines: OwnLines,
+    /// Its chamfer's own lines, where they are known.
+    lines: Option<OwnLines>,
     near: f64,
 }
 
@@ -159,8 +163,8 @@ fn in_turn(
     if solids_and_shells(&out)? != solids_and_shells(&snapshot)? {
         return Ok(None);
     }
-    for one in &planned {
-        if !lies_along(&one.lines, &snapshot, &out, NEAR_ITS_LINES)? {
+    for lines in planned.iter().filter_map(|one| one.lines.as_ref()) {
+        if !lies_along(lines, &snapshot, &out, NEAR_ITS_LINES)? {
             return Ok(None);
         }
     }
@@ -186,7 +190,8 @@ fn in_turn(
 }
 
 /// Each of the edges `asked` on `b`, and what the result must be. `None` where one is named twice or not
-/// there, two meet at a corner, a distance is no size, or the lines of one are not known.
+/// there, two meet at a corner, a distance is no size, or the lines of one are not known and its chamfer is not
+/// clear of the others ([`clear_of_each_other`]).
 ///
 /// # Errors
 /// The kernel's errors from the reads.
@@ -228,9 +233,7 @@ fn plan(
         if !size.iter().all(|&d| size_ok(d)) || meets_another(b, e, &picked)? {
             return Ok(None);
         }
-        let Some(lines) = own_lines(k, b, e, first, ChamferSize::Distances(size))? else {
-            return Ok(None);
-        };
+        let lines = own_lines(k, b, e, first, ChamferSize::Distances(size))?;
         let Some(normal) = normal_of(k, b, e, first)? else {
             return Ok(None);
         };
@@ -249,8 +252,47 @@ fn plan(
             near,
         });
     }
+    if !clear_of_each_other(k, b, &picked, &planned)? {
+        return Ok(None);
+    }
     let expect = blend_expect(k, b, asked.contract)?.judged_by(asked.judge);
     Ok(Some((planned, expect)))
+}
+
+/// Whether each chamfer `planned`, of the edge at its place in `picked`, is held to something: to its own lines
+/// where they are known, and else to its reach, which is then clear of every other's. False where the lines of
+/// none are known.
+///
+/// # Errors
+/// The kernel's errors from the reads.
+fn clear_of_each_other(
+    k: &Kernel,
+    b: &mut Brep,
+    picked: &[EdgeId],
+    planned: &[Planned],
+) -> solidcore::Result<bool> {
+    if planned.iter().all(|one| one.lines.is_some()) {
+        return Ok(true);
+    }
+    if planned.iter().all(|one| one.lines.is_none()) {
+        return Ok(false);
+    }
+    let mut reaches = Vec::new();
+    for (&e, one) in picked.iter().zip(planned) {
+        let size = ChamferSize::Distances(one.size);
+        let Some(reach) = ChamferReach::of(k, b, &[e], &[size])? else {
+            return Ok(false);
+        };
+        reaches.push((reach, one.lines.is_some()));
+    }
+    let tol = b.tolerance();
+    Ok(reaches.iter().enumerate().all(|(i, (reach, known))| {
+        *known
+            || reaches
+                .iter()
+                .enumerate()
+                .all(|(j, (other, _))| i == j || reach.apart(other, tol))
+    }))
 }
 
 /// The outward unit normal of the face `first` of `e` at the middle of `e`; `None` where it is none of its

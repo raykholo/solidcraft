@@ -1,0 +1,1 @@
+offset: chamfers beside a flat on a tapered shaft that came out a little too large, above all both edges of the flat in one command, have the distances asked, also where edges far from them are chamfered with them (#42377)

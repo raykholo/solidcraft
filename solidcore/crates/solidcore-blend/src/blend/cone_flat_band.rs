@@ -77,6 +77,13 @@ const STEPS: [usize; 3] = [64, 128, 256];
 /// are told apart by.
 const OFF_THE_LINES: f64 = 0.1;
 
+/// The least room a chamfer's own lines are given ([`OwnLines::marks_with_room`]), in tolerances of its edge:
+/// twice the four that a chamfer's contacts are traced to.
+const TRACED_TO: f64 = 8.0;
+
+/// Into how many steps the lines of [`OwnLines::spread_with_room`] cut the edge, as a power of two.
+const SPREAD: usize = 3;
+
 /// In how many steps the tool is gone along for the lines a chamfer made another way is held to
 /// ([`OwnLines::between`]).
 const LINES: usize = 48;
@@ -374,6 +381,8 @@ pub struct OwnLines {
     depths: Vec<f64>,
     /// The smaller of the two distances asked.
     smaller: f64,
+    /// The least room given: what a trace along this edge may be off by.
+    least: f64,
 }
 
 impl OwnLines {
@@ -384,6 +393,36 @@ impl OwnLines {
         self.between
             .iter()
             .flat_map(|&[p, q]| [p, p + (q - p) * 0.5, q])
+            .collect()
+    }
+
+    /// The three points of the line `at` of [`Self::between`] ([`Self::marks`]), and how far from them a chamfer
+    /// may be whose distances are both held to `part` of themselves: that part of how deep the line lies under
+    /// the corner, but never less than what a trace may be off by.
+    fn line_with_room(&self, at: usize, part: f64) -> Option<([Point3; 3], f64)> {
+        let ([p, q], room) = self.line_and_part_of_its_depth(at, part)?;
+        Some(([p, p + (q - p) * 0.5, q], room.max(self.least)))
+    }
+
+    /// [`Self::marks`], each with how far from it a chamfer may be that holds both distances to `part` of
+    /// themselves.
+    #[must_use]
+    pub fn marks_with_room(&self, part: f64) -> Vec<(Point3, f64)> {
+        (0..self.between.len())
+            .filter_map(|at| self.line_with_room(at, part))
+            .flat_map(|(line, room)| line.map(|x| (x, room)))
+            .collect()
+    }
+
+    /// The same for nine of the lines, evenly spread from the first to the last, each by its three points: enough
+    /// to tell a chamfer whose distances drift along the edge, at a fifth of the points.
+    #[must_use]
+    pub fn spread_with_room(&self, part: f64) -> Vec<([Point3; 3], f64)> {
+        let last = self.between.len().saturating_sub(1);
+        let mut at: Vec<usize> = (0..=1 << SPREAD).map(|i| (i * last) >> SPREAD).collect();
+        at.dedup();
+        at.into_iter()
+            .filter_map(|at| self.line_with_room(at, part))
             .collect()
     }
 
@@ -626,6 +665,7 @@ pub fn own_lines(
         between,
         depths,
         smaller: one.min(two),
+        least: TRACED_TO * edge::tolerance(b, e)?,
     }))
 }
 
@@ -785,6 +825,30 @@ mod tests {
             along: Vec3::Z,
         };
         assert!((here.depth() - 2.4).abs() < 1e-12);
+    }
+
+    /// Eleven lines, each 0.01 deeper than the one before from 0.1 on: nine of them are looked at, the first and the
+    /// last among them, each with a hundredth of its depth, or the least there is where that is more. All of them
+    /// give three points each.
+    #[test]
+    fn the_lines_looked_at_go_from_end_to_end_with_room_by_their_depth() {
+        let at = |i: usize| Vec3::new(0.0, 0.0, i as f64);
+        let lines = OwnLines {
+            tool: Vec::new(),
+            between: (0..11).map(|i| [at(i), at(i) + Vec3::X * 2.0]).collect(),
+            depths: (0..11).map(|i| 0.1 + 0.01 * f64::from(i)).collect(),
+            smaller: 1.0,
+            least: 0.0015,
+        };
+        let some = lines.spread_with_room(0.01);
+        let heights: Vec<f64> = some.iter().map(|([p, ..], _)| p.z).collect();
+        assert_eq!(heights, [0.0, 1.0, 2.0, 3.0, 5.0, 6.0, 7.0, 8.0, 10.0]);
+        for ([p, middle, q], room) in some {
+            assert_eq!([p.x, middle.x, q.x], [0.0, 1.0, 2.0]);
+            let want = f64::max(0.0015, 0.001 + 0.0001 * p.z);
+            assert!((room - want).abs() < 1e-15);
+        }
+        assert_eq!(lines.marks_with_room(0.01).len(), 33);
     }
 
     /// On a cone too, a section is found by the height of its contact.

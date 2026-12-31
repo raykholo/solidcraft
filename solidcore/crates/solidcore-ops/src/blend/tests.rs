@@ -1383,6 +1383,48 @@ fn flatted_shaft() -> (Body, [usize; 3]) {
     (part, edges)
 }
 
+/// A chamfer that is on its own lines at the first is the one made without looking closely, to the last bit: the
+/// first of `FLATTED_CONES` in `tests/blend.rs` by 0.85 times its distances, which built before. Nothing is passed
+/// over for it.
+#[test]
+fn a_chamfer_on_its_lines_is_the_one_made_before_bit_for_bit() {
+    let chamfered = |held: Option<other_side::HeldTo>| {
+        let cone = crate::body::make_cone([0.0; 3], 8.29, 5.223, 20.61).unwrap();
+        let past = crate::make_box([-99.0, -99.0, -9.0], [198.0, 94.717_386, 45.0]).unwrap();
+        let part = crate::boolean::boolean(cone, past, crate::BooleanOp::Subtract);
+        let part = part.unwrap().unwrap();
+        // the middle radius is 6.7565, so the edge is sqrt(6.7565^2 - 4.282614^2) out there
+        let at = [5.225_850, -4.282_614, 10.305];
+        let edge = crate::pick::edges(&part, &[at], 1e-4).unwrap().unwrap()[0];
+        let run = || {
+            chamfer_sides_impl(
+                &part,
+                None,
+                &[edge],
+                Along::Facing([0.0, 1.0, 0.0]),
+                0.918,
+                ChamferSecond::Distance(0.8415),
+                Contract::Closed,
+                InTurn::No,
+            )
+        };
+        match held {
+            Some(to) => other_side::holding(to, run),
+            None => run(),
+        }
+        .unwrap();
+        part
+    };
+    let passed_over = other_side::off_lines();
+    let now = chamfered(None);
+    assert_eq!(other_side::off_lines(), passed_over);
+    let before = chamfered(Some(other_side::HeldTo::Roughly));
+    assert_eq!(now.counts().unwrap(), before.counts().unwrap());
+    assert_eq!(corners_of(&now).unwrap(), corners_of(&before).unwrap());
+    let bits = |b: &Body| b.volume(1e-10).unwrap().to_bits();
+    assert_eq!(bits(&now), bits(&before));
+}
+
 /// [`edges_in_turn::or_in_turn`] of `edges` of `part`, by 1 along the round side and 1.57 along the flat, after a
 /// refusal; and how often one edge was chamfered for it, each by `times` those distances.
 fn in_turn_after_a_refusal(
@@ -1434,6 +1476,47 @@ fn edges_that_share_a_corner_are_not_chamfered_in_turn() {
         assert_eq!(made, Err(Error::Unsupported("refused together")));
         assert_eq!(tried, 0, "{edges:?}");
     }
+}
+
+/// Two edges of a box, far from each other, have no lines that are known: nothing would tell whether they came out
+/// as asked, so the refusal stands and no chamfer is tried.
+#[test]
+fn edges_none_of_whose_lines_are_known_are_not_chamfered_in_turn() {
+    let part = crate::make_box([0.0; 3], [30.0; 3]).unwrap();
+    let edges = [[15.0, 0.0, 30.0], [15.0, 30.0, 0.0]]
+        .map(|at| crate::pick::edges(&part, &[at], 1e-4).unwrap().unwrap()[0]);
+    let (made, tried) = in_turn_after_a_refusal(&part, &edges, 1.0);
+    assert_eq!(made, Err(Error::Unsupported("refused together")));
+    assert_eq!(tried, 0);
+}
+
+/// Both edges of the flat and one of a post on the shaft's top, 2 by 2 and up to z = 90: far over what the
+/// chamfers by the flat reach, it is made in turn with them, by 1 down the post's side at +Y and 1.57 along its top,
+/// so 1.57 mm3 off its 2 mm of length. An edge at the post's foot is within their reach, and is not.
+#[test]
+fn an_edge_clear_of_the_flats_is_chamfered_in_turn_with_them() {
+    let (shaft, _) = flatted_shaft();
+    let post = crate::make_box([-1.0, -1.0, 20.0], [2.0, 2.0, 70.0]).unwrap();
+    let part = crate::boolean::boolean(shaft, post, crate::BooleanOp::Union);
+    let part = part.unwrap().unwrap();
+    let [right, left, high, low] = [
+        [6.402_675_6, -5.8422, 11.57],
+        [-6.402_675_6, -5.8422, 11.57],
+        [0.0, 1.0, 90.0],
+        [0.0, 1.0, 23.14],
+    ]
+    .map(|at| crate::pick::edges(&part, &[at], 1e-4).unwrap().unwrap()[0]);
+    let before = part.volume(1e-10).unwrap();
+    let (made, tried) = in_turn_after_a_refusal(&part, &[right, left, low], 1.0);
+    assert_eq!(made, Err(Error::Unsupported("refused together")));
+    assert_eq!(tried, 0);
+    let (made, tried) = in_turn_after_a_refusal(&part, &[right, left, high], 1.0);
+    assert!(made.is_ok(), "{made:?}");
+    assert!(tried >= 3, "{tried}");
+    // each edge of the flat loses 14.4379342 (`BOTH_EDGES` in `tests/blend.rs`)
+    let got = before - part.volume(1e-10).unwrap();
+    let want = 2.0 * 14.437_934_2 + 1.57;
+    assert!((got - want).abs() < 2e-3, "{got}, not {want}");
 }
 
 /// Chamfers in turn that come out at other distances than asked are not taken: here 5 % less on both. The part

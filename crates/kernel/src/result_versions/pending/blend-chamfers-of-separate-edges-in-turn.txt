@@ -1,1 +1,1 @@
-blend: chamfers of separate edges between a flat and a round shaft that each build alone, but were refused in one command, are made one after another (#42377)
+blend: chamfers of separate edges between a flat and a round shaft that each build alone, but were refused in one command, are made one after another, also together with edges far from them (#42377)
