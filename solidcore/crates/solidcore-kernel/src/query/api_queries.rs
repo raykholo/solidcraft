@@ -887,6 +887,25 @@ pub fn brep_material_census(brep: &Brep) -> Result<(usize, usize)> {
     Ok((solids, voids))
 }
 
+/// Not upstream (#38144): the longest side of the boxes along the axes that hold `breps`, each its
+/// own. A body whose box cannot be made adds nothing.
+///
+/// # Errors
+/// A cancellation or a spent work budget.
+pub fn longest_side(k: &Kernel, breps: &[&Brep]) -> Result<f64> {
+    let mut longest = 0.0_f64;
+    for b in breps {
+        match brep_bounding_box(k, b, false) {
+            Ok(held) => {
+                longest = longest.max(held.x_length().max(held.y_length()).max(held.z_length()));
+            }
+            Err(e) if e.is_cancelled() => return Err(e),
+            Err(_) => {}
+        }
+    }
+    Ok(longest)
+}
+
 /// Loose or tight B-rep box (`SmApiBrepBoundingBox`); missing queries are `Unported`.
 pub fn brep_bounding_box(k: &Kernel, brep: &Brep, tight: bool) -> Result<Extent3d> {
     if tight {
@@ -965,6 +984,49 @@ pub fn whole_face_box(k: &Kernel, brep: &Brep, face: FaceId) -> Result<Extent3d>
         }
         None => reach,
     })
+}
+
+/// Not upstream (#38144): how far `point` lies from the whole surface of face `face`, wherever the
+/// face is trimmed, and whether it is on the side of it where the face has material. The side is
+/// `None` where the surface's nearest point is outside the face's box ([`whole_face_box`]), so
+/// that the face cannot be there, or where the face does not tell it.
+///
+/// # Errors
+///
+/// Those of the box, the solve and the surface's normal; [`QueryFailure::NoClosestPoint`] for a
+/// face without a surface.
+pub fn surface_side(
+    k: &Kernel,
+    brep: &Brep,
+    face: FaceId,
+    point: Point3,
+) -> Result<(f64, Option<bool>)> {
+    let Some(surface) = crate::topology::face::p2::surface(brep, face)? else {
+        return Err(SolidError::query(OP, QueryFailure::NoClosestPoint));
+    };
+    let near = surface_closest_point(k, surface, point)?;
+    let foot = near.closest.point;
+    let held = whole_face_box(k, brep, face)?;
+    let (Some(&uv), true) = (
+        near.uvs.first(),
+        held.is_defined() && held.contains_point(foot, 0.0),
+    ) else {
+        return Ok((near.closest.distance, None));
+    };
+    let normal = surface.evaluate_normal(k, uv, Side::Left, Side::Left)?;
+    let [up, down] = crate::topology::face::p2::face_side_regions(brep, face)?;
+    let along = (point - foot).dot(normal);
+    let region = if along > 0.0 {
+        up
+    } else if along < 0.0 {
+        down
+    } else {
+        None
+    };
+    let material = region
+        .map(|r| crate::mass::integrator::properties::region_material(brep, r))
+        .transpose()?;
+    Ok((near.closest.distance, material))
 }
 
 /// Whether `point` lies in the material (`Some(true)`) or in a void or outside (`Some(false)`),
