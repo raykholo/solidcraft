@@ -1,0 +1,4 @@
+solidcraft-ui-egui plugin_timer
+solidcraft-ui-egui plugin_own_undo
+solidcraft-ui-egui plugin_menu_tests
+solidcraft-engine undoes_its_own_step
