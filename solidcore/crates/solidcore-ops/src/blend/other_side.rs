@@ -317,17 +317,19 @@ fn lay_out(body: &Body, asked: Asked<'_>) -> Result<LaidOut> {
         );
         Ok(Ok::<_, Error>((wider, Some(laid_out))))
     })??;
-    let planned = laid_out.map(|(size, reach, watch, middle, between, lines, expect)| Planned {
-        snapshot,
-        seen,
-        size,
-        reach,
-        watch,
-        middle,
-        between,
-        lines,
-        expect,
-    });
+    let planned = laid_out.map(
+        |(size, reach, watch, middle, between, lines, expect)| Planned {
+            snapshot,
+            seen,
+            size,
+            reach,
+            watch,
+            middle,
+            between,
+            lines,
+            expect,
+        },
+    );
     Ok(LaidOut { wider, planned })
 }
 
@@ -930,6 +932,7 @@ mod tests {
     /// all of this part (twice 12.5 + 2 = 29 past the edge along each axis, and the part ends within 22), so
     /// there is nothing to check it by. It is known to be wider than the flat all the same.
     #[test]
+    #[allow(clippy::disallowed_methods)] // where the test's part has its edge, not ops geometry
     fn between_walls_a_chamfer_is_cut_by_its_lines_or_known_to_be_wider_than_the_flat() {
         let (radius, lean) = (11.087_f64, 0.025_f64);
         let long = (1.0 + lean * lean).sqrt();
