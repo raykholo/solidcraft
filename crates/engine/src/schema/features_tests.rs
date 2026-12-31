@@ -20,7 +20,7 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<crate::schema::amalgam::AmalgamTagParams>(), &["add", "name", "new", "participants", "remove", "seat"]);
     assert_keys(input_schema_for::<crate::schema::amalgam::InspectParams>(), &["configuration", "feature", "parameters", "path", "tag"]);
     assert_keys(
-        input_schema_for::<super::component_link::UpdateLinksParams>(),
+        input_schema_for::<crate::schema::component_link::UpdateLinksParams>(),
         &["allow_failing_features", "amalgams", "component", "components", "keep_units", "linked_bodies"],
     );
     assert_keys(

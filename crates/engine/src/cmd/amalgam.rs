@@ -303,7 +303,8 @@ pub(super) fn edit_parameters(s: &Session, feature: &solidcraft_doc::Feature, se
         params["configuration_identity"] = serde_json::json!(tool.source.configuration_identity);
     }
     let file = super::design_link::resolve(s.path.as_deref(), &tool.source.path);
-    let mut next = read_tool(s, &params, &file.to_string_lossy(), Some(&tool.tag), cmd)?;
+    // Values another Amalgamate already uses take its snapshot, as placing the tool again does.
+    let mut next = super::amalgam_new::frozen_tool(s, read_tool(s, &params, &file.to_string_lossy(), Some(&tool.tag), cmd)?);
     next.new = fields.remove("tool.new").and_then(|v| v.as_bool()).unwrap_or(tool.new);
     fields.insert("tool".into(), serde_json::to_value(next).map_err(|e| bad(cmd, e.to_string()))?);
     Ok(true)

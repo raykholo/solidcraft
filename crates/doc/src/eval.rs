@@ -40644,7 +40644,11 @@ fn amalgam_output_copy(body: &ModelBody, copies: &[(String, usize)]) -> Option<u
 
 /// Feed linked New copies into Amalgamate's existing occurrence reconciler. This uses the
 /// same plan, exclusions, frames and persistent addresses as solid replay.
-pub(crate) fn amalgam_pattern_copies(doc: &Document, st: &ModelState) -> Result<Vec<crate::amalgam::PatternCopy>> {
+pub(crate) fn amalgam_pattern_copies(
+    doc: &Document,
+    st: &ModelState,
+    wanted: &dyn Fn(&crate::amalgam::AmalgamTool) -> bool,
+) -> Result<Vec<crate::amalgam::PatternCopy>> {
     use crate::amalgam::Role;
     let vals = doc.evaluation_values();
     let mut copies = Vec::new();
@@ -40656,7 +40660,7 @@ pub(crate) fn amalgam_pattern_copies(doc: &Document, st: &ModelState) -> Result<
         // Unrelated patterns must never make a New definition's reconciliation fail.
         if !replayed_sources(doc, features)
             .iter()
-            .any(|src| matches!(&src.kind, FeatureKind::Amalgamate { tool, .. } if !src.suppressed && tool.new && tool.has(Role::New)))
+            .any(|src| matches!(&src.kind, FeatureKind::Amalgamate { tool, .. } if !src.suppressed && tool.new && tool.has(Role::New) && wanted(tool)))
         {
             continue;
         }
@@ -40665,7 +40669,7 @@ pub(crate) fn amalgam_pattern_copies(doc: &Document, st: &ModelState) -> Result<
         let plan = copy_plan(doc, &vals, st, f.component, features, &mats, Some(pattern), false, None, doc.feature_index(f.id))?;
         for (src, mats, _) in plan {
             let FeatureKind::Amalgamate { tool, seeds, turns, flip, .. } = &src.kind else { continue };
-            if !tool.new || !tool.has(Role::New) {
+            if !tool.new || !tool.has(Role::New) || !wanted(tool) {
                 continue;
             }
             if amalgam_mirrors_new(doc, f, &mats) {

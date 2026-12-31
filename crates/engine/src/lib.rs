@@ -5556,15 +5556,13 @@ impl Session {
     fn reconcile_component_patterns_if_changed(&mut self, keep: &std::collections::BTreeSet<u64>) -> bool {
         let state = self.model.state();
         let mut doc = (*self.doc).clone();
-        // Each reconciler is atomic on its own copy. A missing Amalgamate seed must not
-        // discard ordinary pattern changes (nor a failed pattern discard tool placements).
+        // Each reconciler is atomic. A missing Amalgamate seed must not discard ordinary pattern
+        // changes, nor a failed pattern discard tool placements. The feature that lost its seed
+        // says so in the timeline.
         if solidcraft_doc::reconcile_component_patterns(&mut doc, &state).is_err() {
             doc = (*self.doc).clone();
         }
-        let mut amalgams = doc.clone();
-        if cmd::amalgam_new::reconcile(&mut amalgams, &state).is_ok() {
-            doc = amalgams;
-        }
+        cmd::amalgam_new::reconcile(&mut doc, &state);
         if !keep.is_empty() {
             // Amalgamate placements stay with their seeds, like their Remove/Add copies.
             let seeded: std::collections::BTreeSet<u64> =
@@ -7534,6 +7532,7 @@ impl Session {
             None
         };
         let was_raised = raised.is_some();
+        let unplaced_before = if spec.undoable { cmd::amalgam_new::unplaced(self) } else { Vec::new() };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match live {
             Some(run) => run(self, params),
             None => (spec.run)(self, params).map(|v| (v, None)),
@@ -7546,7 +7545,7 @@ impl Session {
                 // Update Links validates each selected tool separately. A seed missing in
                 // another tool must not roll back successful tools or ordinary links here.
                 if spec.undoable && spec.id != "component.update_links" {
-                    cmd::amalgam_new::sync(self)?;
+                    cmd::amalgam_new::sync(self, &unplaced_before)?;
                 }
                 Ok(value)
             }),

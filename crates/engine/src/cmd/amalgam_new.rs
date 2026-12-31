@@ -17,20 +17,21 @@ pub(super) fn same_tool(a: &AmalgamTool, b: &AmalgamTool) -> bool {
         && a.tag == b.tag
 }
 
-/// A second placement of a definition uses its existing snapshot, even if the file changed.
+/// A tool placed again uses the snapshot the design already has of it, even if the file changed.
+/// A definition no Amalgamate uses any more holds nothing back: the file is read as it is now.
 pub(super) fn frozen_tool(s: &Session, tool: AmalgamTool) -> AmalgamTool {
-    match s.doc.amalgam_new.values().find(|link| same_tool(&link.tool, &tool)) {
-        Some(link) => (*link.tool).clone(),
-        None => s
-            .doc
-            .features
-            .iter()
-            .find_map(|feature| {
-                let FeatureKind::Amalgamate { tool: previous, .. } = &feature.kind else { return None };
-                if previous.has(Role::New) && same_tool(previous, &tool) { Some((**previous).clone()) } else { None }
-            })
-            .unwrap_or(tool),
-    }
+    s.doc
+        .features
+        .iter()
+        .find_map(|feature| {
+            let FeatureKind::Amalgamate { tool: previous, .. } = &feature.kind else { return None };
+            if previous.has(Role::New) && same_tool(previous, &tool) { Some((**previous).clone()) } else { None }
+        })
+        .unwrap_or(tool)
+}
+
+fn same_snapshot(a: &AmalgamTool, b: &AmalgamTool) -> bool {
+    a.records == b.records && a.roles == b.roles && a.faces == b.faces
 }
 
 fn new_records(tool: &AmalgamTool) -> solidcraft_kernel::SharedRecords {
@@ -40,14 +41,72 @@ fn new_records(tool: &AmalgamTool) -> solidcraft_kernel::SharedRecords {
     records.into()
 }
 
-/// Place definitions through the same batch and removal helpers as component patterns. Keep
-/// survivors by seed name, including their ids, names, appearance and visibility paths.
-pub(crate) fn reconcile(doc: &mut Document, st: &ModelState) -> solidcraft_doc::Result<()> {
-    reconcile_tools(doc, st, None)
+/// The names the tool design gives the faces of its New bodies, by body then face.
+fn new_faces(tool: &AmalgamTool) -> Vec<Vec<String>> {
+    tool.faces.iter().zip(&tool.roles).filter(|(_, role)| **role == Role::New).map(|(faces, _)| faces.clone()).collect()
 }
 
-fn reconcile_tools(doc: &mut Document, st: &ModelState, only: Option<&AmalgamTool>) -> solidcraft_doc::Result<()> {
+/// The linked definition `component` takes the New bodies of `tool`. It keeps its id, its
+/// placements and the names of the bodies the tool still has.
+fn redefine(doc: &mut Document, component: u64, tool: &AmalgamTool) -> solidcraft_doc::Result<()> {
+    let missing = |what: &str| solidcraft_doc::DocError::Invalid(format!("the New component's {what} is missing"));
+    let link = doc.links.get(&component).cloned().ok_or_else(|| missing("link"))?;
+    let records = new_records(tool);
+    let source_names: Vec<String> = records.bodies.iter().map(|b| b.name.clone()).collect();
+    let f = doc.feature_mut(link.feature).ok_or_else(|| missing("definition"))?;
+    let previous_names = f.body_names.clone();
+    f.suppressed = source_names.is_empty();
+    f.body_names = source_names
+        .iter()
+        .map(|name| link.source_names.iter().position(|old| old == name).and_then(|i| previous_names.get(i)).unwrap_or(name).clone())
+        .collect();
+    f.link_faces = new_faces(tool).into();
+    f.kind = FeatureKind::Import {
+        file: tool.source.path.clone(),
+        step: "".into(),
+        components: Vec::new(),
+        skip: Vec::new(),
+        records: Some(records),
+        body_index: None,
+    };
+    if let Some(link) = doc.links.get_mut(&component) {
+        link.source_names = source_names;
+        link.file_sha256 = tool.source.file_sha256.clone();
+    }
+    if let Some(link) = doc.amalgam_new.get_mut(&component) {
+        *link.tool = tool.clone();
+    }
+    Ok(())
+}
+
+/// Place the New bodies of every tool. Each tool is placed whole or left as it was: one that has
+/// lost a place holds no other tool back. Gives the tools left as they were, each with the reason.
+pub(crate) fn reconcile(doc: &mut Document, st: &ModelState) -> Vec<(AmalgamTool, solidcraft_doc::DocError)> {
     doc.amalgam_new.retain(|component, _| doc.links.contains_key(component) && doc.components.iter().any(|c| c.id == *component));
+    let mut tools: Vec<AmalgamTool> = doc.amalgam_new.values().map(|link| (*link.tool).clone()).collect();
+    for feature in &doc.features {
+        if let FeatureKind::Amalgamate { tool, .. } = &feature.kind
+            && tool.new
+            && tool.has(Role::New)
+            && !tools.iter().any(|known| same_tool(known, tool))
+        {
+            tools.push((**tool).clone());
+        }
+    }
+    let mut left = Vec::new();
+    for tool in tools {
+        let mut trial = doc.clone();
+        match reconcile_tool(&mut trial, st, &tool) {
+            Ok(()) => *doc = trial,
+            Err(error) => left.push((tool, error)),
+        }
+    }
+    left
+}
+
+/// Place one tool's definition through the same batch and removal helpers as component patterns.
+/// Survivors are kept by seed name, with their ids, names, appearance and visibility paths.
+fn reconcile_tool(doc: &mut Document, st: &ModelState, selected: &AmalgamTool) -> solidcraft_doc::Result<()> {
     let marker = doc.marker.unwrap_or(doc.features.len());
     let plans: Vec<_> = doc
         .features
@@ -55,14 +114,13 @@ fn reconcile_tools(doc: &mut Document, st: &ModelState, only: Option<&AmalgamToo
         .enumerate()
         .filter_map(|(index, f)| {
             let FeatureKind::Amalgamate { tool, seeds, turns, flip, .. } = &f.kind else { return None };
-            if index >= marker || f.suppressed || !tool.new || !tool.has(Role::New) || only.is_some_and(|selected| !same_tool(selected, tool)) {
+            if index >= marker || f.suppressed || !tool.new || !tool.has(Role::New) || !same_tool(selected, tool) {
                 return None;
             }
             Some((f.id, f.component, tool.clone(), seeds.clone(), *turns, *flip))
         })
         .collect();
-    // The caller reconciles a document copy. A failed seed keeps the live document, just as
-    // a failed component pattern does.
+    // The caller gives a copy of the document, so a failed seed changes nothing.
     let mut wanted: BTreeMap<u64, BTreeMap<u64, BTreeMap<String, solidcraft_doc::Mat>>> = BTreeMap::new();
     for (owner, parent, tool, seeds, turns, flip) in plans {
         let poses = seeds
@@ -72,13 +130,20 @@ fn reconcile_tools(doc: &mut Document, st: &ModelState, only: Option<&AmalgamToo
         let component = match doc.amalgam_new.iter().find(|(id, link)| doc.links.contains_key(*id) && same_tool(&link.tool, &tool)).map(|(id, _)| *id)
         {
             Some(id) => {
-                if let Some(link) = doc.amalgam_new.get(&id)
-                    && (link.tool.records != tool.records || link.tool.roles != tool.roles || link.tool.faces != tool.faces)
-                {
-                    return Err(solidcraft_doc::DocError::Invalid(
-                        "this tool selection already has a frozen New definition; replacing only its Remove/Add snapshot would split the Amalgamate"
-                            .into(),
-                    ));
+                if doc.amalgam_new.get(&id).is_some_and(|link| !same_snapshot(&link.tool, &tool)) {
+                    // Amalgamates that hold different snapshots of one tool can't share its
+                    // definition. One nothing else uses is brought up to the snapshot placed now.
+                    let agreed = doc.features.iter().all(|f| match &f.kind {
+                        FeatureKind::Amalgamate { tool: other, .. } => !same_tool(other, &tool) || same_snapshot(other, &tool),
+                        _ => true,
+                    });
+                    if !agreed {
+                        return Err(solidcraft_doc::DocError::Invalid(format!(
+                            "{}: another Amalgamate holds an older copy of this tool; update the tool's links first, so both use the same one",
+                            tool.tag
+                        )));
+                    }
+                    redefine(doc, id, &tool)?;
                 }
                 id
             }
@@ -97,10 +162,9 @@ fn reconcile_tools(doc: &mut Document, st: &ModelState, only: Option<&AmalgamToo
                     body_index: None,
                 };
                 let feature = doc.add_feature_in(kind, Some(&tool.tag), component)?;
-                let faces = tool.faces.iter().zip(&tool.roles).filter(|(_, role)| **role == Role::New).map(|(faces, _)| faces.clone()).collect();
                 if let Some(f) = doc.feature_mut(feature) {
                     f.body_names = body_names;
-                    f.link_faces = faces;
+                    f.link_faces = new_faces(&tool).into();
                 }
                 // Definition precedes its first owner, including when the history marker moves.
                 if let Some(at) = doc.features.iter().position(|f| f.id == feature) {
@@ -134,20 +198,15 @@ fn reconcile_tools(doc: &mut Document, st: &ModelState, only: Option<&AmalgamToo
         };
         wanted.entry(component).or_default().insert(owner, poses);
     }
-    for copy in doc.amalgam_pattern_copies(st)? {
-        let Some(FeatureKind::Amalgamate { tool, .. }) = doc.feature(copy.source).map(|f| &f.kind) else { continue };
-        if only.is_some_and(|selected| !same_tool(selected, tool)) {
-            continue;
-        }
+    for copy in doc.amalgam_pattern_copies(st, &|tool| same_tool(selected, tool))? {
         let component = doc
             .amalgam_new
             .iter()
-            .find_map(|(id, link)| same_tool(&link.tool, tool).then_some(*id))
+            .find_map(|(id, link)| same_tool(&link.tool, selected).then_some(*id))
             .ok_or_else(|| solidcraft_doc::DocError::Invalid("the patterned Amalgamate's New definition is missing".into()))?;
         wanted.entry(component).or_default().entry(copy.owner).or_default().insert(copy.key, copy.transform);
     }
-    let definitions: Vec<_> =
-        doc.amalgam_new.iter().filter_map(|(id, link)| only.is_none_or(|tool| same_tool(tool, &link.tool)).then_some(*id)).collect();
+    let definitions: Vec<_> = doc.amalgam_new.iter().filter_map(|(id, link)| same_tool(selected, &link.tool).then_some(*id)).collect();
     let mut names: BTreeSet<String> = doc.occurrences.iter().map(|o| o.name.clone()).collect();
     for component in definitions {
         let component_name = doc.components.iter().find(|c| c.id == component).map(|c| c.name.clone()).unwrap_or_default();
@@ -201,15 +260,32 @@ fn reconcile_tools(doc: &mut Document, st: &ModelState, only: Option<&AmalgamToo
     Ok(())
 }
 
-/// Report reconciliation refusals through the command's normal atomic rollback path.
-pub(crate) fn sync(s: &mut Session) -> Result<()> {
-    if s.doc.amalgam_new.is_empty()
-        && !s.doc.features.iter().any(|f| matches!(&f.kind, FeatureKind::Amalgamate { tool, .. } if tool.new && tool.has(Role::New)))
-    {
+fn places_new(s: &Session) -> bool {
+    !s.doc.amalgam_new.is_empty()
+        || s.doc.features.iter().any(|f| matches!(&f.kind, FeatureKind::Amalgamate { tool, .. } if tool.new && tool.has(Role::New)))
+}
+
+/// The tools whose New bodies have no place already, before a command runs. Their features fail
+/// in the timeline, which says so; the command is not to blame for them.
+pub(crate) fn unplaced(s: &Session) -> Vec<AmalgamTool> {
+    if !places_new(s) || s.model.results.iter().all(|result| result.error.is_none()) {
+        return Vec::new();
+    }
+    let mut doc = (*s.doc).clone();
+    reconcile(&mut doc, &s.model.state()).into_iter().map(|(tool, _)| tool).collect()
+}
+
+/// Place the New bodies after a command. A tool the command took its place from refuses the
+/// command, through its normal atomic rollback path; one in `already` ([`unplaced`]) does not.
+pub(crate) fn sync(s: &mut Session, already: &[AmalgamTool]) -> Result<()> {
+    if !places_new(s) {
         return Ok(());
     }
     let mut doc = (*s.doc).clone();
-    reconcile(&mut doc, &s.model.state())?;
+    let left = reconcile(&mut doc, &s.model.state());
+    if let Some((_, error)) = left.into_iter().find(|(tool, _)| !already.iter().any(|known| same_tool(known, tool))) {
+        return Err(error.into());
+    }
     if doc != *s.doc {
         s.set_doc(doc);
         s.refresh();
@@ -340,42 +416,14 @@ fn update_tool(s: &mut Session, previous: &AmalgamTool) -> Result<bool> {
     }
     let definitions: Vec<_> = doc.amalgam_new.iter().filter_map(|(id, link)| same_tool(&link.tool, previous).then_some(*id)).collect();
     for component in definitions {
-        let link = doc.links.get(&component).cloned().ok_or_else(|| bad(cmd, "the New component's link is missing"))?;
-        let records = new_records(&tool);
-        let source_names: Vec<_> = records.bodies.iter().map(|b| b.name.clone()).collect();
-        if let Some(f) = doc.feature_mut(link.feature) {
-            let previous_names = f.body_names.clone();
-            f.suppressed = source_names.is_empty();
-            f.body_names = source_names
-                .iter()
-                .map(|name| link.source_names.iter().position(|old| old == name).and_then(|i| previous_names.get(i)).unwrap_or(name).clone())
-                .collect();
-            f.link_faces = tool.faces.iter().zip(&tool.roles).filter(|(_, role)| **role == Role::New).map(|(faces, _)| faces.clone()).collect();
-            f.kind = FeatureKind::Import {
-                file: tool.source.path.clone(),
-                step: "".into(),
-                components: Vec::new(),
-                skip: Vec::new(),
-                records: Some(records),
-                body_index: None,
-            };
-        } else {
-            return Err(bad(cmd, "the New component's definition is missing"));
-        }
-        if let Some(link) = doc.links.get_mut(&component) {
-            link.source_names = source_names;
-            link.file_sha256 = tool.source.file_sha256.clone();
-        }
-        if let Some(link) = doc.amalgam_new.get_mut(&component) {
-            *link.tool = tool.clone();
-        }
+        redefine(&mut doc, component, &tool).map_err(|e| bad(cmd, e.to_string()))?;
     }
     trial.set_doc(doc);
     trial.refresh();
     // Refresh tolerates reconciliation errors. Check this group explicitly: a lost seed
     // in another tool must not refuse an otherwise placeable update.
     let mut placed = (*trial.doc).clone();
-    reconcile_tools(&mut placed, &trial.model.state(), Some(&tool))?;
+    reconcile_tool(&mut placed, &trial.model.state(), &tool)?;
     if placed != *trial.doc {
         trial.set_doc(placed);
         trial.refresh();

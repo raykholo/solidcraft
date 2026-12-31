@@ -437,8 +437,9 @@ pub(crate) fn pattern_copy_key(source: u64, address: &str) -> String {
 }
 
 impl Document {
-    /// New occurrences use the same feature-copy plan as the pattern's solid operations.
-    pub fn amalgam_pattern_copies(&self, st: &ModelState) -> Result<Vec<PatternCopy>> {
-        crate::eval::amalgam_pattern_copies(self, st)
+    /// New occurrences of the tools `wanted` picks use the same feature-copy plan as the
+    /// pattern's solid operations. A pattern of other tools is not read, so it can't fail them.
+    pub fn amalgam_pattern_copies(&self, st: &ModelState, wanted: &dyn Fn(&AmalgamTool) -> bool) -> Result<Vec<PatternCopy>> {
+        crate::eval::amalgam_pattern_copies(self, st, wanted)
     }
 }
