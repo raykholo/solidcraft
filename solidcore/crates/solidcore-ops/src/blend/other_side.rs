@@ -635,7 +635,7 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
         };
         let far = reach.beyond(k, b, &[e])?;
         let found = b.edge(e)?;
-        let Some(curve) = found.curve.as_ref().filter(|_| !far.is_empty()) else {
+        let Some(curve) = found.curve.as_ref() else {
             return Ok(Ok(None));
         };
         let middle =
@@ -647,6 +647,11 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
             Err(_) => None,
             Ok(lines) => lines,
         };
+        // Where the two faces meet at very different angles along the edge, the reach is over the whole
+        // part, and no point is out of it. The chamfer's own lines then say what comes off.
+        if far.is_empty() && lines.is_none() {
+            return Ok(Ok(None));
+        }
         let expect = blend_expect(k, b, asked.contract)?.judged_by(asked.judge);
         Ok(Ok::<_, Error>(Some((
             (distance, second),
