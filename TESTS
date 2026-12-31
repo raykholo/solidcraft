@@ -1,0 +1,8 @@
+solidcore-offset rim_left
+solidcore-ops leaves_the_sheets_rim
+solidcraft-kernel-solidcore rim_at_a_folds_end
+solidcraft-engine thicken_corner_at_fold
+solidcraft-engine thicken_keeps_the_corner
+solidcraft-kernel-solidcore thicken
+solidcore-ops offset::tests::a_wall
+solidcraft-engine thicken
