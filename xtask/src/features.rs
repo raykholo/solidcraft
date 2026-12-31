@@ -191,9 +191,9 @@ mod tests {
     fn amalgam_tools_are_listed_at_their_ribbon_place() {
         let commands = vec![
             serde_json::json!({"id":"solid.amalgam_tag", "label":"Amalgam Tag", "tab":"ASSEMBLE", "panel":"COMPONENTS",
-                "ribbon":[{"tab":"Assemble", "group":"Components", "label":"Amalgam Tag", "in_menu":true}]}),
+                "ribbon":[{"tab":"Assemble", "group":"Components", "label":"Amalgam Tag", "in_menu":false}]}),
             serde_json::json!({"id":"solid.amalgamate", "label":"Amalgamate", "tab":"ASSEMBLE", "panel":"COMPONENTS",
-                "ribbon":[{"tab":"Assemble", "group":"Components", "label":"Amalgamate", "in_menu":true}]}),
+                "ribbon":[{"tab":"Assemble", "group":"Components", "label":"Amalgamate", "in_menu":false}]}),
         ];
         let generated = page(&commands);
         assert!(generated.contains("| Amalgam Tag | `solid.amalgam_tag` | Assemble › Components |"), "{generated}");

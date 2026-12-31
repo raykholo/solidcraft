@@ -230,6 +230,7 @@ fn flat_document(doc: &Document, bodies: &BTreeSet<&str>, left_out: &mut Vec<Str
     flat.configs = Default::default();
     flat.parts.clear();
     flat.links.clear();
+    flat.amalgam_new.clear();
     flat.linked_bodies_left_out = false;
     flat.timeline_groups.clear();
     flat.plane_extents.clear();
