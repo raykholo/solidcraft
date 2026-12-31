@@ -1748,20 +1748,29 @@ impl Witnesses {
     /// boundary lies on the result's boundary or outside it, so such a vertex shows the
     /// operands met and the merge took none of it: a ring cut by a coil that touched its bore
     /// came back whole.
+    ///
+    /// A vertex that lies inside only by a skin ([`skin_reach_3d`]) shows nothing, as in
+    /// [`Self::leaves_tool`]: a corner of a hole's rim that stood 2e-5 clear of the edge of the
+    /// pin in it was read as inside the pin (#34750).
     fn tool_missed(&self, k: &Kernel, result: &Brep) -> Option<[f64; 3]> {
-        self.1
-            .iter()
-            .zip(locate_points_with_tolerances(k, result, &self.1))
-            .find(|(_, l)| {
-                matches!(
-                    l,
-                    Ok(Located::InRegion {
-                        material: Some(true),
-                        ..
-                    })
-                )
-            })
-            .map(|(&(at, _), _)| at)
+        let inside = |points: &[([f64; 3], f64)]| -> Vec<([f64; 3], f64)> {
+            points
+                .iter()
+                .zip(locate_points_with_tolerances(k, result, points))
+                .filter(|(_, l)| {
+                    matches!(
+                        l,
+                        Ok(Located::InRegion {
+                            material: Some(true),
+                            ..
+                        })
+                    )
+                })
+                .map(|(&(at, tol), _)| (at, skin_reach_3d(tol)))
+                .collect()
+        };
+        let past_a_skin = inside(&inside(&self.1));
+        past_a_skin.first().map(|&(at, _)| at)
     }
 
     /// Not upstream (tangency-labs/solidcraft#31834): a vertex of `result`, an intersection
@@ -1944,6 +1953,23 @@ impl Witnesses {
                 .collect();
             let located = locate_points_with_tolerances(k, &check.against, &points);
             for (&(at, reach), l) in points.iter().zip(located) {
+                if in_void(&l) {
+                    let around = void_around(k, &check.against, at, reach);
+                    let on = sm::first_on_boundary(k, &check.against, &[(at.into(), reach)])
+                        .map_err(|e| format!("{e:?}"));
+                    let mut near = Vec::new();
+                    for tol in [1e-9, 1e-6, 1e-5, 1e-4, 1e-3] {
+                        near.push(
+                            sm::first_on_boundary(k, &check.against, &[(at.into(), tol)]).ok(),
+                        );
+                    }
+                    let own = locate_points_with_tolerances(
+                        k,
+                        &check.against,
+                        &[(at, 0.0), (at, 1e-4), (at, reach)],
+                    );
+                    eprintln!("PROBE void at {at:?} reach {reach:e} faces {} around {around} on {on:?} near {near:?} own {:?}", check.against.faces().ids().count(), own.iter().map(in_void).collect::<Vec<_>>());
+                }
                 if in_void(&l)
                     && void_around(k, &check.against, at, reach)
                     && off_boundary(k, &check.against, at, reach)?
@@ -3837,8 +3863,8 @@ mod tests {
     }
 
     /// solidcraft#37976: a result that is the first operand whole is refuted by a vertex of the
-    /// second strictly inside it, and by none that lies outside it or on its boundary. A result
-    /// with a face of its own is not looked at.
+    /// second strictly inside it, and by none that lies outside it, on its boundary or no deeper
+    /// in it than the skin a boolean drops. A result with a face of its own is not looked at.
     #[test]
     fn a_whole_first_operand_is_refuted_by_a_tool_vertex_inside_it() {
         all_fixes();
@@ -3864,6 +3890,9 @@ mod tests {
             assert!((at[2] - 3.0).abs() < 1e-12, "{at:?}");
             assert_eq!(missed(4.0, op, None), None, "on the block's top");
             assert_eq!(missed(5.0, op, None), None, "over the block");
+            // #34750: a boolean drops a skin this thin, so it shows nothing
+            assert_eq!(missed(4.0 - 2.5e-5, op, None), None, "a skin under it");
+            assert!(missed(4.0 - 1e-4, op, None).is_some(), "past a skin");
             assert_eq!(
                 missed(3.0, op, Some(1)),
                 None,
