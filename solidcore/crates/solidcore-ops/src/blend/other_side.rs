@@ -618,7 +618,7 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
             .copied()
             .filter(|e| b.edge_list().contains(e));
         let Some(e) = picked else {
-            return Ok(Ok(None));
+            { eprintln!("DIAG plan gives up at exit 0"); return Ok(Ok(None)); }
         };
         let (along, distance, second) = match asked.sizes {
             Sizes::Equal(d) => (None, d, ChamferSecond::Distance(d)),
@@ -637,16 +637,16 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
                 .and_then(|faces| faces.first().copied()),
         };
         let Some(first) = first else {
-            return Ok(Ok(None));
+            { eprintln!("DIAG plan gives up at exit 1"); return Ok(Ok(None)); }
         };
         let size = side_size(distance, second);
         let Some(reach) = ChamferReach::of(k, b, &[e], &[size])? else {
-            return Ok(Ok(None));
+            { eprintln!("DIAG plan gives up at exit 2"); return Ok(Ok(None)); }
         };
         let far = reach.beyond(k, b, &[e])?;
         let found = b.edge(e)?;
         let Some(curve) = found.curve.as_ref() else {
-            return Ok(Ok(None));
+            { eprintln!("DIAG plan gives up at exit 3"); return Ok(Ok(None)); }
         };
         let middle =
             curve.evaluate_point(k, half_way(found.interval.min(), found.interval.max()))?;
@@ -660,7 +660,7 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
         // Where the two faces meet at very different angles along the edge, the reach is over the whole
         // part, and no point is out of it. The chamfer's own lines then say what comes off.
         if far.is_empty() && lines.is_none() {
-            return Ok(Ok(None));
+            { eprintln!("DIAG plan gives up at exit 4"); return Ok(Ok(None)); }
         }
         let expect = blend_expect(k, b, asked.contract)?.judged_by(asked.judge);
         Ok(Ok::<_, Error>(Some((
@@ -741,7 +741,9 @@ pub(super) fn other_side(
     asked: Asked<'_>,
     chip: Option<Chip>,
 ) -> Result<Option<Vec<usize>>> {
-    let Some(planned) = plan(body, asked)? else {
+    let planned = plan(body, asked);
+    match &planned { Err(e) => eprintln!("DIAG plan error {e:?}"), Ok(None) => eprintln!("DIAG plan none"), Ok(Some(p)) => eprintln!("DIAG planned: far {} between {} lines {}", p.watch.far.len(), p.between.is_some(), p.lines.is_some()) }
+    let Some(planned) = planned? else {
         return Ok(None);
     };
     let (chip, one_pair) = match chip {
@@ -749,7 +751,9 @@ pub(super) fn other_side(
         chip => (chip.map(|chip| chip.body), None),
     };
     if let Some(chip) = chip {
-        match without(body, &planned, chip, asked.contract, NEAR_ITS_LINES) {
+        let made = without(body, &planned, chip, asked.contract, NEAR_ITS_LINES);
+        eprintln!("DIAG of the chip: {made:?}");
+        match made {
             Ok(None) => {}
             Err(e) if !stops_the_work(&e) => {}
             made => return made,
@@ -759,6 +763,7 @@ pub(super) fn other_side(
         Some(taken) => without(body, &planned, taken, asked.contract, NEAR_ITS_LINES),
         None => Ok(None),
     });
+    eprintln!("DIAG cut apart: {cut_apart:?}");
     match cut_apart {
         Ok(None) => {}
         Err(e) if !stops_the_work(&e) => {}
