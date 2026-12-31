@@ -593,6 +593,7 @@ fn plan(body: &Body, asked: Asked<'_>) -> Result<Option<Planned>> {
     let &[edge] = asked.edges else {
         return Ok(None);
     };
+    eprintln!("DIAG plan edge {edge}");
     let (snapshot, order, seen) = if let Some(o) = asked.order {
         let (copy, mapped, seen) = body.copy_counted_with_order(o)?;
         (copy, Some(mapped), seen)
@@ -775,8 +776,10 @@ fn cut_by_its_lines(
     contract: Contract,
 ) -> Result<Option<Vec<usize>>> {
     let Some(lines) = &planned.lines else {
+        eprintln!("DIAG no lines, middle {:?}", planned.middle);
         return Ok(None);
     };
+    eprintln!("DIAG by lines: middle {:?} sections {} first {:?} last {:?} between {}", planned.middle, lines.tool.len(), lines.tool.first(), lines.tool.last(), lines.between.len());
     let sections: Vec<Vec<Curve>> = lines
         .tool
         .iter()
@@ -791,11 +794,24 @@ fn cut_by_its_lines(
         turns_matched: true,
         ..LoftOptions::default()
     };
-    let tool = loft_with(&sections, 3, true, options)?;
+    let tool = match loft_with(&sections, 3, true, options) {
+        Err(e) => {
+            eprintln!("DIAG loft {e:?}");
+            return Err(e.into());
+        }
+        Ok(t) => t,
+    };
+    eprintln!("DIAG tool volume {:?} counts {:?} check {:?}", tool.volume(1e-9), tool.counts(), tool.check(crate::CheckLevel::All).map(|c| c.failures));
     let part = planned.snapshot.copy()?;
-    let Some(shared) = boolean(part, tool.copy()?, BooleanOp::Intersect)? else {
+    let shared = boolean(part, tool.copy()?, BooleanOp::Intersect);
+    if let Err(e) = &shared {
+        eprintln!("DIAG intersect {e:?}");
+    }
+    let Some(shared) = shared? else {
+        eprintln!("DIAG intersect none");
         return Ok(None);
     };
+    eprintln!("DIAG shared solids {:?} volume {:?} counts {:?} made {:?}", shared.solid_count(), shared.volume(1e-9), shared.counts(), made_on(planned, &shared).map(|m| m.map(|m| m.len())));
     let alone = shared.solid_count()? == 1
         && made_on(planned, &shared)?.is_some_and(|made| made.len() == 1);
     if !alone {
@@ -922,6 +938,7 @@ pub(super) fn lies_along(lines: &OwnLines, part: &Body, cut: &Body, near: f64) -
             at.iter().all(|at| matches!(at, Ok(Located::OnBoundary))),
         ))
     })??;
+    eprintln!("DIAG lies_along closely {closely} near {near} on {on_them}");
     if closely && !on_them {
         note_off_lines();
     }
@@ -936,6 +953,8 @@ fn made_on(planned: &Planned, taken: &Body) -> Result<Option<Vec<FaceId>>> {
         let tol = b.tolerance();
         for v in b.vertex_list().to_vec() {
             if !planned.reach.holds(b.vertex(v)?.point, tol) {
+                let out_of_it = b.vertex(v)?.point;
+                eprintln!("DIAG vertex out of reach {out_of_it:?}");
                 return Ok(Ok(None));
             }
         }
@@ -946,6 +965,7 @@ fn made_on(planned: &Planned, taken: &Body) -> Result<Option<Vec<FaceId>>> {
             };
             let at = curve.evaluate_point(k, half_way(e.interval.min(), e.interval.max()))?;
             if !planned.reach.holds(at, tol) {
+                eprintln!("DIAG edge middle out of reach {at:?}");
                 return Ok(Ok(None));
             }
         }
@@ -987,10 +1007,16 @@ fn less(
         Ok(Ok::<_, Error>(()))
     })??;
     let whole = solids_and_shells(&planned.snapshot)?;
-    let Some(out) = boolean(planned.snapshot.copy()?, taken, BooleanOp::Subtract)? else {
+    let out = boolean(planned.snapshot.copy()?, taken, BooleanOp::Subtract);
+    if let Err(e) = &out {
+        eprintln!("DIAG less subtract {e:?}");
+    }
+    let Some(out) = out? else {
+        eprintln!("DIAG less none");
         return Ok(None);
     };
     let m = planned.middle;
+    eprintln!("DIAG less volume {:?} whole {:?} now {:?} middle {:?}", out.volume(1e-9), whole, solids_and_shells(&out), out.classify_point([m.x, m.y, m.z]));
     if solids_and_shells(&out)? != whole
         || out.classify_point([m.x, m.y, m.z])? != PointClass::Outside
     {
@@ -998,9 +1024,11 @@ fn less(
     }
     let made = with_body("other_side", &out, |k, b| {
         if planned.watch.lost(k, b) {
+            eprintln!("DIAG less: something far lost");
             return Ok(Ok(None));
         }
         if let Err(e) = done(k, b, planned.expect, contract)? {
+            eprintln!("DIAG less: contract {e:?}");
             return Ok(Err(e));
         }
         let faces = b.face_list().iter().copied().enumerate();
