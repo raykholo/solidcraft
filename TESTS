@@ -1,0 +1,14 @@
+solidcraft-cli reference
+solidcraft-doc placed_mesh
+solidcraft-doc saved_model
+solidcraft-engine schema
+solidcraft-format container
+solidcraft-geom mesh
+solidcraft-io design
+solidcraft-io reference
+solidcraft-kernel-solidcore display_mesh
+solidcraft-ui-egui file_load
+solidcraft-ui-egui stored
+solidcraft-web mesh
+solidcraft-doc weld_bead
+solidcraft-doc eval_cost
