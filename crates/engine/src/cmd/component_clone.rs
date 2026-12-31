@@ -268,9 +268,20 @@ pub(super) fn named_by(stored: &[String], built: &[String]) -> bool {
 
 /// The definitions under `root` (0: the whole design), parents before children.
 pub(crate) fn graph(doc: &Document, root: u64) -> Result<Vec<u64>> {
+    graph_without(doc, root, &BTreeSet::new())
+}
+
+/// The placements of New bodies: each belongs to the Amalgamate (or the pattern of one) that
+/// makes it, so a copy of that feature places its own.
+fn amalgam_placements(doc: &Document) -> BTreeSet<u64> {
+    doc.amalgam_new.values().flat_map(|link| link.occurrences.values()).flat_map(|places| places.values().copied()).collect()
+}
+
+/// [`graph`], not following the placements `skip`.
+fn graph_without(doc: &Document, root: u64, skip: &BTreeSet<u64>) -> Result<Vec<u64>> {
     let definitions: BTreeSet<_> = doc.components.iter().map(|c| c.id).chain((root == 0).then_some(0)).collect();
     let mut children: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
-    for occurrence in &doc.occurrences {
+    for occurrence in doc.occurrences.iter().filter(|o| !skip.contains(&o.id)) {
         children.entry(occurrence.parent).or_default().push(occurrence.component);
     }
     let mut output = Vec::new();
@@ -1051,7 +1062,9 @@ fn build_to(
             _ => Vec::new(),
         }))
         .collect();
-    let definitions = graph(source, component)?;
+    // The copied Amalgamates place their own New bodies, on the copied places.
+    let amalgam_placed = amalgam_placements(source);
+    let definitions = graph_without(source, component, &amalgam_placed)?;
     let definition_records: BTreeMap<_, _> = source.components.iter().map(|c| (c.id, c)).collect();
     let selected: BTreeSet<_> = definitions.iter().copied().collect();
     if source.marker.is_some_and(|m| m < source.features.len()) {
@@ -1171,7 +1184,7 @@ fn build_to(
     if component == 0 && into.is_some() {
         occurrences.insert(0, root_occurrence);
     }
-    for old in source.occurrences.iter().filter(|o| selected.contains(&o.parent)) {
+    for old in source.occurrences.iter().filter(|o| selected.contains(&o.parent) && !amalgam_placed.contains(&o.id)) {
         let child = *components.get(&old.component).ok_or_else(|| bad(CMD, "missing child definition"))?;
         let owner = *components.get(&old.parent).ok_or_else(|| bad(CMD, "missing parent definition"))?;
         let pose = origin.pending_moves.get(&old.id).copied().unwrap_or(old.transform);
@@ -2476,6 +2489,19 @@ fn build_to(
         if dirty_since_refresh || updated_config {
             scratch.refresh();
         }
+    }
+    // New bodies this design had no definition for came with one, just before the Amalgamate that
+    // uses it: its Import is part of what the copy added.
+    let tool_imports: BTreeSet<u64> = scratch
+        .doc
+        .amalgam_new
+        .keys()
+        .filter(|id| !s.doc.amalgam_new.contains_key(id))
+        .filter_map(|id| scratch.doc.links.get(id).map(|link| link.feature))
+        .collect();
+    if !tool_imports.is_empty() {
+        let added: BTreeSet<u64> = new_ids.iter().copied().chain(tool_imports).collect();
+        new_ids = scratch.doc.features.iter().map(|f| f.id).filter(|id| added.contains(id)).collect();
     }
     let original_errors: BTreeMap<_, _> = s.model.results.iter().map(|result| (result.id, result.error.as_ref())).collect();
     let refreshed_errors: BTreeMap<_, _> = scratch.model.results.iter().map(|result| (result.id, result.error.as_ref())).collect();

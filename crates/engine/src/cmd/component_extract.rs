@@ -2415,7 +2415,8 @@ fn brought_back_by_a_row(doc: &Document, ids: &[u64]) -> Vec<String> {
 pub(crate) struct Unlinked {
     /// A copy of the design (the session's own design is not changed) with no links left: each
     /// linked design, and each design those link, all the way down, is a component with its own
-    /// history, as Break Link makes it. Its file is the session's, so it reads as from there.
+    /// history, as Break Link makes it. New bodies an Amalgamate places stay with it, held in the
+    /// design. Its file is the session's, so it reads as from there.
     pub session: Session,
     /// The linked files whose history came in, nested ones too, as their links name them.
     pub brought_in: Vec<String>,
@@ -2448,7 +2449,10 @@ pub(crate) fn unlinked(s: &Session) -> Result<Unlinked> {
         t.doc_mut().marker = None;
         t.refresh();
     }
-    let links: Vec<(u64, DesignLink)> = t.doc.links.iter().map(|(c, l)| (*c, l.clone())).collect();
+    // New bodies stay with their Amalgamate, which holds them itself: they need no file, and broken
+    // apart from it they would no longer follow its places.
+    let links: Vec<(u64, DesignLink)> =
+        t.doc.links.iter().filter(|(c, _)| !t.doc.amalgam_new.contains_key(c)).map(|(c, l)| (*c, l.clone())).collect();
     for (comp, link) in links {
         if !t.doc.links.contains_key(&comp) {
             continue;
@@ -2527,7 +2531,9 @@ fn open_linked(
         part.refresh();
     }
     stack.push(absolute(&file));
-    let nested: Vec<(u64, DesignLink)> = part.doc.links.iter().map(|(c, l)| (*c, l.clone())).collect();
+    // New bodies stay with their Amalgamate, which holds them itself: they need no file.
+    let nested: Vec<(u64, DesignLink)> =
+        part.doc.links.iter().filter(|(c, _)| !part.doc.amalgam_new.contains_key(c)).map(|(c, l)| (*c, l.clone())).collect();
     for (c, inner) in nested {
         let name = part.doc.components.iter().find(|x| x.id == c).map(|x| x.name.clone()).unwrap_or_default();
         let inner_file = resolve(part.design_path(), &inner.path).display().to_string();

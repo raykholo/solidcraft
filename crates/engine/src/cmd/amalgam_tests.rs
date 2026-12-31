@@ -1394,6 +1394,95 @@ fn ten_m3_amalgam_nuts_are_one_parts_list_row_and_a_second_size_is_another() {
     assert!(s.model.results.iter().all(|result| result.error.is_none()));
 }
 
+/// A `Part` with a 100 x 100 x 10 `Plate`, holding the mixed tool at `a` and `b`: each place
+/// takes 54*PI off the plate and holds one nut. Returns the part, its placement and the feature.
+fn part_with_nuts(file: &str) -> (Session, u64, u64, u64) {
+    let mut s = Session::default();
+    let part = run(&mut s, "component.create", json!({"name": "Part", "grounded": false}))["component"].as_u64().unwrap();
+    let placed = s.doc.occurrences.last().unwrap().id;
+    run(&mut s, "solid.box", json!({"length": 100, "width": 100, "height": 10, "body_name": "Plate"}));
+    seeds(&mut s, &[("a", 25.0, 25.0), ("b", 75.0, 75.0)]);
+    let owner = run(
+        &mut s,
+        "solid.amalgamate",
+        json!({"path": file, "seeds": [seed("a"), seed("b")], "remove_from": "Plate", "add_to": "Plate"}),
+    )["feature"]
+        .as_u64()
+        .unwrap();
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    (s, part, placed, owner)
+}
+
+/// Every plate in the design has lost 54*PI at each of its two places.
+fn check_plates(s: &Session, plates: usize) {
+    assert!(s.model.results.iter().all(|r| r.error.is_none()));
+    let names: Vec<_> = bodies(s).into_iter().filter(|name| name.starts_with("Plate")).collect();
+    assert_eq!(names.len(), plates, "{names:?}");
+    for name in names {
+        assert!((volume(s, &name) - (100_000.0 - 108.0 * PI)).abs() < 1e-3, "{name}: {}", volume(s, &name));
+    }
+}
+
+/// An independent copy of a part places its own nuts, once: 2 parts x 2 places = 4 nuts of the
+/// one definition, each in its own part, where the nuts' placements used to be copied as well.
+#[test]
+fn a_copied_part_places_its_own_new_bodies_once() {
+    let dir = crate::tests::Folder::new("amalgamate-new-copied-part");
+    let file = dir.path("cup.sc");
+    new_body_tool(&file, true);
+    let (mut s, part, _, owner) = part_with_nuts(&file);
+    let (nut, before) = new_places(&s, owner);
+    let copied = run(&mut s, "component.paste_new", json!({"component": part, "translate": [0, 200, 0]}))["component"].as_u64().unwrap();
+    check_plates(&s, 2);
+    let copy = s.doc.features.iter().find(|f| f.component == copied && matches!(f.kind, FeatureKind::Amalgamate { .. })).unwrap().id;
+    assert_eq!(new_places(&s, owner), (nut, before));
+    let (same, places) = new_places(&s, copy);
+    assert_eq!((same, places.len()), (nut, 2));
+    assert_eq!(s.doc.amalgam_new.len(), 1);
+    for parent in [part, copied] {
+        assert_eq!(s.doc.occurrences.iter().filter(|o| o.parent == parent && o.component == nut).count(), 2);
+    }
+    // The part, its copy and four nuts.
+    assert_eq!(s.doc.occurrences.len(), 6);
+}
+
+/// Pasted into another design, the part brings its nut's definition, made before the Amalgamate
+/// that uses it, and two nuts beside its own placement: 3 placements.
+#[test]
+fn a_part_pasted_into_another_design_brings_its_new_bodies_once() {
+    let dir = crate::tests::Folder::new("amalgamate-new-foreign-part");
+    let file = dir.path("cup.sc");
+    new_body_tool(&file, true);
+    let (source, _, placed, _) = part_with_nuts(&file);
+    let mut s = Session::default();
+    s.foreign_copy = crate::ForeignCopy::of(&source, Vec::new(), vec![vec![placed]]).ok().map(std::sync::Arc::new);
+    run(&mut s, "component.paste_from_design", json!({}));
+    check_plates(&s, 1);
+    let owner = s.doc.features.iter().find(|f| matches!(f.kind, FeatureKind::Amalgamate { .. })).unwrap().id;
+    let (nut, places) = new_places(&s, owner);
+    assert_eq!((places.len(), s.doc.amalgam_new.len(), s.doc.occurrences.len()), (2, 1, 3));
+    assert!(s.doc.feature_index(s.doc.links[&nut].feature).unwrap() < s.doc.feature_index(owner).unwrap());
+}
+
+/// A packaged design needs no tool file: its nuts stay with their Amalgamate (the file is gone
+/// when the package is opened), and not as loose parts of their own.
+#[test]
+fn a_packaged_design_keeps_new_bodies_with_their_places() {
+    let dir = crate::tests::Folder::new("amalgamate-new-package");
+    let file = dir.path("cup.sc");
+    new_body_tool(&file, true);
+    let (mut s, _, _, owner) = part_with_nuts(&file);
+    let package = dir.path("package.sc");
+    let reply = run(&mut s, "file.package", json!({"path": package}));
+    assert!(reply["not_included"].as_array().is_none_or(Vec::is_empty), "{reply}");
+    std::fs::remove_file(&file).unwrap();
+    let mut opened = Session::default();
+    run(&mut opened, "doc.open", json!({"path": package}));
+    check_plates(&opened, 1);
+    assert_eq!(new_places(&opened, owner), new_places(&s, owner));
+    assert_eq!(opened.doc.occurrences.len(), 3);
+}
+
 /// Removing `a` and reordering `b,c` keeps `b`'s id, name and hidden path, plus the
 /// shared definition look (the current appearance model has no per-occurrence look).
 /// Translating the seed sketch by (10,20,0) moves `b` from (75,75,10) to (85,95,10).
