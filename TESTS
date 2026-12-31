@@ -1,0 +1,8 @@
+solidcore-ops issue_32976
+solidcore-kernel blend::fillet_law
+solidcore-blend fillet_intersector
+solidcore-ops a_smooth_
+solidcore-ops smooth_rounds_of_a_swept
+solidcore-ops fork_6eecf04
+solidcore-ops variable_round
+solidcraft-engine arc_smooth_round_saved
