@@ -1,0 +1,8 @@
+solidcraft-kernel-solidcore surface_trim
+solidcraft-kernel-solidcore surface_extend
+solidcraft-engine extend
+solidcraft-engine mutual
+solidcore-ops extend
+solidcore-kernel trim_extend
+solidcraft-doc eval_surface
+solidcore-kernel geodesic_offset
