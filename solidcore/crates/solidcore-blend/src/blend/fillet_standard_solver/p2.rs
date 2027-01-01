@@ -4585,18 +4585,18 @@ impl super::p1::LinearCrossSectionFsg {
             || rail1.is_degenerate(k, approx_tol_3d, None)?
             || rail2.is_degenerate(k, approx_tol_3d, None)?
         {
-            return Ok(None);
+            { std::eprintln!("CHORDDIAG none at line 4588"); return Ok(None) };
         }
         let corners =
             fillet_curve_corners(center_line, rail1, rail2, corner_angle(ball.ang_tol_rad))?;
         if !corners.is_empty() {
-            return Ok(None);
+            { std::eprintln!("CHORDDIAG none at line 4593"); return Ok(None) };
         }
         let [s1, s2] = surfaces;
         let (SurfaceKind::OffsetSurface(o1), SurfaceKind::OffsetSurface(o2)) =
             (s1.kind(), s2.kind())
         else {
-            return Ok(None);
+            { std::eprintln!("CHORDDIAG none at line 4599"); return Ok(None) };
         };
         // a round's face, for a chamfer held at every station only: its net, where that lies
         // within the tolerance of the round (the certificate encloses no chord on a round by its
@@ -4626,7 +4626,7 @@ impl super::p1::LinearCrossSectionFsg {
                 | SurfaceKind::Cone(_)
                 | SurfaceKind::Sphere(_)
                 | SurfaceKind::Torus(_) => planes = false,
-                _ => return Ok(None),
+                _ => { std::eprintln!("CHORDDIAG none at line 4629"); return Ok(None) },
             }
         }
         // the rails' start: the wedge between the faces there, from the centre's offsets
@@ -4634,7 +4634,7 @@ impl super::p1::LinearCrossSectionFsg {
         let ivl = rail1.natural_interval();
         for t in [ivl.min(), ivl.max()] {
             if rail1.evaluate_point(t)?.distance(rail2.evaluate_point(t)?) < approx_tol_3d {
-                return Ok(None);
+                { std::eprintln!("CHORDDIAG none at line 4637"); return Ok(None) };
             }
         }
         let s0 = center_line.natural_interval().min();
@@ -4668,7 +4668,7 @@ impl super::p1::LinearCrossSectionFsg {
         let (offsets, chamfer) = match (solver_type, ball.radii, ball.chord) {
             (FilletSolverType::ConstRadius, Some(r), _) => {
                 if !(r[0] > approx_tol_3d && r[1] > approx_tol_3d) {
-                    return Ok(None);
+                    { std::eprintln!("CHORDDIAG none at line 4671"); return Ok(None) };
                 }
                 let sizes = match ball.chamfer {
                     Some(c) if c.holds(r) => c,
@@ -4689,7 +4689,7 @@ impl super::p1::LinearCrossSectionFsg {
             }
             (FilletSolverType::ConstDist, _, None) => {
                 let Some(c) = ball.chamfer else {
-                    return Ok(None);
+                    { std::eprintln!("CHORDDIAG none at line 4692"); return Ok(None) };
                 };
                 let sizes = match c.station_size() {
                     Some(StationSize::Angle(_)) if planes => c.at_wedge(wedge)?,
@@ -4699,7 +4699,7 @@ impl super::p1::LinearCrossSectionFsg {
                 };
                 (sizes.offsets()?, sizes)
             }
-            _ => return Ok(None),
+            _ => { std::eprintln!("CHORDDIAG none at line 4702"); return Ok(None) },
         };
         // between planes the chord is the plane through the feet, exact (#2486)
         if planes {
@@ -4746,12 +4746,13 @@ impl super::p1::LinearCrossSectionFsg {
             // a held section lies in the plane of the two faces' normals at its feet
             let across = |t| Ok(normal_at(b1, w1, t)?.cross(normal_at(b2, w2, t)?));
             if rails_fold([&*rail1, &*rail2], approx_tol_3d, across)? {
-                return Ok(None);
+                { std::eprintln!("CHORDDIAG none at line 4749"); return Ok(None) };
             }
         }
         // beside a cylinder the chord is a plane too where the leader runs along both faces.
         // The traced construction solves for the normals' crossing there, which is nearly
         // singular close to the widest section
+        std::eprintln!("CHORDDIAG reached");
         if let Some(made) = chord_on_cylinders(
             k,
             approx_tol_3d,
@@ -4829,21 +4830,21 @@ fn chord_on_cylinders(
                                 .iter()
                                 .all(|w| w.partial_cmp(&weight) == Some(core::cmp::Ordering::Equal))
                         {
-                            return Ok(None);
+                            { std::eprintln!("CHORDDIAG none at line 4832"); return Ok(None) };
                         }
                     }
-                    _ => return Ok(None),
+                    _ => { std::eprintln!("CHORDDIAG none at line 4835"); return Ok(None) },
                 }
                 cylinder = true;
             }
-            _ => return Ok(None),
+            _ => { std::eprintln!("CHORDDIAG none at line 4839"); return Ok(None) },
         }
         if !AnalyticSupport::label_stands(k, face)? {
-            return Ok(None);
+            { std::eprintln!("CHORDDIAG none at line 4842"); return Ok(None) };
         }
     }
     if !cylinder {
-        return Ok(None);
+        { std::eprintln!("CHORDDIAG none at line 4846"); return Ok(None) };
     }
     let ivl = center_line.natural_interval();
     let (s0, s1) = (ivl.min(), ivl.max());
@@ -4871,25 +4872,25 @@ fn chord_on_cylinders(
             .unitize()?;
         *signed = offset.signed_offset_along(k, *foot_uv, normal)?;
         if !signed.is_finite() {
-            return Ok(None);
+            { std::eprintln!("CHORDDIAG none at line 4874"); return Ok(None) };
         }
         *inward = normal * signed.signum();
     }
     let offsets = inputs.offsets.map(f64::abs);
     if !chamfer.holds(offsets) {
-        return Ok(None);
+        { std::eprintln!("CHORDDIAG none at line 4880"); return Ok(None) };
     }
     let blend = classify_supports(k, bases, &inputs)?;
     if chord_implicit(&blend).is_none() {
-        return Ok(None);
+        { std::eprintln!("CHORDDIAG none at line 4884"); return Ok(None) };
     }
     // Prove the leader straight along this spine, rather than accepting a sampled line.
     let (points, _) = center_line.control_polygon()?;
     let Some(&first) = points.first() else {
-        return Ok(None);
+        { std::eprintln!("CHORDDIAG none at line 4889"); return Ok(None) };
     };
     let Some(origin_cross) = expansion::cross(first, blend.dir) else {
-        return Ok(None);
+        { std::eprintln!("CHORDDIAG none at line 4892"); return Ok(None) };
     };
     if !points.iter().all(|p| {
         expansion::cross(*p, blend.dir).is_some_and(|cross| {
@@ -4899,7 +4900,7 @@ fn chord_on_cylinders(
                 .all(|(a, b)| expansion::is_zero(&expansion::sub(a, b)))
         })
     }) {
-        return Ok(None);
+        { std::eprintln!("CHORDDIAG none at line 4902"); return Ok(None) };
     }
     let on_line = |c: Point3| blend.point + blend.dir * (c - blend.point).dot(blend.dir);
     let centres = [
@@ -4910,11 +4911,12 @@ fn chord_on_cylinders(
     for ((ends, face), rail) in feet.iter_mut().zip(&blend.faces).zip(rails) {
         for ((end, centre), s) in ends.iter_mut().zip(centres).zip([s0, s1]) {
             let Some(foot) = face.foot(centre) else {
-                return Ok(None);
+                { std::eprintln!("CHORDDIAG none at line 4913"); return Ok(None) };
             };
             let gap = foot.distance(rail.evaluate_point(s)?);
+            std::eprintln!("CHORDDIAG gap {gap:e} tol {tol:e}");
             if !gap.is_finite() || gap > tol {
-                return Ok(None);
+                { std::eprintln!("CHORDDIAG none at line 4917"); return Ok(None) };
             }
             *end = foot;
         }
@@ -4939,7 +4941,7 @@ fn chord_on_cylinders(
         },
     )?
     else {
-        return Ok(None);
+        { std::eprintln!("CHORDDIAG none at line 4942"); return Ok(None) };
     };
     Ok(Some(FlatChord { surface, rails, uv }))
 }
@@ -5285,7 +5287,7 @@ fn plane_through_chord_feet(
     let along = a1 - a0;
     let across = b0 - a0;
     let (Ok(x), Ok(y)) = (along.unitize(), across.unitize()) else {
-        return Ok(None);
+        { std::eprintln!("CHORDDIAG none at line 5288"); return Ok(None) };
     };
     let sx = along.length() / (s1 - s0);
     let plane = Plane::new(
@@ -5327,7 +5329,7 @@ fn plane_through_chord_feet(
             )
         };
         let (Some(w0), Some(w1)) = (project(f[0], s0)?, project(f[1], s1)?) else {
-            return Ok(None);
+            { std::eprintln!("CHORDDIAG none at line 5330"); return Ok(None) };
         };
         if let SurfaceKind::Cone(cone) = face.kind() {
             // A line in UV must be a generator, not a winding across the periodic seam.
@@ -5337,7 +5339,7 @@ fn plane_through_chord_feet(
                 (w0.x, w1.x)
             };
             if a.partial_cmp(&b) != Some(core::cmp::Ordering::Equal) {
-                return Ok(None);
+                { std::eprintln!("CHORDDIAG none at line 5340"); return Ok(None) };
             }
         }
         *fuv = w0;
