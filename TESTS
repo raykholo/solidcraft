@@ -1,0 +1,10 @@
+solidcraft-kernel-solidcore surface_trim
+solidcraft-kernel-solidcore splitface
+solidcraft-engine mutual_trim
+solidcraft-engine only_touches
+solidcore-ops only_touches
+solidcraft-engine split_face
+solidcraft-kernel-solidcore a_trim_tells_a_tool
+solidcraft-engine surface_fillet
+solidcore-ops split::tests
+solidcraft-smlib split
