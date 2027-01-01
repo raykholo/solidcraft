@@ -1367,6 +1367,10 @@ pub struct SolveApp {
     pub status_use_rebuilt: bool,
     /// The bodies it names, to switch those alone; empty for every kept one.
     pub(crate) status_rebuilt_bodies: Vec<String>,
+    /// A design that opened as another build's saved model is rebuilt only once it is changed
+    /// ([`timeline::tick_open_rebuild`]): in a browser tab, whose memory the rebuild of a large
+    /// design can use up while the design is only looked at.
+    pub(crate) rebuild_once_changed: bool,
     /// The mesh body the status message refuses: the toast offers Convert Mesh on it ([`mesh_refusal`]).
     pub(crate) status_refused_mesh: Option<String>,
     /// The design (by session and revision) last looked at for an edit a kept body ignores.
@@ -1920,6 +1924,7 @@ impl SolveApp {
             status_save_sc: false,
             status_use_rebuilt: false,
             status_rebuilt_bodies: Vec::new(),
+            rebuild_once_changed: cfg!(target_arch = "wasm32"),
             status_refused_mesh: None,
             kept_seen: None,
             status_sticky_at: None,

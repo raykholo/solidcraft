@@ -4067,7 +4067,7 @@ impl Session {
 
     /// The document is not the one its file holds: compared once per pair of documents and
     /// revision ([`DirtyAnswer`]).
-    fn document_differs(&self) -> bool {
+    pub fn document_differs(&self) -> bool {
         if Arc::ptr_eq(&self.doc, &self.saved) {
             return false;
         }
