@@ -1,0 +1,6 @@
+solidcraft-engine taper
+solidcore-ops draft
+solidcore-sweep extrude
+solidcraft-smlib extrude
+solidcraft-kernel-solidcore taper
+solidcraft-engine spline_keep
