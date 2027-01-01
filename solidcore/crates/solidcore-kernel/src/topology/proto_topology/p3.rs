@@ -64,6 +64,10 @@
 //!   ([`ProtoTopologyManager::absorb_pieces_of_edge_in_face`]): the replacement holds every
 //!   piece of the edge in the face, so a piece left out was imprinted twice and related to one
 //!   edge of the other B-rep twice ("another entity is already related to the other one").
+//!   Replacement first intersects the edge with the other face's supporting surface and
+//!   trim-classifies only its shared ranges. Trim classification alone assumes the curve
+//!   lies on that surface: extending a partial coincidence to the whole edge otherwise
+//!   puts curved portions that leave the surface into the shared boundary.
 //! - **Removed proto edges** (SolidCraft fix, tangency-labs/smlib 93efd6d, UB-239).
 //!   Upstream's `SplitIntersectingProtoEdges` deletes the combined-away proto edge while
 //!   other proto edges (overlap lists) still name it (`CombineProtoEdge` hands its
@@ -3871,7 +3875,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 }
             }
         } else if (e1.is_some() && f2.is_some()) || (f1.is_some() && e2.is_some()) {
-            // SrcTopo Edge-Face branch: use the Edge->Curve
+            // A shared stretch is not the whole edge. CurveOnClassify tests trims,
+            // assuming its curve already lies on the face's supporting surface.
+            // Establish that premise before replacing the overlapping definitions.
+            let face = f1.or(f2).ok_or(dangling("face is null"))?;
             let edge = e1.or(e2).ok_or(dangling("edge is null"))?;
             let handle = geometry
                 .edge_curve(edge)
@@ -3886,8 +3893,32 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 .topology_tolerance(edge)
                 .ok_or(dangling("edge is unknown"))?;
             let curve_tol = max2(tol, edge_tol);
-            let mut cc1 = new_curve_classification(k, handle, ivl, curve_tol)?;
-            let mut cc2 = new_curve_classification(k, handle, ivl, curve_tol)?;
+            let mut surface = geometry
+                .face_surface(face)
+                .flatten()
+                .and_then(|s| geometry.surface(s))
+                .ok_or(dangling("face has no surface"))?
+                .clone_for_evaluation_keeping_definition()?;
+            // This solve establishes support coincidence only. The owning face's
+            // trims are classified below, with their normal mutable cache context.
+            let _ = surface.set_owner(None);
+            let domain = geometry
+                .face_uv_domain(face)
+                .ok_or(dangling("face is unknown"))?;
+            let face_tol = geometry
+                .topology_tolerance(face)
+                .ok_or(dangling("face is unknown"))?;
+            // The same pair tolerance used by the following face classification.
+            let shared_tol = xsect_tol_3d_from_zones(k, curve_tol, face_tol);
+            let shared = surface.global_curve_intersect_in::<CurveHandle>(
+                k,
+                [None, None],
+                None,
+                &domain,
+                curve_of(&*geometry, Some(handle))?,
+                &ivl,
+                shared_tol,
+            )?;
 
             // Pick a SrcFace object for the SrcEdge object
             let faces = geometry.edge_faces(edge)?;
@@ -3898,25 +3929,32 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 f2 = Some(first);
             }
 
-            // Classify Edge->Curve against both SrcFaces
-            geometry.face_curve_on_classify_mut(
-                k,
-                f1.ok_or(dangling("face is null"))?,
-                true,
-                &mut cc1,
-            )?;
-            geometry.face_curve_on_classify_mut(
-                k,
-                f2.ok_or(dangling("face is null"))?,
-                true,
-                &mut cc2,
-            )?;
+            for sol in shared.as_slice() {
+                if sol.solution_type != SolutionType::RangeOfValues {
+                    continue;
+                }
+                let span = Extent1d::from_min_max(sol.start.param(0)?, sol.end.param(0)?);
+                let mut cc1 = new_curve_classification(k, handle, span, curve_tol)?;
+                let mut cc2 = new_curve_classification(k, handle, span, curve_tol)?;
+                geometry.face_curve_on_classify_mut(
+                    k,
+                    f1.ok_or(dangling("face is null"))?,
+                    true,
+                    &mut cc1,
+                )?;
+                geometry.face_curve_on_classify_mut(
+                    k,
+                    f2.ok_or(dangling("face is null"))?,
+                    true,
+                    &mut cc2,
+                )?;
 
-            let _ = cc1.extract_geometry(k, &*geometry, &mut cc2, ExtractOptions::default())?;
-            geometry.set_point_class_parameters_mut(k, &mut cc1, false)?;
-            geometry.set_point_class_parameters_mut(k, &mut cc2, false)?;
-            cc1s.push(cc1);
-            cc2s.push(cc2);
+                let _ = cc1.extract_geometry(k, &*geometry, &mut cc2, ExtractOptions::default())?;
+                geometry.set_point_class_parameters_mut(k, &mut cc1, false)?;
+                geometry.set_point_class_parameters_mut(k, &mut cc2, false)?;
+                cc1s.push(cc1);
+                cc2s.push(cc2);
+            }
         }
 
         // For each curve classification, create the new PEs

@@ -142,6 +142,7 @@ use crate::curve::curve::p5::{make_curve_cache_with_zone_tol, memoized_cache_top
 use crate::curve::curve_cache::CurveCache;
 use crate::error::curve::CurveFailure;
 use crate::error::{native_failure, Failure, Result, SolidError, SM_ERR_NULL_POINTER};
+use crate::geom::expansion as exact;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent3d::Extent3d;
 use crate::geom::global_solver::{
@@ -165,6 +166,146 @@ const OP_GCI: &str = "curve::curve::p8::Curve::global_curve_intersect";
 
 /// `SM_BIG_ULONG`: no solution index yet.
 const NO_INDEX: usize = usize::MAX;
+
+/// The isolated contacts of a planar polynomial spline and a line. A tolerance
+/// range can contain several crossings, so a local solve inside that range is
+/// not a complete boundary partition. Read the same scalar Bernstein roots as
+/// the plane section instead. Exactly flat spans retain the general range
+/// construction; curves that stay within the band retain their existing fit.
+fn spline_line_contacts<O: SolutionObject>(
+    k: &Kernel,
+    spline: &Curve,
+    interval: &Extent1d,
+    line: &Curve,
+    line_interval: &Extent1d,
+    tolerance: f64,
+    handles: [Option<O>; 2],
+) -> Result<Option<SolutionArray<O>>> {
+    let CurveKind::BSpline(bsp) = spline.kind() else {
+        return Ok(None);
+    };
+    let affine = match line.kind() {
+        CurveKind::Line(_) => true,
+        CurveKind::BSpline(b) => b
+            .gw_nurb()
+            .is_some_and(|n| !n.is_rational() && n.degree() == 1 && n.cpts().len() == 2),
+        _ => false,
+    };
+    if !affine || spline.dim() != 3 || line.dim() != 3 {
+        return Ok(None);
+    }
+    let Some(nurb) = bsp.gw_nurb().filter(|n| !n.is_rational()) else {
+        return Ok(None);
+    };
+    let (lo, hi) = (line_interval.min(), line_interval.max());
+    if !(lo.is_finite() && hi.is_finite() && lo < hi) {
+        return Ok(None);
+    }
+    let origin = line.evaluate_point(k, lo)?;
+    let end = line.evaluate_point(k, hi)?;
+    let Some((length, direction)) = (end - origin).length_and_unit() else {
+        return Ok(None);
+    };
+    let mut across = None;
+    for p in nurb.cpts() {
+        let delta = Vec3::new(p.x, p.y, p.z) - origin;
+        if let Some((_, normal)) = direction.cross(delta).length_and_unit() {
+            across = Some((delta, normal.cross(direction)));
+            break;
+        }
+    }
+    let Some((in_plane, normal)) = across else {
+        return Ok(None);
+    };
+    // This is an exact coplanarity admission test, not an angular allowance.
+    // Subtract determinants before reading zero so the origin's rounding cannot
+    // make a non-planar control net appear planar.
+    let Some(base) = exact::det3(direction, in_plane, origin) else {
+        return Ok(None);
+    };
+    for p in nurb.cpts() {
+        let Some(at) = exact::det3(direction, in_plane, Vec3::new(p.x, p.y, p.z)) else {
+            return Ok(None);
+        };
+        if !exact::is_zero(&exact::sub(&at, &base)) {
+            return Ok(None);
+        }
+    }
+    let Some(roots) =
+        crate::surface::surface::plane_crossings::meetings(nurb, interval, origin, normal)
+    else {
+        return Ok(None);
+    };
+    if roots.is_empty() {
+        return Ok(None);
+    }
+    // An identically zero span is an overlap, whose ends and clipping belong
+    // to the existing range construction. Do not replace it with isolated roots.
+    for s in nurb.degree()..nurb.cpts().len() {
+        let (Some(&a), Some(&b)) = (nurb.knots().get(s), nurb.knots().get(s + 1)) else {
+            return Ok(None);
+        };
+        if a >= b || a >= interval.max() || b <= interval.min() {
+            continue;
+        }
+        let Some(hull) = s
+            .checked_sub(nurb.degree())
+            .and_then(|i| nurb.cpts().get(i..=s))
+        else {
+            return Ok(None);
+        };
+        let on_line = |p: &crate::nurbs::math::CPoint| {
+            exact::cross(Vec3::new(p.x, p.y, p.z) - origin, direction)
+                .is_some_and(|v| v.iter().all(|c| exact::is_zero(c)))
+        };
+        if hull.iter().all(on_line) {
+            return Ok(None);
+        }
+    }
+    // A real departure refutes a single fitted overlap. Without one leave the
+    // existing near-coincidence treatment unchanged. This reading only admits
+    // the construction; the contacts themselves are scalar polynomial roots.
+    let mut ends = vec![interval.min()];
+    ends.extend(&roots);
+    ends.push(interval.max());
+    let mut departed = false;
+    let mut previous = None;
+    for t in ends {
+        if let Some(a) = previous {
+            let p = spline.evaluate_point(k, 0.5 * (a + t))?;
+            departed |= (p - origin).cross(direction).length() > tolerance;
+        }
+        previous = Some(t);
+    }
+    if !departed {
+        return Ok(None);
+    }
+    let mut solutions = SolutionArray::new();
+    for t in roots {
+        let p = spline.evaluate_point(k, t)?;
+        let u = lo + (hi - lo) * ((p - origin).dot(direction) / length);
+        if !u.is_finite() || !line_interval.contains_value(u, 0.0) {
+            continue;
+        }
+        let gap = p.distance(line.evaluate_point(k, u)?);
+        if !(gap <= tolerance) {
+            return Ok(None);
+        }
+        let mut solution = Solution::new();
+        solution.solution_type = SolutionType::SingleValue;
+        solution.num_objects = 2;
+        solution.num_variables = 2;
+        for (slot, handle) in solution.objects.iter_mut().zip(handles) {
+            *slot = handle;
+        }
+        *solution.start.param_mut(0)? = t;
+        *solution.start.param_mut(1)? = u;
+        solution.start.solution_value = gap;
+        solution.end = solution.start;
+        solutions.add(&solution);
+    }
+    Ok(Some(solutions))
+}
 
 /// The optional inputs of [`Curve::global_curve_intersect`].
 #[derive(Debug, Clone, Copy)]
@@ -1159,6 +1300,64 @@ impl Curve {
             analytic_handles: opts.analytic_handles,
             analytic: [None, None],
         };
+
+        let contacts = spline_line_contacts(
+            k,
+            self,
+            interval,
+            other,
+            other_interval,
+            dist_tol,
+            opts.handles,
+        );
+        let contacts = match contacts {
+            Ok(contacts) => contacts,
+            Err(e) if e.is_cancelled() => return Err(e),
+            Err(_) => None,
+        };
+        if let Some(contacts) = contacts {
+            return Ok(contacts);
+        }
+        let contacts = spline_line_contacts(
+            k,
+            other,
+            other_interval,
+            self,
+            interval,
+            dist_tol,
+            [h_other, h_this],
+        );
+        let contacts = match contacts {
+            Ok(contacts) => contacts,
+            Err(e) if e.is_cancelled() => return Err(e),
+            Err(_) => None,
+        };
+        if let Some(contacts) = contacts {
+            let mut reversed = Vec::new();
+            for contact in contacts.as_slice() {
+                let mut contact = *contact;
+                let (t, u) = (contact.start.param(0)?, contact.start.param(1)?);
+                *contact.start.param_mut(0)? = u;
+                *contact.start.param_mut(1)? = t;
+                contact.end = contact.start;
+                for (slot, handle) in contact.objects.iter_mut().zip(opts.handles) {
+                    *slot = handle;
+                }
+                reversed.push(contact);
+            }
+            reversed.sort_by(|a, b| {
+                a.start
+                    .parameters
+                    .first()
+                    .copied()
+                    .unwrap_or(0.0)
+                    .total_cmp(&b.start.parameters.first().copied().unwrap_or(0.0))
+            });
+            for contact in reversed {
+                sols.add(&contact);
+            }
+            return Ok(sols);
+        }
 
         // special case: Line/Line, Line/Ellipse, Ellipse/Ellipse intersections
         if self.is_analytic() && other.is_analytic() {

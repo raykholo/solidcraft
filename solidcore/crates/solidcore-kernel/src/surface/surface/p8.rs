@@ -3219,36 +3219,10 @@ impl Surface {
             // A curve that lies in a plane over some knot spans and leaves it over
             // others (#19912): those spans become ranges, and the general solve looks for
             // crossings over the rest.
-            let split = if dist_to_surface <= distance_tolerance {
-                None
-            } else {
-                self.spans_in_plane(k, handles, curve, interval, distance_tolerance)?
-            };
-
-            // A curve with no span in the plane only touches it at places. It is taken for on
-            // the plane all along, as upstream does, and where it is farthest from it is noted,
-            // so that a boolean that lost a wave there is done again with the touches alone
-            // (`crate::kernel::AddedCrossings::with_touches`).
-            let split = match (split, self.kind()) {
-                (Some((ranges, _)), SurfaceKind::Plane(plane))
-                    if ranges.is_empty() && !k.contact_readings().crossings().takes_touches() =>
-                {
-                    if let Some(nurb) = b_spline_part(curve).and_then(BSplineCurve::gw_nurb) {
-                        let (origin, normal, _) = plane.is_planar();
-                        let dips = super::plane_crossings::dips_between(
-                            k,
-                            curve,
-                            nurb,
-                            interval,
-                            (origin, normal),
-                            distance_tolerance,
-                        )?;
-                        k.contact_readings().crossings().note_withheld(&dips);
-                    }
-                    None
-                }
-                (split, _) => split,
-            };
+            // A sampled projection residual cannot certify a whole knot span.
+            // Preserve only the spans proved inside the plane's band; solve the
+            // remaining intervals even when every projection sample was close.
+            let split = self.spans_in_plane(k, handles, curve, interval, distance_tolerance)?;
 
             // Otherwise: a range solution per dropped curve
             let Some((ranges, span_gaps)) = split else {

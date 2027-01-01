@@ -42,7 +42,12 @@ pub(super) struct LeftOut {
 /// The parameters inside `interval` where `curve`, whose control points are `nurb`'s, is on the
 /// plane through `origin` with unit normal `normal`, in order. `None` where they cannot be read
 /// (weights that are not positive, or a height that is no number).
-fn meetings(nurb: &NlCurve, interval: &Extent1d, origin: Point3, normal: Vec3) -> Option<Vec<f64>> {
+pub(crate) fn meetings(
+    nurb: &NlCurve,
+    interval: &Extent1d,
+    origin: Point3,
+    normal: Vec3,
+) -> Option<Vec<f64>> {
     let (p, cpts, knots) = (nurb.degree(), nurb.cpts(), nurb.knots());
     let rational = nurb.is_rational();
     let mut heights = Vec::new();

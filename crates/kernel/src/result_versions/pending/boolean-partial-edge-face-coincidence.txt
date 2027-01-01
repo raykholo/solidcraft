@@ -1,0 +1,1 @@
+boolean: partial edge-face coincidence no longer shares the whole curved edge; crossings after a flat spline strip retain their material
