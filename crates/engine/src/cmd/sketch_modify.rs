@@ -7779,6 +7779,18 @@ fn drawn_image(sk: &Sketch, c: usize, f: &dyn Fn(Vec2) -> Vec2) -> Option<(usize
                     return None;
                 }
             }
+            (CurveKind::EllipticalArc { c, m, r, a, b }, CurveKind::EllipticalArc { c: d, m: n, r: s, a: p, b: q })
+                if on(c, d) && alike(*r, *s) =>
+            {
+                let mut pairs = run(&[*a, *b], &[*p, *q], false, &|order| order.reversed)?;
+                pairs.push((*c, *d));
+                if on(m, n) {
+                    pairs.push((*m, *n));
+                } else if !same_place(opposite(f(at(m)), at(d)), at(n), NEAR) {
+                    return None;
+                }
+                pairs
+            }
             (CurveKind::Conic { a, b, apex, rho }, CurveKind::Conic { a: p, b: q, apex: top, rho: s }) if on(apex, top) && (rho - s).abs() < TOL => {
                 let mut pairs = run(&[*a, *b], &[*p, *q], false, &|_| true)?;
                 pairs.push((*apex, *top));
@@ -7888,7 +7900,12 @@ fn mirror(s: &mut Session, p: &Value) -> Result<Value> {
                         add_if_free(sk, ConstraintKind::Symmetric { p, q, l }, &mut cons)?;
                     }
                 }
-                if image != source && matches!(sk.curves.get(source).map(|c| &c.kind), Some(CurveKind::Circle { .. } | CurveKind::Ellipse { .. })) {
+                if image != source
+                    && matches!(
+                        sk.curves.get(source).map(|c| &c.kind),
+                        Some(CurveKind::Circle { .. } | CurveKind::Ellipse { .. } | CurveKind::EllipticalArc { .. })
+                    )
+                {
                     add_if_free(sk, ConstraintKind::Equal { a: source, b: image }, &mut cons)?;
                 }
             }

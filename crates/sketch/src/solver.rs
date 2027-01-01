@@ -1774,12 +1774,8 @@ fn block_refs(sk: &Sketch, b: &Block) -> Vec<Ref> {
     match b {
         Block::Closure { a, b } => vec![P(*a), P(*b)],
         Block::Arc { c, a, b } => vec![P(*c), P(*a), P(*b)],
-<<<<<<< HEAD
-        Block::EllipticalArc { curve, a, b } => vec![C(*curve), P(*a), P(*b)],
-||||||| 694e418236fc
-=======
         Block::LeadIn(points) => std::iter::once(points.corner).chain(points.sides).map(P).collect(),
->>>>>>> refs/tmp/main1231f
+        Block::EllipticalArc { curve, a, b } => vec![C(*curve), P(*a), P(*b)],
         Block::Frame { p, o, x, .. } => vec![P(*p), P(*o), P(*x)],
         Block::FrameLength { o, x, .. } => vec![P(*o), P(*x)],
         Block::FrameRadius { r, l0: Some(_), .. } => vec![C(*r)],

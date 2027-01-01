@@ -35,12 +35,8 @@ pub(super) fn block_constraint(b: &Block) -> Option<usize> {
         Block::User(ci, _) | Block::TangentAt(ci, _, _) => Some(*ci),
         Block::Closure { .. }
         | Block::Arc { .. }
-<<<<<<< HEAD
-        | Block::EllipticalArc { .. }
-||||||| 694e418236fc
-=======
         | Block::LeadIn(_)
->>>>>>> refs/tmp/main1231f
+        | Block::EllipticalArc { .. }
         | Block::Frame { .. }
         | Block::FrameLength { .. }
         | Block::FrameRadius { .. }

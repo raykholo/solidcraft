@@ -5608,15 +5608,9 @@ fn equal_kind(sk: &Sketch, a: usize, b: usize, cmd: &str) -> Result<ConstraintKi
     let size = |c: usize| match sk.curves.get(c).map(|c| &c.kind) {
         Some(CurveKind::Line { .. }) => Some(Size::Length),
         Some(CurveKind::Circle { .. } | CurveKind::Arc { .. }) => Some(Size::Radius),
-<<<<<<< HEAD
         Some(CurveKind::Ellipse { .. } | CurveKind::EllipticalArc { .. }) => Some(Size::HalfAxes),
-||||||| 694e418236fc
-        Some(CurveKind::Ellipse { .. }) => Some(Size::HalfAxes),
-=======
-        Some(CurveKind::Ellipse { .. }) => Some(Size::HalfAxes),
         // A curvature-continuous round has a radius as an arc does.
         Some(kind) if kind.lead_in().is_some() => Some(Size::Radius),
->>>>>>> refs/tmp/main1231f
         _ => None,
     };
     match (size(a), size(b)) {
