@@ -393,7 +393,7 @@ fn amalgamate_timeline_dialog_preserves_its_tool_and_only_authors_changed_parame
     let (dir, _) = example();
     let file = dir.0.join("tnut.sc");
     let mut tool = Session::default();
-    tool.execute("file.open", &json!({"path":file})).unwrap();
+    tool.execute("doc.open", &json!({"path":file})).unwrap();
     tool.execute("solid.amalgam_tag", &json!({"new":"Nut","name":"Nut tool"})).unwrap();
     tool.execute("file.save", &json!({"path":file})).unwrap();
     let mut app = SolveApp::new(Session::default(), Services::default());
@@ -446,7 +446,7 @@ fn amalgamate_reads_a_saved_tool_fills_the_form_and_ok_builds_the_expected_volum
     let (dir, _) = example();
     let file = dir.0.join("tnut.sc");
     let mut tool = Session::default();
-    tool.execute("file.open", &json!({"path": file})).unwrap();
+    tool.execute("doc.open", &json!({"path": file})).unwrap();
     tool.execute("solid.box", &json!({"length":2,"width":2,"height":2,"corner":[0,0,-2],"body_name":"Pocket","operation":"new"})).unwrap();
     tool.execute("solid.box", &json!({"length":1,"width":1,"height":3,"corner":[0,0,-2],"body_name":"Boss","operation":"new"})).unwrap();
     tool.execute("solid.amalgam_tag", &json!({"remove":"Pocket","add":"Boss","new":"Nut","name":"Seat tool"})).unwrap();
