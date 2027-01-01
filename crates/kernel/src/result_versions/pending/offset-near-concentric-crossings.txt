@@ -1,0 +1,1 @@
+offset: preserve resolved near-concentric crossings and one-sided trace jets; construct natural-chart seam trims and certify short arcs on closed edges without requiring a whole loop (#42040)

@@ -2704,6 +2704,13 @@ impl<O: ClassObject> CurveClassification<O> {
             let curve = cc_curve(self, geometry, OP_EDGE_INTERVAL)?;
             let straight = matches!(curve.kind(), CurveKind::Line(_))
                 && matches!(target.kind(), CurveKind::Line(_));
+            // Two resolved circle crossings bound distinct arcs, however thin
+            // the lens between them. Do not merge its two sides into one edge.
+            if !straight
+                && crate::curve::ellipse::circle_supports_cross(k, curve, target, xsect_tol_3d)?
+            {
+                continue;
+            }
             let on_edge = if straight {
                 let edge_ivl = edge_interval(geometry, edge)?;
                 straight_run_on_line(k, curve, &ivl.interval, target, &edge_ivl, xsect_tol_3d)?
@@ -5143,7 +5150,7 @@ pub(super) fn snap_tangent_touch_to_end<O: ClassObject>(
 
 /// Not upstream (WR-305): whether `curve` over `interval` runs along edge handle `edge`, whose
 /// curve is `edge_crv`, within `tol`: the piece's two ends are farther than `tol` apart (or the
-/// edge is closed and the piece goes all the way round it), and the piece of the edge's curve
+/// edge is closed), and the piece of the edge's curve
 /// between the drops of its two ends and the curve over
 /// `interval` are proved within `tol` of each other as wholes ([`curve_runs_along`]), never
 /// on samples. The drops only choose that edge piece: its ends' gaps to the interval's ends
@@ -5154,8 +5161,12 @@ pub(super) fn snap_tangent_touch_to_end<O: ClassObject>(
 /// along no stretch of an edge between two drops (a piece about as short as the band lies
 /// within it whatever its angle to the edge, as a sphere's arc clipping a box corner by about
 /// the tolerance, which cuts across the corner to the edge's vertex). It runs along the edge
-/// only all the way round a closed edge (its two ends one vertex): proved against the edge's
-/// whole curve. Otherwise it is left as the edge intersections left it, at its ends.
+/// only on a closed edge (its two ends one vertex). Close ends alone do not tell a whole
+/// loop from a short arc: a loop is proved against the whole edge; a short arc must also
+/// be tangent at both ends before the piece between its drops is proved within the band in
+/// both directions. This keeps a point-sized transverse crossing from becoming an edge run.
+/// An open edge's short piece is left as the edge intersections
+/// left it, at its ends.
 ///
 /// **A closed edge.** On an edge whose two ends are one vertex, the drops of a piece that
 /// runs along the edge through that vertex fall on either side of the edge's parameter seam,
@@ -5368,6 +5379,7 @@ fn curve_matches_edge(
     let Some((edge_ivl, closed)) = target(short)? else {
         return Ok(false);
     };
+<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
     if short && closed {
         // Close ends on a closed edge can bound a loop, or a piece shorter than `tol`, which only
         // `Proof::ControlPoints` goes on to look for, as for any other piece.
@@ -5375,6 +5387,18 @@ fn curve_matches_edge(
         if loops || proof == Proof::Tubes {
             return Ok(loops);
         }
+||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
+    if short && closed {
+        // Close ends on a closed edge can bound a loop.
+        return curve_runs_along(k, curve, interval, edge_crv, &edge_ivl, tol);
+=======
+    // Close ends on a closed edge can bound either a loop or a short arc. A proof
+    // against the whole edge settles a loop, but its absence says nothing about
+    // the arc between the drops. That arc (including a seam crossing) still needs
+    // the same two-way enclosure as a piece whose ends are farther apart.
+    if short && closed && curve_runs_along(k, curve, interval, edge_crv, &edge_ivl, tol)? {
+        return Ok(true);
+>>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
     }
     let mut params = [0.0; 2];
     for (p, s) in ends.into_iter().zip(params.iter_mut()) {
@@ -5386,6 +5410,16 @@ fn curve_matches_edge(
         *s = drop.parameter;
     }
     let [s0, s1] = params;
+    if short
+        && closed
+        && !tangent_to_edge_at_ends(
+            k,
+            (curve, [interval.min(), interval.max()]),
+            (edge_crv, params),
+        )?
+    {
+        return Ok(false);
+    }
     if short && !closed && s0.is_finite() && s0 == s1 {
         return piece_within_band(k, curve, interval, edge_crv, params, tol);
     }
@@ -5687,6 +5721,129 @@ mod tests {
             ivl.interval = Extent1d::from_min_max(w[0], w[1]);
         }
         (geo, cc)
+    }
+
+    /// Two unit circles with centres `e` apart cross at `x=e/2`,
+    /// `y=+/-sqrt(1-e^2/4)`. Their entire Hausdorff gap is at most `e`,
+    /// below the fit band; their half-circle arcs still bound a lens and must
+    /// not classify as one edge. The old interval test certified only the gap
+    /// and marked the middle Edge. Concentric circles are the unchanged neighbour.
+    /// Reflected and turned planes, swapped operands and unlabelled rational
+    /// curves use the same proof, rather than analytic labels or a world axis.
+    #[test]
+    fn crossing_circle_arcs_inside_the_fit_band_remain_distinct_edges() {
+        use crate::curve::ellipse::{Ellipse, EllipseOptions};
+
+        let k = Kernel::default();
+        for (x, y) in [(Vec3::X, Vec3::Y), (-Vec3::X, Vec3::Y), (Vec3::Y, Vec3::Z)] {
+            for gap in [0.0, 1.0 / 1_048_576.0] {
+                let circle = |centre| {
+                    let e = Ellipse::new_circle(
+                        &k,
+                        centre,
+                        x,
+                        y,
+                        Extent1d::from_raw(0.0, 360.0),
+                        1.0,
+                        &EllipseOptions::default(),
+                    )
+                    .unwrap();
+                    Curve::from(e.base().copy())
+                };
+                let a = circle(Point3::ZERO);
+                let b = circle(x * gap);
+                for (source, target) in [(&a, &b), (&b, &a)] {
+                    let (k, mut geo, mut cc, edge) = along_top_edge_by(source.copy(&k).unwrap());
+                    let EntityRef::Edge(id) = geo.entities[edge.0] else {
+                        unreachable!("edge handle");
+                    };
+                    let target_interval = target.natural_interval();
+                    geo.brep.edge_mut(id).unwrap().curve = Some(target.copy(&k).unwrap());
+                    geo.brep.edge_mut(id).unwrap().interval = target_interval;
+                    let ivl = cc.at_mut(0).unwrap();
+                    let interval = source.natural_interval();
+                    ivl.interval = Extent1d::from_min_max(interval.min(), interval.mid());
+                    for end in [&mut ivl.start, &mut ivl.end] {
+                        end.set_class_object(PointClassType::Edge, Some(edge));
+                    }
+                    cc.classify_edge_interval(&k, &geo, 0).unwrap();
+                    assert_eq!(
+                        cc.at(0).unwrap().mid.point_class(),
+                        if gap == 0.0 {
+                            PointClassType::Edge
+                        } else {
+                            PointClassType::Unknown
+                        }
+                    );
+                }
+            }
+        }
+    }
+
+    /// A closed unit rim also contains short arcs: at angular half-width `h`,
+    /// the ends are `2 sin h` apart, not evidence of a full turn. Here the
+    /// parameter half-width is `tol / (10 speed)`, so the chord is about `tol/5`.
+    /// The same-circle arc has zero geometric gap. Before the fix it was tested
+    /// against the entire rim and rejected: the rim's opposite point is almost
+    /// two units away. Reflection, a turned plane and operand exchange keep the
+    /// certificate; a full loop and a longer arc keep their previous answers.
+    #[test]
+    fn a_short_arc_of_a_closed_rim_is_not_a_whole_loop() {
+        use crate::curve::ellipse::{Ellipse, EllipseOptions};
+        let k = Kernel::default();
+        let tol = 1e-5_f64;
+        for (x, y) in [(Vec3::X, Vec3::Y), (Vec3::Y, Vec3::Z)] {
+            let circle = |x, y| {
+                Curve::from(
+                    Ellipse::new_circle(
+                        &k,
+                        Point3::ZERO,
+                        x,
+                        y,
+                        Extent1d::from_raw(0.0, 360.0),
+                        1.0,
+                        &EllipseOptions::default(),
+                    )
+                    .unwrap(),
+                )
+            };
+            let rim = circle(x, y);
+            let reflected = circle(-x, y);
+            for (source, target) in [(&rim, &reflected), (&reflected, &rim)] {
+                let whole = source.natural_interval();
+                let edge = target.natural_interval();
+                for fraction in [0.375, 0.5] {
+                    // The reflected circle's seam is at the other's half turn.
+                    let mid = whole.evaluate(fraction);
+                    let speed = source.evaluate(&k, mid, 1, true, false).unwrap()[1].length();
+                    for half in [tol / (10.0 * speed), whole.length() / 16.0] {
+                        let arc = Extent1d::from_min_max(mid - half, mid + half);
+                        let runs =
+                            curve_within_edge(&k, (source, &arc), (target, &edge), true, tol)
+                                .unwrap();
+                        assert!(runs);
+                    }
+                }
+                let loop_runs =
+                    curve_within_edge(&k, (source, &whole), (source, &whole), true, tol).unwrap();
+                assert!(loop_runs);
+            }
+            // A point-sized crossing also lies in the rim's band. Its transverse
+            // direction must keep it a point contact, as before.
+            let across = Curve::from(Line::from_points(
+                x - (x + y) * (tol / 10.0),
+                x + (x + y) * (tol / 10.0),
+                3,
+            ));
+            assert!(!curve_within_edge(
+                &k,
+                (&across, &across.natural_interval()),
+                (&rim, &rim.natural_interval()),
+                true,
+                tol,
+            )
+            .unwrap());
+        }
     }
 
     #[test]

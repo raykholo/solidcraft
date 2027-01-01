@@ -1,0 +1,1 @@
+offset: a boolean inside the operation proves the open crossing of a ball and an obliquely swept circle (#42040)

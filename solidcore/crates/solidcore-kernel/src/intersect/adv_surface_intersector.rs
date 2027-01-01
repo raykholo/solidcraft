@@ -845,6 +845,7 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
             let mut keep_curve = if !low_angle_start || self.probation_loop_is_large()? {
                 true
             } else {
+<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
                 match side_arcs::find(k, &self.base, &out.curves_3d, &mut drop_caches)? {
                     side_arcs::Found::Nothing => {}
                     // (dropped, as a trace that is not proved)
@@ -855,9 +856,79 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                     side_arcs::Found::Arc(arc, place) => {
                         side_arcs::take_as_trace(&mut self.base, arc);
                         proved_crossing = Some((place, side_arcs::samples(&self.base)?));
+||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
+                // `Err`: not proved, so the trace is dropped, as without this
+                let mut proved_arc = || -> Result<Option<Vec<_>>> {
+                    let Some(side) = side_arcs::prove(k, &self.base)? else {
+                        return Ok(None);
+                    };
+                    let known = self.base.is_point_on_curve_cached(
+                        k,
+                        side.found_at(k)?,
+                        &out.curves_3d,
+                        None,
+                        &mut drop_caches,
+                    )?;
+                    if known {
+                        return Ok(None);
+=======
+                // `Err`: not proved, so the trace is dropped, as without this
+                let mut proved_arc = || -> Result<bool> {
+                    if side_arcs::prove_circle_crossing(k, &self.base)? {
+                        return Ok(true);
                     }
+                    let Some(side) = side_arcs::prove(k, &self.base)? else {
+                        return Ok(false);
+                    };
+                    let known = self.base.is_point_on_curve_cached(
+                        k,
+                        side.found_at(k)?,
+                        &out.curves_3d,
+                        None,
+                        &mut drop_caches,
+                    )?;
+                    if known {
+                        return Ok(false);
+>>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
+                    }
+<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
                 }
                 proved_crossing.is_some()
+||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
+                    let Some(arc) = side.arc(k)? else {
+                        return Ok(None);
+                    };
+                    let known = side.is_among(k, &arc, &out.curves_3d, &mut drop_caches)?;
+                    Ok((!known).then_some(arc))
+                };
+                let arc = match proved_arc() {
+                    Err(e) if e.is_unported_or_cancelled() => return Err(e),
+                    Err(_) => None,
+                    Ok(arc) => arc,
+                };
+                if let Some(arc) = arc {
+                    side_arcs::take_as_trace(&mut self.base, arc);
+                    proved_crossing = true;
+                }
+                proved_crossing
+=======
+                    let Some(arc) = side.arc(k)? else {
+                        return Ok(false);
+                    };
+                    let known = side.is_among(k, &arc, &out.curves_3d, &mut drop_caches)?;
+                    if known {
+                        return Ok(false);
+                    }
+                    side_arcs::take_as_trace(&mut self.base, arc);
+                    Ok(true)
+                };
+                proved_crossing = match proved_arc() {
+                    Err(e) if e.is_unported_or_cancelled() => return Err(e),
+                    Err(_) => false,
+                    Ok(proved) => proved,
+                };
+                proved_crossing
+>>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
             };
 
             // turn m_vCurvePoints into an intersection curve
