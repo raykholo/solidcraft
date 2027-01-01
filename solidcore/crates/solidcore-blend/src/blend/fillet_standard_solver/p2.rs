@@ -5718,9 +5718,9 @@ mod tests {
             &k,
             1e-5,
             &leader,
-            &rails,
+            [&rails[0], &rails[1]],
             [&faces[0], &faces[1]],
-            &uv,
+            [&uv[0], &uv[1]],
             [&offsets[0], &offsets[1]],
             chamfer,
         )
