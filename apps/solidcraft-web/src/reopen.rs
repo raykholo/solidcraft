@@ -47,7 +47,32 @@ impl Notes {
     }
 }
 
-/// A design on screen since `since` has stayed long enough at `now` (seconds).
-pub fn stayed(since: f64, now: f64) -> bool {
-    now - since >= STAYS
+/// The design of the link, shown: watched until it has stayed.
+#[derive(Debug)]
+pub struct Shown {
+    /// The session it is open in.
+    design: u64,
+    /// Since when all its parts are drawn (seconds): `None` while they are still being meshed, and while
+    /// another design is in front of it.
+    since: Option<f64>,
+}
+
+impl Shown {
+    pub fn new(design: u64) -> Self {
+        Self { design, since: None }
+    }
+
+    pub fn design(&self) -> u64 {
+        self.design
+    }
+
+    /// Whether it has stayed shown with all its parts for [`STAYS`] at `now`, where the design in front is
+    /// `front` and its parts are still being meshed or not.
+    pub fn stayed(&mut self, front: u64, meshing: bool, now: f64) -> bool {
+        if front != self.design || meshing {
+            self.since = None;
+            return false;
+        }
+        now - *self.since.get_or_insert(now) >= STAYS
+    }
 }
