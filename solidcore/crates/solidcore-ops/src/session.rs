@@ -2565,33 +2565,6 @@ pub fn with_body<T: Answer>(
     body: &Body,
     f: impl FnOnce(&mut Kernel, &mut Brep) -> solidcore::Result<T>,
 ) -> Result<T> {
-<<<<<<< HEAD
-    body_changed_or_asked(call, body, true, f)
-}
-
-/// (not upstream) [`with_body`] for a question about `body` whose answer names its entities as
-/// `body` itself numbers them: the B-rep is put back as it was whatever `f` answers, so asking is
-/// no change of the body ([`crate::body::expecting_unchanged`] still finds it as it was).
-///
-/// # Errors
-/// As [`with_body`].
-pub(crate) fn ask_body<T: Answer>(
-    call: &'static str,
-    body: &Body,
-    f: impl FnOnce(&mut Kernel, &mut Brep) -> solidcore::Result<T>,
-) -> Result<T> {
-    body_changed_or_asked(call, body, false, f)
-}
-
-/// [`with_body`] (`keep`) or [`ask_body`].
-fn body_changed_or_asked<T: Answer>(
-    call: &'static str,
-    body: &Body,
-    keep: bool,
-    f: impl FnOnce(&mut Kernel, &mut Brep) -> solidcore::Result<T>,
-) -> Result<T> {
-||||||| 40bbfb198bf5
-=======
     let mut f = Some(f);
     let out = Cell::new(None);
     with_body_erased(
@@ -2619,79 +2592,10 @@ fn with_body_erased(
     f: &mut dyn FnMut(&mut Kernel, &mut Brep) -> solidcore::Result<Option<Error>>,
     discard: &mut dyn FnMut(),
 ) -> Result<()> {
->>>>>>> refs/tmp/main1231f
     if body.is_poisoned() {
         return Err(unfinished(call));
     }
     let mut stale = false;
-<<<<<<< HEAD
-    let r = run_on(call, &[("brep", body)], |k| {
-        let mut b = body.lock();
-        // (not upstream) a retry that must find the body as its failed attempt left it
-        // ([`crate::body::expecting_unchanged`]) keeps nothing on a body changed since
-        let edits = b.edits();
-        stale = crate::body::changed_since_expected(body, edits);
-        // the kernel puts the body back on a refusal or a panic; the panic is caught again
-        // here only to release the body before it goes on
-        let log_before = k.blend_face_log.clone();
-        let mut committed = false;
-        let r = catch_unwind(AssertUnwindSafe(|| {
-            let edit = |br: &mut Brep| f(k, br);
-            let keeps = |result: &solidcore::Result<T>| {
-                committed = kept(result) && keep && !stale;
-                committed
-            };
-            if keep {
-                b.with_rollback(edit, keeps)
-            } else {
-                // the very B-rep that came in goes back, not a copy of it: its write stamps
-                // (a caller's check of it, [`crate::blend`]'s `EntryChecked`) still stand
-                b.with_rollback_untouched(edit, keeps)
-            }
-        }));
-        if !committed || r.is_err() {
-            k.blend_face_log = log_before;
-            // put back as it was: as it was counted
-            b.reset_edits(edits);
-        } else {
-            crate::body::expected_change_kept(body);
-        }
-        drop(b);
-        r.unwrap_or_else(|p| resume_unwind(p))
-    });
-    if stale {
-||||||| 40bbfb198bf5
-    let r = run_on(call, &[("brep", body)], |k| {
-        let mut b = body.lock();
-        // (not upstream) a retry that must find the body as its failed attempt left it
-        // ([`crate::body::expecting_unchanged`]) keeps nothing on a body changed since
-        let edits = b.edits();
-        stale = crate::body::changed_since_expected(body, edits);
-        // the kernel puts the body back on a refusal or a panic; the panic is caught again
-        // here only to release the body before it goes on
-        let log_before = k.blend_face_log.clone();
-        let mut committed = false;
-        let r = catch_unwind(AssertUnwindSafe(|| {
-            b.with_rollback(
-                |br| f(k, br),
-                |result| {
-                    committed = kept(result) && !stale;
-                    committed
-                },
-            )
-        }));
-        if !committed || r.is_err() {
-            k.blend_face_log = log_before;
-            // put back as it was: as it was counted
-            b.reset_edits(edits);
-        } else {
-            crate::body::expected_change_kept(body);
-        }
-        drop(b);
-        r.unwrap_or_else(|p| resume_unwind(p))
-    });
-    if stale {
-=======
     let mut elsewhere = false;
     let r = run_with_erased(
         call,
@@ -2736,7 +2640,6 @@ fn with_body_erased(
         discard,
     );
     if stale || elsewhere {
->>>>>>> refs/tmp/main1231f
         return Err(Error::ChangedMeanwhile);
     }
     r
@@ -3065,6 +2968,24 @@ pub(crate) fn read_body<T: Answer>(
     f: impl FnOnce(&mut Kernel, &Brep) -> solidcore::Result<T>,
 ) -> Result<T> {
     read_held(call, body, |k, held| f(k, held))
+}
+
+/// Reads `body` as [`read_body`], refusing a question whose entities belong to a body changed
+/// since the enclosing retry's first attempt. The check and the question share the body guard.
+///
+/// # Errors
+/// As [`read_body`], or [`Error::ChangedMeanwhile`] when the retry's body has changed.
+pub(crate) fn ask_body<T: Answer>(
+    call: &'static str,
+    body: &Body,
+    f: impl FnOnce(&mut Kernel, &Brep) -> solidcore::Result<T>,
+) -> Result<T> {
+    read_held(call, body, |k, held| {
+        if crate::body::changed_since_expected(body, held.edits()) {
+            return Ok(Err(Error::ChangedMeanwhile));
+        }
+        f(k, held).map(Ok)
+    })?
 }
 
 /// [`read_body`] for a call that also reads what the body holds beside its B-rep (its proof,

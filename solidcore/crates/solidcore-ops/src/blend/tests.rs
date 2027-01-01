@@ -662,7 +662,6 @@ fn a_paired_riser_is_built_only_where_it_is_asked_for() {
     );
     assert!(coupled.is_ok(), "{coupled:?}");
 }
-<<<<<<< HEAD
 
 /// A 10 x 10 x 10 box.
 fn a_box() -> Body {
@@ -771,8 +770,6 @@ fn reading_the_places_of_the_edges_is_no_change_of_the_body() {
     assert_eq!(native_places(&body, None, &[2, 0]), Ok(Some(vec![2, 0])));
     assert_eq!(body.edits_now(), before);
 }
-||||||| 40bbfb198bf5
-=======
 
 /// A variable round is tried as before first, and in the other ways only where that is refused
 /// (#29650): the first that builds is the round, and where none does the first refusal is the
@@ -1564,4 +1561,3 @@ fn curvature_rounds_skip_the_touches_apart_second_try() {
     assert!(refused.is_err(), "{refused:?}");
     assert_eq!(take_touches_apart_runs(), 0);
 }
->>>>>>> refs/tmp/main1231f

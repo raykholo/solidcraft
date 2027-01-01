@@ -869,14 +869,8 @@ pub(super) fn separate_square_runs(
     edges: &[usize],
     size: f64,
 ) -> Result<Option<Vec<usize>>> {
-<<<<<<< HEAD
-    crate::session::ask_body("separate_square_runs", body, |k, b| {
-||||||| 40bbfb198bf5
-    with_body("separate_square_runs", body, |k, b| {
-=======
     // one run of joined edges, as most blends are, is told from the body as it is
     let runs = read_body("separate_square_runs", body, |_, b| {
->>>>>>> refs/tmp/main1231f
         let edge_order = order.map_or_else(|| b.edge_list().to_vec(), |o| o.edges.clone());
         let mut ends = Vec::new();
         for &i in edges {
