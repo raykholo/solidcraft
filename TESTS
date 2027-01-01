@@ -1,0 +1,5 @@
+solidcraft-engine chamfer_beside_a_seam
+solidcraft-engine chamfer
+solidcore-ops corner_splits
+solidcraft-kernel-solidcore chamfer
+solidcraft-engine fillet
