@@ -1451,8 +1451,8 @@ fn a_part_pasted_into_another_design_brings_its_new_bodies_once() {
     let file = dir.path("cup.sc");
     new_body_tool(&file, true);
     let (source, _, placed, _) = part_with_nuts(&file);
-    let mut s = Session::default();
-    s.foreign_copy = crate::ForeignCopy::of(&source, Vec::new(), vec![vec![placed]]).ok().map(std::sync::Arc::new);
+    let foreign_copy = crate::ForeignCopy::of(&source, Vec::new(), vec![vec![placed]]).ok().map(std::sync::Arc::new);
+    let mut s = Session { foreign_copy, ..Session::default() };
     run(&mut s, "component.paste_from_design", json!({}));
     check_plates(&s, 1);
     let owner = s.doc.features.iter().find(|f| matches!(f.kind, FeatureKind::Amalgamate { .. })).unwrap().id;
