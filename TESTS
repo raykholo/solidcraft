@@ -1,0 +1,5 @@
+solidcore-blend past_blended_corner
+solidcore-ops past_blended_corner
+solidcore-ops inside_edges_in_line
+solidcore-ops refused_beside_a_rounded_slope
+solidcraft-engine fillet_connected_rounds
