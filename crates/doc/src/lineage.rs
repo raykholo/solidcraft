@@ -2285,7 +2285,7 @@ pub(crate) fn legacy_picks_digest(bodies: &[crate::ModelBody], before: &crate::M
     if families.is_empty() {
         return 0;
     }
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = crate::file_hash::FileHasher::default();
     for members in families {
         let mut names: Vec<String> = members.iter().filter_map(|i| bodies.get(*i).map(|b| b.name.clone())).collect();
         names.sort();
