@@ -1,0 +1,1 @@
+boolean: spline-face iso trims must agree with their edges between drop stations (#42985)

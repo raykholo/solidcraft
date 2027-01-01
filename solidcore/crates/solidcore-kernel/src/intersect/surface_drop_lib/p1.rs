@@ -87,6 +87,10 @@
 //!   ends exactly there (`exact_iso_ends`), and the drop quality (`max_approx_dev`,
 //!   `max_drop_to_surf`) is measured at stations on that exact line, `(f, t)`, rather than
 //!   on the extrapolated one. Other curves are unchanged.
+//! - **Spline iso-line correspondence.** Unless the natural-boundary identity proves
+//!   the line, its same-parameter gap is enclosed over the interval before taking
+//!   the shortcut. Equal tangents and a few agreeing stations do not prove one
+//!   parameter pace along a curved boundary. An unproved candidate is traced.
 //! - **Not ported here.** The `SM_DEBUG_CODE` blocks, `Dump`, `Draw`,
 //!   `my_AssertAndDrawDropCurve` (graphics) and the `SM_ASSERT`s.
 
@@ -113,6 +117,7 @@ use crate::nurbs::b_spline_curve::{BSplineCurve, ControlPointForm};
 use crate::nurbs::b_spline_surface::{IsoCurveOptions, SurfParamType};
 use crate::nurbs::knots::Side;
 use crate::nurbs::math::NOZ;
+use crate::query::curve_surface_gap::trim_same_parameter_gap_bound_within;
 use crate::surface::surface::p2::{
     CreateUvTrimCurvePathType, DropCurveFail, DropCurveFailArgs, DropOutcome, UNSURE,
 };
@@ -1518,6 +1523,9 @@ impl Surface {
     /// within `approx_tol_3d` of the surface normal lines along that line. A curve that is
     /// the surface's iso curve at a side of `uv_domain` drops to its exact line, and its
     /// stations are taken on that line (not upstream, #18325: see `exact_iso_ends`).
+    /// On a spline surface, a line not known by that identity must also have its
+    /// same-parameter gap bounded over the whole interval. Stations alone cannot
+    /// establish that a curved boundary runs at the line's pace.
     ///
     /// # Errors
     ///
@@ -1721,6 +1729,29 @@ impl Surface {
             }
         }
         line.edit_parameterization(interval)?;
+        if exact.is_none() && matches!(self.kind(), SurfaceKind::BSpline(_)) {
+            // The tangent fixes the pace only at the start. A reparametrised arc can
+            // agree at every station above and still slip between them. Prove the
+            // candidate's correspondence, not just that both curves trace one arc;
+            // otherwise leave this curve to the regular UV trace in both callers.
+            let uv = Curve::from(line.clone());
+            let bound = trim_same_parameter_gap_bound_within(
+                k,
+                self,
+                curve,
+                &uv,
+                [interval.min(), interval.max()],
+                approx_tol_3d,
+                [approx_tol_3d, approx_tol_3d],
+                Some(64),
+            )?;
+            let Some(gap) = bound.filter(|g| *g <= approx_tol_3d) else {
+                return Ok(IsoDrop::none());
+            };
+            // The full distance bounds both its normal and tangential components.
+            max_drop = gap;
+            max_deviation = gap;
+        }
         Ok(IsoDrop {
             successful: true,
             max_drop_to_surf: max_drop,
@@ -2218,6 +2249,74 @@ mod tests {
             .expect("iso");
         assert!(r.successful);
         assert!(r.iso_uv_curve.is_some());
+    }
+
+    #[test]
+    fn an_iso_line_must_keep_the_edges_pace_between_stations() {
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::nurbs::math::{CPoint, NOW};
+
+        let k = Kernel::default();
+        let domain = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
+        let interval = Extent1d::from_min_max(0.0, 1.0);
+        for (distorted, transpose) in [(true, false), (true, true), (false, false)] {
+            let case = format!("distorted={distorted}, transpose={transpose}");
+            // S(u,v) = (f(u), v, 0), f(u) = u + u²(1-u)(u-1/2).
+            // f'(0)=1 and f(0)=0, f(1/2)=1/2, f(1)=1: the old shortcut's
+            // start derivative and both stations agree with C(t)=(t,0.3,0).
+            // But f(1/4)=61/256, so the gap there is 3/256 mm, not zero.
+            // The neighbouring affine patch has f(u)=u and must keep the shortcut.
+            let xs = if distorted {
+                [0.0, 0.25, 5.0 / 12.0, 0.875, 1.0]
+            } else {
+                [0.0, 0.25, 0.5, 0.75, 1.0]
+            };
+            let net: Vec<Vec<_>> = xs
+                .into_iter()
+                .map(|x| [0.0, 1.0].map(|y| CPoint::new(x, y, 0.0, NOW)).to_vec())
+                .collect();
+            let along = vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+            let across = vec![0.0, 0.0, 1.0, 1.0];
+            let (net, pu, pv, ku, kv, start) = if transpose {
+                let net = (0..2)
+                    .map(|v| (0..5).map(|u| net[u][v]).collect())
+                    .collect();
+                (net, 1, 4, across, along, Point2::new(0.3, 0.0))
+            } else {
+                (net, 4, 1, along, across, Point2::new(0.0, 0.3))
+            };
+            let net = crate::nurbs::srf_basic::Surface::new(net, pu, pv, ku, kv)
+                .unwrap_or_else(|e| panic!("{case}: net: {e:?}"));
+            let surface = Surface::from(BSplineSurface::from_nurb(net, false));
+            let curve = Curve::from(crate::curve::line::Line::from_points(
+                Point3::new(0.0, 0.3, 0.0),
+                Point3::new(1.0, 0.3, 0.0),
+                3,
+            ));
+            let iso = surface
+                .drop_iso_curve(&k, &domain, &curve, &interval, start, 1e-6)
+                .unwrap_or_else(|e| panic!("{case}: iso: {e:?}"));
+            assert_eq!(iso.successful, !distorted, "{case}");
+            let dropped = surface
+                .drop_and_trim_curve::<crate::topology::ObjectHandle>(
+                    &k, &domain, &curve, &interval, 1e-6, true, true, None,
+                )
+                .unwrap_or_else(|e| panic!("{case}: trace: {e:?}"));
+            assert_eq!(dropped.uv_curves.len(), 1, "{case}");
+            for j in 0..=16 {
+                let t = f64::from(j) / 16.0;
+                let uv = dropped.uv_curves[0]
+                    .evaluate_point(&k, t)
+                    .unwrap_or_else(|e| panic!("{case}: UV at {t}: {e:?}"));
+                let on = surface
+                    .evaluate_point(&k, Point2::new(uv.x, uv.y))
+                    .unwrap_or_else(|e| panic!("{case}: surface at {t}: {e:?}"));
+                assert!(
+                    on.distance(Point3::new(t, 0.3, 0.0)) <= 1e-6,
+                    "{case}: {t}: {on:?}"
+                );
+            }
+        }
     }
 
     #[test]
