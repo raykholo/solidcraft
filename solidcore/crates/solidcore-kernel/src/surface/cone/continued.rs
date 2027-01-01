@@ -11,8 +11,9 @@
 
 use crate::error::{Result, SolidError};
 use crate::geom::extent2d::Extent2d;
+use crate::geom::geom_utility::p1::line_coplanar_circle_intersect;
 use crate::kernel::Kernel;
-use crate::math::det;
+use crate::math::{det, Point3, Vec3, EFF_ZERO};
 use crate::nurbs::math::gamma;
 use crate::surface::cone::Cone;
 use crate::surface::continued::{at_most_a_turn, step_rows, widen};
@@ -24,6 +25,87 @@ use crate::surface::surface::Surface;
 const OP: &str = "surface::cone::Cone::continued";
 
 impl Cone {
+    /// The first transverse plane crossing past a cylindrical side, before the surface closes
+    /// on its other side. The plane is parallel to the cylinder's axis, so both crossings are
+    /// rulings and one arc length reaches the first one all along the side.
+    ///
+    /// `None` leaves the general intersection path in charge: a nonzero cone angle, a side
+    /// along the height, a plane not parallel to the axis, a tangent or missed circle, or no
+    /// crossing in the open part of the turn. No gap is subtracted from that open part.
+    ///
+    /// # Errors
+    /// Invalid plane coordinates or normal; errors reading the parameter box, proving the
+    /// source's analytic form, or intersecting the plane's line with the cylinder's circle.
+    pub fn distance_to_plane(
+        &self,
+        k: &Kernel,
+        dom: &Extent2d,
+        side: BoxSide,
+        origin: Point3,
+        normal: Vec3,
+    ) -> Result<Option<f64>> {
+        if ![origin.x, origin.y, origin.z, normal.x, normal.y, normal.z]
+            .iter()
+            .all(|x| x.is_finite())
+        {
+            return Err(SolidError::invalid_input(OP, "the plane is not finite"));
+        }
+        let norm = normal.length();
+        if !(norm.is_finite() && norm > 0.0) {
+            return Err(SolidError::invalid_input(
+                OP,
+                "the plane has no finite normal",
+            ));
+        }
+        let c = self.canonical();
+        // The plane is parallel up to rounding only (a mirrored or turned sheet's axis differs
+        // from the plane's by 1e-16): past that the crossing need not be a ruling, and one
+        // distance cannot end the whole edge on it.
+        if c.semi_angle_deg != 0.0
+            || side.is_u() == c.swap_uv
+            || normal.dot(c.origin.z_axis()).abs() > EFF_ZERO * norm
+        {
+            return Ok(None);
+        }
+        AnalyticSupport::check(k, &Surface::from(self.clone()))?;
+        let rows = step_rows(
+            &|uv| self.convert_uv_from_nurbs_to_step(k, uv),
+            dom,
+            side,
+            c.swap_uv,
+        )?;
+        let high = (rows.at - rows.sweep[1]).abs() <= (rows.at - rows.sweep[0]).abs();
+        let open = (360.0 - (rows.sweep[1] - rows.sweep[0])).to_radians();
+        let n = normal / norm;
+        let centre = c.origin.origin();
+        let foot = centre + n * (origin - centre).dot(n);
+        let along = c.origin.z_axis().cross(n) * c.radius;
+        // Reuse the circle intersector. Zero is the exact construction's contact band, not a
+        // new modelling tolerance: two distinct crossings must stay distinct here.
+        let hits =
+            line_coplanar_circle_intersect(foot, along, centre, c.origin.z_axis(), c.radius, 0.0)?;
+        if hits.len() != 2 {
+            return Ok(None);
+        }
+        let theta = rows.at.to_radians();
+        let radial = c.origin.x_axis() * det::cos(theta) + c.origin.y_axis() * det::sin(theta);
+        let outward = c.origin.z_axis().cross(radial) * if high { 1.0 } else { -1.0 };
+        let mut first: Option<f64> = None;
+        for t in hits {
+            let hit = foot + along * t - centre;
+            let angle = det::atan2(hit.dot(outward), hit.dot(radial));
+            let angle = if angle < 0.0 {
+                angle + std::f64::consts::TAU
+            } else {
+                angle
+            };
+            if angle > 0.0 && angle < open && first.is_none_or(|a| angle < a) {
+                first = Some(angle);
+            }
+        }
+        Ok(first.map(|angle| c.radius * angle))
+    }
+
     /// The cone continued naturally `distance` past side `side` of the face box `dom` (in the
     /// cone's NURBS parameters): its STEP domain widened at that side, by the angle
     /// `distance / r` (degrees) where the side runs along the axis (`r` the radius at the
@@ -190,6 +272,72 @@ mod tests {
             assert!((b.min().y - 0.0).abs() < 1e-12 && (b.max().y - 3.0).abs() < 1e-12);
             assert!(d.is_cylinder());
         }
+    }
+
+    /// Radius 20, height 40: the quarter sheet must finish at 359.865 degrees, giving
+    /// 20 * 40 * 359.865 * pi / 180 = 5024.66329015 square millimetres. Its other
+    /// crossing at 359.986 degrees must never add a tail. Mirroring grows the low side;
+    /// swapping UV must not change which way round is outward. 359.46 degrees is the
+    /// neighbouring crossing at 99.8 percent of the open turn, which already worked.
+    #[test]
+    fn a_plane_crossing_in_the_last_part_of_the_open_turn_is_reached_exactly() {
+        for swap in [false, true] {
+            for sign in [1.0, -1.0] {
+                let angles = if sign > 0.0 {
+                    [0.0, 90.0]
+                } else {
+                    [-90.0, 0.0]
+                };
+                let (c, dom) = cone(20.0, 20.0, 40.0, angles, [0.0, 40.0], swap);
+                let side = side_of(&c, &dom, false, sign > 0.0);
+                for (first, second) in [(359.865_f64, 359.986_f64), (359.46, 359.8)] {
+                    let mid = sign * (first + second) * 0.5;
+                    let half = (second - first) * 0.5;
+                    let n = Vec3::new(det::cos(mid.to_radians()), det::sin(mid.to_radians()), 0.0);
+                    let p =
+                        c.canonical().origin.origin() + n * (20.0 * det::cos(half.to_radians()));
+                    // the last: off the axis by a rounding error, as after a mirror
+                    for normal in [n, -n, n + Vec3::Z * 1.3e-16] {
+                        let distance = c.distance_to_plane(&k(), &dom, side, p, normal);
+                        let d = distance.unwrap().unwrap();
+                        let want = 20.0 * (first - 90.0).to_radians();
+                        assert!((d - want).abs() < 1e-8, "{d} vs {want}");
+                        let grown = c.continued(&k(), &dom, side, d).unwrap();
+                        let span = step_box(&grown).max().x - step_box(&grown).min().x;
+                        let area = 800.0 * span.to_radians();
+                        assert!((area - 800.0 * first.to_radians()).abs() < 1e-6, "{area}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A non-parallel plane, a tapered cone, a tangent, a miss, or crossings confined to
+    /// the source quarter still require the general intersection path, not a new refusal.
+    #[test]
+    fn a_plane_without_a_transverse_ruling_crossing_keeps_the_general_path() {
+        let (c, dom) = cone(20.0, 20.0, 40.0, [0.0, 90.0], [0.0, 40.0], false);
+        let side = side_of(&c, &dom, false, true);
+        let origin = c.canonical().origin.origin();
+        for (p, n) in [
+            (origin + Vec3::X * 20.0, Vec3::X),
+            (origin + Vec3::X * 21.0, Vec3::X),
+            (origin, Vec3::Z),
+            (origin, Vec3::X + Vec3::Z),
+        ] {
+            assert_eq!(c.distance_to_plane(&k(), &dom, side, p, n).unwrap(), None);
+        }
+        // Both intersections (30 and 60 degrees) are in the source quarter.
+        let n = Vec3::new(
+            det::cos(45_f64.to_radians()),
+            det::sin(45_f64.to_radians()),
+            0.0,
+        );
+        let p = origin + n * (20.0 * det::cos(15_f64.to_radians()));
+        assert_eq!(c.distance_to_plane(&k(), &dom, side, p, n).unwrap(), None);
+        let (tapered, dom) = cone(20.0, 10.0, 40.0, [0.0, 90.0], [0.0, 40.0], false);
+        let distance = tapered.distance_to_plane(&k(), &dom, side, p, n);
+        assert_eq!(distance.unwrap(), None);
     }
 
     #[test]

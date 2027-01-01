@@ -60,7 +60,7 @@ pub use solidcore::surface::extend::ExtendRefusal;
 use solidcore::surface::extend::{Continuity, Extended};
 use solidcore::surface::reach::curves_on_sides;
 use solidcore::surface::side::BoxSide;
-use solidcore::surface::surface::Surface;
+use solidcore::surface::surface::{Surface, SurfaceKind};
 use solidcore::topology::brep::p1 as brep_p1;
 use solidcore::topology::brep::p3 as brep_p3;
 use solidcore::topology::brep::sheet::{
@@ -1242,6 +1242,48 @@ pub fn extend_room_to_a_turn(
         Ok(Ok(room_to_a_turn(k, b, &picks)?))
     })
     .and_then(|r| r)
+}
+
+/// The exact first plane crossing past `edge` where one natural extension distance ends the
+/// whole edge on it: a whole cylindrical face and a plane parallel to its axis. The kernel
+/// computes the arc length without first constructing a closed trial sheet. `None` means the
+/// caller needs its general extend-and-intersect path; it is not a refusal.
+///
+/// # Errors
+/// An edge outside `order`, or the kernel's errors reading the face and its plane crossing.
+pub fn distance_to_plane(
+    sheet: &Body,
+    order: &Order,
+    edge: usize,
+    origin: [f64; 3],
+    normal: [f64; 3],
+) -> Result<Option<f64>> {
+    let picked = order.edges.get(edge).copied().ok_or(Error::Argument)?;
+    let [f] = order.faces.as_slice() else {
+        return Ok(None);
+    };
+    read_body("extend_distance_to_plane", sheet, |k, b| {
+        let Some(surf) = face_p2::surface(b, *f)? else {
+            return Ok(None);
+        };
+        let SurfaceKind::Cone(c) = surf.kind() else {
+            return Ok(None);
+        };
+        let holed = face_p2::loops(b, *f, false, None)?.len() != 1;
+        let dom = face_p2::uv_domain(b, *f)?;
+        let Ok(side) = whole_box_side(k, b, *f, surf, &dom, holed, picked)? else {
+            return Ok(None);
+        };
+        let [ox, oy, oz] = origin;
+        let [nx, ny, nz] = normal;
+        c.distance_to_plane(
+            k,
+            &dom,
+            side,
+            solidcore::Point3::new(ox, oy, oz),
+            solidcore::Vec3::new(nx, ny, nz),
+        )
+    })
 }
 
 /// Whether [`extend_sheet_measured`] grows face `f` of `b` past its edge `picked` by its trim
