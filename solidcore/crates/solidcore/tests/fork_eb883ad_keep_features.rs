@@ -1382,3 +1382,17 @@ fn a_lug_on_the_foot_of_its_bores_blend_is_no_boss_in_the_band() {
         assert!(e.is_err(), "round {is_round}: {e:?}");
     }
 }
+
+#[test]
+fn zz_counts() {
+    let mut rows = Vec::new();
+    for top in [0.0804391, 0.9195609, 0.499_999] {
+        for round in [false, true] {
+            for first in [true, false] {
+                let (_, f, e) = tapered_pin_plate(round, first, false, top);
+                rows.push(format!("top {top} round {round} first {first}: {f} {e}"));
+            }
+        }
+    }
+    panic!("{rows:#?}");
+}
