@@ -43,6 +43,9 @@
 //! | `passages_on_one_turn`, `middle_passage` (private)          | not upstream: a vertex image the continued curve passes on several turns, taken on the edge's (WR-736) |
 //!
 //! Deviations:
+//! - **Tangent neighbours trim in space.** A neighbour's UV trace is evaluated on
+//!   its extended offset surface and intersected with the actual 3D mate. Its
+//!   UV intersection parameter is not used as a parameter of an analytic mate.
 //! - **Disappearing periodic seams.** Genuine support roots bound each SSI
 //!   component's active interval. A seam outside that interval emits a boundary
 //!   event; its branch is identified by an already mated opposite boundary,
@@ -295,6 +298,7 @@ mod whole_conics;
 
 use crate::blend::fillet_section::interval::Ivl;
 use crate::blend::fillet_standard_solver::p1::CircularCrossSectionFsg;
+use crate::curve::crv_on_surf::CrvOnSurf;
 use crate::curve::curve::p1::GlobalPointSolveOptions;
 use crate::curve::curve::p2::{Curve, CurveKind};
 use crate::curve::curve::p4::is_closed_base;
@@ -8427,9 +8431,19 @@ impl OffsetGeometryCreation {
                     }
                 } // end pTanEu and its mate are marked checks
 
+<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
                 // If we didn't find a 3D vertex from the offset close enough then we need to do
                 // UV curve extension and intersections to solve for this tangency case.
                 if let (false, Some(tan_uv)) = (found_3d_vertex || crossing, tan_uv) {
+||||||| 62b6b0cbaf1e1314452c937113e518f3e61653fb
+                // If we didn't find a 3D vertex from the offset close enough then we need to do
+                // UV curve extension and intersections to solve for this tangency case.
+                if let (false, Some(tan_uv)) = (found_3d_vertex, tan_uv) {
+=======
+                // Without a nearby mated vertex, extend the neighbour's trace on
+                // its offset surface and intersect it with the spatial mate.
+                if let (false, Some(_)) = (found_3d_vertex, tan_uv) {
+>>>>>>> 3ccbde811cc128a9c26ce98624142a549555dc2e
                     // get a temporary copy of the pTanEU->UVTrimCurve
                     let uv_copy: Curve = match uv_curve.take() {
                         None => {
@@ -8472,24 +8486,46 @@ impl OffsetGeometryCreation {
                         .ok_or(dangling("null extended curve"))?;
                     curve_extended2.remove_extra_knots(EFF_ZERO_SQRT / 100.0)?;
 
-                    // intersect pTanUV/Extended pTanEU->UVTrimCurve (the extended curve
-                    // goes to the store: the solutions name it as their object, which
-                    // the solver's comparisons dereference for its parameter interval)
-                    let ext_h = store_curve(brep, Curve::from(curve_extended2))?;
-                    let ext_curve = curve_of(brep, ext_h)?;
-                    let ext_ivl = ext_curve.natural_interval();
-                    let tan_curve = curve_of(brep, tan_uv)?;
-                    let sols2: SolutionArray<O> = tan_curve.global_curve_intersect(
+                    // The neighbour's UV trace defines the tangent seam on this offset
+                    // surface. Intersect that trace in space with the actual 3D mate:
+                    // a UV intersection's parameter belongs to the mate's UV curve,
+                    // which need not parameterise an analytic replacement of the mate.
+                    // A drafted round's trim missed this seam by 0.002 mm.
+                    let off_eu = executive
+                        .offset_edgeuse(tan_eu)
+                        .ok_or(dangling("tangent neighbour without offset"))?;
+                    let off_face = brep
+                        .edgeuse_face(off_eu)?
+                        .ok_or(dangling("edge use without face"))?;
+                    let off_surface = brep
+                        .face_surface(off_face)?
+                        .ok_or(dangling("face without surface"))?;
+                    let (ext, domain) =
+                        executive.get_create_extended_surface(k, brep, off_surface)?;
+                    let uv_trace = Curve::from(curve_extended2);
+                    let trace_interval =
+                        crate::surface::surface::p1::find_uv_curve_ivl_in_domain::<O>(
+                            k,
+                            &uv_trace,
+                            &uv_trace.natural_interval(),
+                            ivl.evaluate(0.5),
+                            &domain,
+                        )?;
+                    let trace = Curve::from(CrvOnSurf::new(
                         k,
-                        &tan_curve.natural_interval(),
-                        ext_curve,
-                        &ext_ivl,
-                        EFF_ZERO_SQRT,
-                        &CurveIntersectOptions {
-                            skip_global_coincidence_check: false,
-                            handles: [Some(tan_uv), Some(ext_h)],
-                            analytic_handles: [None, None],
-                        },
+                        uv_trace,
+                        surface_of(brep, ext)?.clone_for_evaluation()?,
+                        Some(domain),
+                        3,
+                    )?);
+                    let mate = curve_of(brep, curve_3d)?;
+                    let sols2: SolutionArray<O> = mate.global_curve_intersect(
+                        k,
+                        &mate.natural_interval(),
+                        &trace,
+                        &trace_interval,
+                        brep.brep_tolerance(base_edge)?,
+                        &CurveIntersectOptions::default(),
                     )?;
 
                     // save solutions as possible trim Points
