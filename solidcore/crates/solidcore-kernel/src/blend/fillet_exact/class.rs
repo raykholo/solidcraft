@@ -1828,20 +1828,46 @@ pub fn meridians_cross(a: Meridian, b: Meridian) -> Vec<Point2> {
     }
 }
 
-/// Not the fork (#2486): the plane a chamfer between two planes lies on, from its offsets
+/// Not the fork (#2486): the plane a straight-spine chamfer lies on, from its offsets
 /// alone: the plane through the feet, on the two faces, of the line the offsets meet in
-/// (its unit normal `d x (F_2 - F_1)`). `None` for a blend that is not a line spine
-/// between planes, or feet that coincide.
+/// (its unit normal `d x (F_2 - F_1)`). A cylinder's feet translate along its axis just
+/// as a plane's do along its plane. Curved supports must be invariant along the spine
+/// exactly, rather than merely classified parallel within the body's tolerance.
+/// The dot and cross products are exact expansions: underflow or cancellation must
+/// not turn a small nonzero lean into a proof of invariance.
+/// `None` for other supports, a spine that is not a line, or feet that coincide.
 #[must_use]
 pub fn chord_implicit(blend: &ExactBlend) -> Option<crate::surface::implicit::Implicit> {
+    use crate::geom::expansion;
+
     let planes = blend.faces.iter().all(|f| f.kind == QuadricKind::Plane);
-    if blend.spine != BlendSpine::Line || !planes {
+    if blend.spine != BlendSpine::Line {
         return None;
+    }
+    if !planes {
+        let inputs = blend.inputs?;
+        if inputs.radii_can_change
+            || !blend
+                .faces
+                .iter()
+                .zip(inputs.offsets)
+                .all(|(f, off)| match f.kind {
+                    QuadricKind::Plane => expansion::dot(f.dir, blend.dir)
+                        .is_some_and(|dot| expansion::is_zero(&dot)),
+                    QuadricKind::Cylinder => {
+                        expansion::cross(f.dir, blend.dir)
+                            .is_some_and(|cross| cross.iter().all(|e| expansion::is_zero(e)))
+                            && f.radius + f.side * off > 0.0
+                    }
+                    _ => false,
+                })
+        {
+            return None;
+        }
     }
     let (p, d) = (blend.point, blend.dir);
     let [a, b] = &blend.faces;
-    let foot = |f: &BlendQuadric| p - f.dir * (p - f.point).dot(f.dir);
-    let (f1, f2) = (foot(a), foot(b));
+    let (f1, f2) = (a.foot(p)?, b.foot(p)?);
     let normal = d.cross(f2 - f1).unitize().ok()?;
     Some(crate::surface::implicit::Implicit::Plane { origin: f1, normal })
 }
@@ -1965,6 +1991,10 @@ pub fn arc_section_implicit(
     let plane = chord_implicit(blend)?;
     if sagitta == 0.0 {
         return Some(plane);
+    }
+    // The bulged section's construction below uses the two planar setback rays.
+    if !blend.faces.iter().all(|f| f.kind == QuadricKind::Plane) {
+        return None;
     }
     let (p, d) = (blend.point, blend.dir);
     let [a, b] = &blend.faces;
