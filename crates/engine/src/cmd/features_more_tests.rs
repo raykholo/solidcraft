@@ -8288,6 +8288,53 @@ fn a_two_sided_taper_drafts_each_side_by_its_own_taper() {
     }
 }
 
+/// For the cubic, P(t) = (30t^2 - 20t^3, 30t - 30t^2), so its area is
+/// integral(y dx) = 60 and its perimeter is 20 + 10 = 30. At signed offset d,
+/// integrate the parallel above the chord y = -d to get
+/// A(d) = 112.5(r - 2r^3/3 + r^5/5) + 60dr/(1+r^2)
+///      + d^2(4r/(1+r^2)^2 + 2r/(1+r^2) + 2 atan(r)).
+/// The retained arch ends at r = 1 for d >= 0, or r^4 = 1 + 4d/15 for d < 0.
+/// Height is 10d, hence the growing volume is 10 integral(A, 0..1)
+/// = 750 + 10(2 + pi/2)/3 = 761.902654, and the shrinking integral on -1..0
+/// rounds to 461.963 mm^3. Their sum rounds to 1223.87. Swapping the tapers
+/// reflects the body in XY. The one-sided rows also check conversion before union;
+/// the growing row is the neighbour that already worked. Without the fix, the
+/// inward and two-sided rows fail these independently derived volumes.
+#[test]
+fn opposite_tapers_on_a_spline_keep_the_volume_when_turned_over() {
+    let angle = 5.710_593_137_499_643_f64;
+    let mut volumes = Vec::new();
+    for (first, second, want, tolerance) in [
+        (angle, None, 761.903_f64, 0.0025_f64),
+        (-angle, None, 461.963, 0.0025),
+        (angle, Some(-angle), 1223.87, 0.006),
+        (-angle, Some(angle), 1223.87, 0.006),
+        (angle, Some(-angle + 0.000_001), 1223.87, 0.006),
+    ] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane":"XY"}));
+        run(&mut s, "sketch.spline.control_knots", json!({
+            "points":[[0,0],[0,10],[10,10],[10,0]], "degree":3,
+            "knots":[0,0,0,0,1,1,1,1]
+        }));
+        run(&mut s, "sketch.line", json!({"points":[[0,0],[10,0]]}));
+        run(&mut s, "sketch.finish", json!({}));
+        let params = if let Some(second) = second {
+            json!({"distance":10,"distance2":10,"taper":first,"taper2":second})
+        } else {
+            json!({"distance":10,"taper":first})
+        };
+        run(&mut s, "solid.extrude", params);
+        let body = &s.model.state().bodies[0].body;
+        let volume = solidcraft_kernel::measure(body).unwrap_or_else(|e| panic!("tapers {first}/{second:?}: {e:?}")).volume;
+        assert!((volume - want).abs() < tolerance, "tapers {first}/{second:?}: {volume}, want {want}");
+        volumes.push(volume);
+    }
+    assert!((volumes[2] - volumes[0] - volumes[1]).abs() < 0.002, "joined halves: {volumes:?}");
+    assert!((volumes[2] - volumes[3]).abs() < 0.002, "turned over: {volumes:?}");
+    assert!((volumes[2] - volumes[4]).abs() < 0.002, "near opposite: {volumes:?}");
+}
+
 /// A two-sided drafted cut inside a block (#22419) takes out exactly the two frusta: the block,
 /// 50 x 40 x 40 from (-10, -10, -20), less frustum_12(tan 6) + frustum_5(tan -3) over the
 /// 30 x 20 profile, which stays inside it (it grows at most 12 tan 6 = 1.3 mm).

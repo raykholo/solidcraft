@@ -562,6 +562,91 @@ fn rig_fixes() {
     solidcore_ops::session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();
 }
 
+/// The cubic (0,0), (0,10), (10,10), (10,0), closed by its chord, has area 60
+/// and perimeter 30. With s = 1 - 2t its outward parallel is
+/// X = 5 - 7.5s + 2.5s^3 - 2ds/(1+s^2),
+/// Y = 7.5(1-s^2) + d(1-s^2)/(1+s^2); the chord is Y = -d.
+/// Integrating (Y+d) dX between the intersections gives the expression below.
+/// For d >= 0 the tangent extensions give r = 1; for d < 0, r^4 = 1+4d/15.
+/// A(d) = 112.5(r - 2r^3/3 + r^5/5) + 60dr/(1+r^2)
+///      + d^2(4r/(1+r^2)^2 + 2r/(1+r^2) + 2 atan(r)).
+/// Integrate that area over height: d changes by one in 10 mm.
+fn spline_parallel_volume(inward: bool) -> f64 {
+    let area = |d: f64| {
+        let r = if d < 0.0 {
+            (1.0 + 4.0 * d / 15.0).sqrt().sqrt()
+        } else {
+            1.0
+        };
+        let r2 = r * r;
+        let q = 1.0 + r2;
+        112.5 * (r - 2.0 * r * r2 / 3.0 + r * r2 * r2 / 5.0)
+            + 60.0 * d * r / q
+            + d * d * (4.0 * r / (q * q) + 2.0 * r / q + 2.0 * det::atan(r))
+    };
+    // Composite Simpson on the closed-form area, not on the constructed body.
+    // On [-1,0], r >= (11/15)^(1/4); differentiating the expression bounds its
+    // fourth derivative by 10^4. With 256 intervals the volume error is < 1.3e-7.
+    let sign = if inward { -1.0 } else { 1.0 };
+    let mut sum = area(0.0) + area(sign);
+    for i in 1..256 {
+        let weight = if i & 1 == 0 { 2.0 } else { 4.0 };
+        sum += weight * area(sign * f64::from(i) / 256.0);
+    }
+    10.0 * sum / (3.0 * 256.0)
+}
+
+/// Closing spline corners move along the curve with height. The old ruled wall
+/// married the entire generator to its trimmed far offset. Without the fix, the
+/// inward volume assertions fail the independently integrated parallel family.
+/// The growing half (761.902654 mm^3) is the neighbouring case that already worked.
+#[test]
+fn spline_draft_corners_follow_the_parallel_family_in_either_orientation() {
+    rig_fixes();
+    let outward = spline_parallel_volume(false);
+    let inward = spline_parallel_volume(true);
+    assert!((outward - (750.0 + 10.0 * (2.0 + FRAC_PI_2) / 3.0)).abs() < 1e-7);
+    assert!((inward - 461.963).abs() < 0.0005, "closed form: {inward}");
+    for (label, direction, turned) in [
+        ("up", Z, false),
+        ("down", [0.0, 0.0, -1.0], false),
+        ("XZ", [0.0, -1.0, 0.0], true),
+    ] {
+        let place = |x, y| if turned { [x, 0.0, y] } else { [x, y, 0.0] };
+        let profile = vec![
+            Curve::Nurbs {
+                degree: 3,
+                points: [(0.0, 0.0), (0.0, 10.0), (10.0, 10.0), (10.0, 0.0)]
+                    .into_iter()
+                    .map(|(x, y)| {
+                        let [x, y, z] = place(x, y);
+                        [x, y, z, 1.0]
+                    })
+                    .collect(),
+                knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            },
+            line(place(10.0, 0.0), place(0.0, 0.0)),
+        ];
+        for (angle, want) in [(det::atan(0.1), inward), (-det::atan(0.1), outward)] {
+            let body = extrude(&profile, direction, 10.0, angle, DraftCorner::Tangent, true)
+                .unwrap_or_else(|e| panic!("{label}, angle {angle}: {e:?}"));
+            let report = body
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{label}, angle {angle}, check: {e:?}"));
+            assert!(report.is_valid(), "{label}, angle {angle}: {}", report.text);
+            let got = body
+                .volume(1e-10)
+                .unwrap_or_else(|e| panic!("{label}, angle {angle}, volume: {e:?}"));
+            // The certified wall error is <= 1e-6 over < 1000 mm^2 of boundary;
+            // 0.002 mm^3 includes that enclosure and the cap/intersection errors.
+            assert!(
+                (got - want).abs() < 0.002,
+                "{label}, angle {angle}: {got}, want {want}"
+            );
+        }
+    }
+}
+
 fn check(name: &str) {
     rig_fixes();
     let c = case(name);
