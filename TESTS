@@ -1,0 +1,8 @@
+solidcraft-engine counterbore
+solidcraft-engine band_features
+solidcore-ops low_pin
+solidcore-ops points_over_an_opening
+solidcore-ops counterbore
+solidcraft-kernel-solidcore fillet
+solidcraft-kernel-solidcore thicken
+solidcraft-engine fillet
