@@ -1,0 +1,10 @@
+solidcore-blend lean_tests
+solidcore-blend keep_features
+solidcore pin
+solidcore taper
+solidcore cone
+solidcraft-kernel-solidcore boss
+solidcraft-kernel-solidcore pin_
+solidcraft-engine blend_fit
+solidcraft-engine chamfer
+solidcraft-engine tapered_pin
