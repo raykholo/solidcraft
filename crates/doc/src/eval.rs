@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
-use cad_values::{Loop2, Plane, Region2, Vec2, Vec3};
+use cad_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::{Mesh, UnitVec3, regions_apart};
 use solidcraft_kernel::api::TessPlan;
@@ -28807,9 +28807,14 @@ fn feature_tools_with_constructor(
                 let mut tools = Vec::new();
                 // `taper2 == -taper` (to 1e-12 rad, so an expression that rounds differently still counts) drafts one plane through
                 // the profile: the second side's walls continue the first side's, so the tool is
-                // one drafted extrusion through the start plane, one wall per curve. (To a curved
-                // face the first side is cut back on its own, below.)
-                if a != 0.0 && b != 0.0 && (taper + taper2).abs() <= 1e-12 && target.is_none() {
+                // one drafted extrusion through the start plane, one wall per curve, for lines
+                // and arcs. A free curve's parallel is not another curve of the same degree:
+                // fitting a start section and drafting that fit changes the offset family.
+                // Those profiles keep their original section for each side, below.
+                // (To a curved face the first side is cut back on its own, below.)
+                let analytic =
+                    regions.iter().all(|r| r.loops().all(|l| l.segs.iter().all(|s| matches!(s, Seg2::Line { .. } | Seg2::Arc { .. }))));
+                if a != 0.0 && b != 0.0 && (taper + taper2).abs() <= 1e-12 && target.is_none() && analytic {
                     let ((c0, s0), (c1, s1)) = (at(base + a), at(base + b));
                     for (k, r) in regions.iter().enumerate() {
                         let roles = crate::lineage::ProfileRoles {

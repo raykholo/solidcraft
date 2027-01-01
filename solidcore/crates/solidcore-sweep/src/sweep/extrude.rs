@@ -21,6 +21,83 @@ use crate::sweep::api_brep::{
 /// The operation name of every refusal of [`extrude`]'s own checks.
 pub const OP: &str = "sweep::extrude::extrude";
 
+/// The neutral point of an inward draft whose joints all close, when at least one
+/// wall is a spline. Such walls must be trimmed on their offset family: ruling a
+/// trimmed far curve to the whole generator changes the wall's normal directions.
+/// Opening joints still need the extrusion's selected corner construction.
+///
+/// # Errors
+/// Those of the curves' endpoint and tangent evaluations.
+pub fn closing_spline_profile(
+    k: &Kernel,
+    curves: &[Curve],
+    direction: Vec3,
+    tol: &ExtrudeTolerances,
+) -> Result<Option<Vec3>> {
+    use crate::curve::curve::CurveKind;
+
+    if curves.is_empty() || !curves.iter().any(|c| matches!(c.kind(), CurveKind::BSpline(_))) {
+        return Ok(None);
+    }
+    let Some(dir) = unit(direction) else {
+        return Ok(None);
+    };
+    if !closed_loop(k, curves, tol.loop_gap)?.is_yes()
+        || !profile_square_to(curves, dir, tol.parallel)?.is_yes()
+    {
+        return Ok(None);
+    }
+    let normal = compute_crvs_normal(k, curves)?;
+    let mut origin = None;
+    let mut has_corner = false;
+    for (a, b) in curves.iter().zip(curves.iter().cycle().skip(1)) {
+        k.check_cancelled(OP)?;
+        let end = a.evaluate(k, a.natural_interval().max(), 1, true, true)?;
+        let start = b.evaluate(k, b.natural_interval().min(), 1, false, true)?;
+        let (Some(&tin), Some(&tout)) = (end.get(1), start.get(1)) else {
+            return Ok(None);
+        };
+        let turn = tin.cross(tout).dot(normal);
+        let closes = turn > 0.0 || (turn == 0.0 && tin.dot(tout) > 0.0);
+        if !closes {
+            return Ok(None);
+        }
+        has_corner |= turn > 0.0;
+        origin = origin.or_else(|| start.first().copied());
+    }
+    Ok(origin.filter(|_| has_corner))
+}
+
+/// The walls of a straight extrusion along `direction`, leaving its planar caps.
+/// A straight extrusion's planar faces are either along the direction or square
+/// to it; the half-length comparison separates those two classes.
+///
+/// # Errors
+/// Those of reading the faces' surfaces.
+pub fn straight_extrusion_walls(
+    k: &Kernel,
+    b: &crate::topology::Brep,
+    direction: Vec3,
+) -> Result<Vec<crate::topology::FaceId>> {
+    use crate::surface::surface::SurfaceKind;
+
+    let mut walls = Vec::new();
+    for &f in b.face_list() {
+        k.check_cancelled(OP)?;
+        let Some(surface) = b.face(f)?.surface.as_ref() else {
+            return Err(SolidError::invalid_input(OP, "extrusion face has no surface"));
+        };
+        if let SurfaceKind::Plane(plane) = surface.kind_with_nurb(k)? {
+            let across = plane.position().z_axis().dot(direction).abs();
+            if across > 0.5 * direction.length() {
+                continue;
+            }
+        }
+        walls.push(f);
+    }
+    Ok(walls)
+}
+
 /// A draft: its angle (degrees; the sign picks the side, as
 /// [`create_taper_extrude_with_corner`](crate::sweep::api_brep::create_taper_extrude_with_corner) takes it) and its corner rule.
 #[derive(Debug, Clone, Copy, PartialEq)]

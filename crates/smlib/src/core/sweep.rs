@@ -313,6 +313,21 @@ fn drafted(
         if along.abs() < 1.0 - 1e-9 {
             return Ok(Err(Error::Argument));
         }
+        // Closing spline corners must be trimmed on their normal-offset walls, not
+        // ruled from a shortened far curve to the entire original generator.
+        let neutral = if cap && draft > 0.0 {
+            let tol = solidcore::sweep::extrude::ExtrudeTolerances { loop_gap: 1e-6, parallel: 1e-9 };
+            solidcore::sweep::extrude::closing_spline_profile(k, &curves, dir, &tol)?
+        } else {
+            None
+        };
+        if let Some(origin) = neutral {
+            let mut body = solidcore::sweep::api_brep::create_linear_sweep(k, &refs, dir, distance, cap)?;
+            if let Err(e) = solidcore_ops::sweep::draft_closing_walls(k, &mut body, origin, dir, draft)? {
+                return Ok(Err(sweep_error("smlib_extrude", e, None)));
+            }
+            return finish(body, cap);
+        }
         // The extrusion's normal is the direction, given (#29562): left to work it out from the
         // curves, the taper extrusion snaps one within about 11.5° of ±Z to ±Z, and a profile
         // on a plane tilted less than that rose straight up.
