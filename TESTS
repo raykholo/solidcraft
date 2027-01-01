@@ -1,0 +1,6 @@
+solidcore-ops lens_rod
+solidcore-ops flat_shaft
+solidcore-blend chord
+solidcore-ops chamfer
+solidcraft-kernel-solidcore chamfer
+solidcraft-engine chamfer
