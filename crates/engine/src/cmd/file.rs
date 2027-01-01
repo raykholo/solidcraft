@@ -2967,50 +2967,6 @@ fn open_on_the_programs(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         // A new, unsaved design holding the file's bodies.
-<<<<<<< HEAD
-        let stem = std::path::Path::new(path).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
-        let (mut fresh, r) = if solidcraft_io::is_kicad_path(path) {
-            // KiCad is read into a fresh design here, as a mesh file is.
-            let mut fresh = Session::new(Document::new(&stem));
-            fresh.set_validation(s.validation());
-            let r =
-                add_kicad(&mut fresh, path, None, &kicad_options(p, "doc.open")?, p.get("archive_source").and_then(Value::as_bool) != Some(true))?;
-            // The caller named this board: Update Links may read it again in this session.
-            if let Some(board) = r["board_path"].as_str() {
-                super::component_link::allow_linked_file(s, std::path::Path::new(board));
-            }
-            (fresh, r)
-        } else if solidcraft_io::is_step_path(path) {
-            open_step(path, p, import_cache().as_ref(), s.validation())?
-        } else {
-            let mut fresh = Session::new(Document::new(&stem));
-            fresh.set_validation(s.validation());
-            // `units` is checked on either route: an OpenUSD file states its own.
-            let units = mesh_units(p, path, "doc.open")?;
-            let r = if geometry == solidcraft_io::UsdGeometry::Exact {
-                add_usd_exact(&mut fresh, path, None, mesh_up(p, path, "doc.open")?, mesh_origin(p, "doc.open")?)?
-||||||| 7071492abe6d
-        let stem = std::path::Path::new(path).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
-        let (mut fresh, r) = if solidcraft_io::is_kicad_path(path) {
-            // KiCad is read into a fresh design here, as a mesh file is.
-            let mut fresh = Session::new(Document::new(&stem));
-            fresh.set_validation(s.validation());
-            let r = add_kicad(&mut fresh, path, None, &kicad_options(p, "doc.open")?, true)?;
-            // The caller named this board: Update Links may read it again in this session.
-            if let Some(board) = r["board_path"].as_str() {
-                super::component_link::allow_linked_file(s, std::path::Path::new(board));
-            }
-            (fresh, r)
-        } else if solidcraft_io::is_step_path(path) {
-            open_step(path, p, import_cache().as_ref(), s.validation())?
-        } else {
-            let mut fresh = Session::new(Document::new(&stem));
-            fresh.set_validation(s.validation());
-            // `units` is checked on either route: an OpenUSD file states its own.
-            let units = mesh_units(p, path, "doc.open")?;
-            let r = if geometry == solidcraft_io::UsdGeometry::Exact {
-                add_usd_exact(&mut fresh, path, None, mesh_up(p, path, "doc.open")?, mesh_origin(p, "doc.open")?)?
-=======
         let stem = import::file_stem_name(std::path::Path::new(path)).unwrap_or_else(|| "Untitled".into());
         // Read and built on that design's kernel, as an insert into it is.
         let (fresh, r) = RunsOn::for_new_designs().run(|| -> Result<_> {
@@ -3018,7 +2974,13 @@ fn open_on_the_programs(s: &mut Session, p: &Value) -> Result<Value> {
                 // KiCad is read into a fresh design here, as a mesh file is.
                 let mut fresh = Session::new_design(&stem);
                 fresh.set_validation(s.validation());
-                let r = add_kicad(&mut fresh, path, None, &kicad_options(p, "doc.open")?, true)?;
+                let r = add_kicad(
+                    &mut fresh,
+                    path,
+                    None,
+                    &kicad_options(p, "doc.open")?,
+                    p.get("archive_source").and_then(Value::as_bool) != Some(true),
+                )?;
                 // The caller named this board: Update Links may read it again in this session.
                 if let Some(board) = r["board_path"].as_str() {
                     super::component_link::allow_linked_file(s, std::path::Path::new(board));
@@ -3026,7 +2988,6 @@ fn open_on_the_programs(s: &mut Session, p: &Value) -> Result<Value> {
                 (fresh, r)
             } else if solidcraft_io::is_step_path(path) {
                 open_step(path, p, import_cache().as_ref(), s.validation())?
->>>>>>> refs/tmp/main1231f
             } else {
                 let mut fresh = Session::new_design(&stem);
                 fresh.set_validation(s.validation());

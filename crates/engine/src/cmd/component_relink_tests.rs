@@ -6536,7 +6536,6 @@ fn update_links_keeps_references_off_the_body_that_took_a_deleted_bodys_number()
     }
 }
 
-<<<<<<< HEAD
 #[test]
 fn open_zip_linked_part_survives_open_and_rebuild() {
     let dir = tempfile::tempdir().unwrap();
@@ -6614,8 +6613,6 @@ fn open_zip_confined_absolute_link_is_refused() {
     });
 }
 
-||||||| 7071492abe6d
-=======
 /// A later Remove takes the link's bodies out of the model (as a frozen saved copy does): Relink
 /// and Update Links read the new source but show none of it, and each says so.
 #[test]
@@ -6668,7 +6665,6 @@ fn relink_and_update_links_warn_when_a_later_feature_removes_the_linked_bodies()
     let _ = std::fs::remove_dir_all(dir);
 }
 
->>>>>>> refs/tmp/main1231f
 /// A STEP or IGES file given to Insert Design is not read as a design, whose reader answered
 /// only "HDR resource admission: expected value at line 1 column 1": the refusal names
 /// file.insert_step, which inserts it, and leaves the design as it was. A file of another kind

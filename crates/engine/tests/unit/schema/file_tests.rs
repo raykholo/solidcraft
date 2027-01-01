@@ -142,12 +142,8 @@ fn schemas_and_the_key_check_agree() {
             "component_bodies",
             "components",
             "copper",
-<<<<<<< HEAD
-            "entry",
-||||||| 7071492abe6d
-=======
             "design_units",
->>>>>>> refs/tmp/main1231f
+            "entry",
             "folder",
             "format",
             "geometry",

@@ -166,13 +166,9 @@ pub use native_cad::read_usd_joints;
 pub use native_cad::usd_from_design;
 pub use native_cad::usd_joint_values;
 pub use native_cad::usd_records;
-<<<<<<< HEAD
-pub mod open_zip;
-||||||| 7071492abe6d
-=======
 pub use native_cad::{NativeHistory, NativeSketches};
 pub use native_cad::{dialog_extensions, dialog_last_extensions, dialog_patterns};
->>>>>>> refs/tmp/main1231f
+pub mod open_zip;
 pub mod paper;
 mod pat;
 mod pcd;

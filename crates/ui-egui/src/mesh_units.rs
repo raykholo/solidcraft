@@ -162,27 +162,12 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         }
         ui_kit::Action::None if !closed => app.mesh_units = Some(ask),
         _ => {
+            file_load::cancel_zip_options(app, &ask.path);
             app.mesh_units = None;
             if let Some(picked) = &ask.picked {
                 answered(app, picked, Vec::new());
             }
         }
-<<<<<<< HEAD
-        ui_kit::Action::Cancel => {
-            file_load::cancel_zip_options(app, &ask.path);
-            app.mesh_units = None;
-        }
-        ui_kit::Action::None if closed => {
-            file_load::cancel_zip_options(app, &ask.path);
-            app.mesh_units = None;
-        }
-        _ => app.mesh_units = Some(ask),
-||||||| 7071492abe6d
-        ui_kit::Action::Cancel => app.mesh_units = None,
-        ui_kit::Action::None if closed => app.mesh_units = None,
-        _ => app.mesh_units = Some(ask),
-=======
->>>>>>> refs/tmp/main1231f
     }
     if app.mesh_units.is_none() && !app.import_options_waiting.is_empty() {
         ctx.request_repaint();

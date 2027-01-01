@@ -1039,12 +1039,18 @@ fn default_reuse_import(app: &SolveApp, request: &mut Request) {
 /// A file of another kind that the person opens takes the units of new designs, when Preferences say
 /// so (#43384). What a program opens stays in millimetres, unless it gives `design_units`.
 fn new_design_units(app: &SolveApp, request: &mut Request) {
-    let made = solidcraft_engine::cmd::becomes_a_new_design(&request.path);
+    let path = request
+        .options
+        .get("entry")
+        .and_then(Value::as_str)
+        .filter(|_| solidcraft_engine::io::is_zip_path(&request.path))
+        .unwrap_or(&request.path);
+    let made = solidcraft_engine::cmd::becomes_a_new_design(path);
     let person = request.reply.is_none() && request.chat_turn.is_none();
     let split = request.options.get("split_to_files").and_then(Value::as_bool) == Some(true);
     if request.kind == Kind::Open && person && made && !split && app.preferences.default_units_for_imports {
         let mut asked = request.options.clone();
-        asked.insert("path".into(), json!(request.path));
+        asked.insert("path".into(), json!(path));
         if !solidcraft_engine::cmd::runs_plugin_importer(&app.session, "doc.open", &Value::Object(asked)) {
             request.options.entry("design_units").or_insert_with(|| json!(app.preferences.default_units));
         }
@@ -1074,7 +1080,6 @@ pub(crate) fn preferred_options(app: &SolveApp, path: &str) -> serde_json::Map<S
     out
 }
 
-<<<<<<< HEAD
 /// Give the staged loader the chosen entry's real path and retained resource tree.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 fn stage_zip_request(request: &mut Request) -> Result<(), String> {
@@ -1097,15 +1102,14 @@ fn stage_zip_request(request: &mut Request) -> Result<(), String> {
     Ok(())
 }
 
-||||||| 7071492abe6d
-=======
 /// An assembly a person opens comes in with its parts free when Preferences say so (#25335). A
 /// program that opens one says itself what it wants, an insert goes into a design whose parts stay
 /// as they are, and a circuit board is one thing.
 fn unlock_option(app: &SolveApp, request: &mut Request) {
     use solidcraft_engine::io;
     let person = request.reply.is_none() && request.chat_turn.is_none();
-    let assembly = (io::is_step_path(&request.path) || io::is_mesh_path(&request.path)) && !io::is_kicad_path(&request.path);
+    let path = request.options.get("entry").and_then(Value::as_str).filter(|_| io::is_zip_path(&request.path)).unwrap_or(&request.path);
+    let assembly = (io::is_step_path(path) || io::is_mesh_path(path)) && !io::is_kicad_path(path);
     if app.preferences.unlock_opened_assemblies && request.kind == Kind::Open && person && assembly {
         request.options.entry("unlocked").or_insert(json!(true));
     }
@@ -1118,7 +1122,6 @@ fn opens_unlocked(request: &Request) -> bool {
     request.kind == Kind::Open && person && request.options.get("unlocked").and_then(Value::as_bool) == Some(true)
 }
 
->>>>>>> refs/tmp/main1231f
 /// Queue a file operation; on the web (no threads) it runs now.
 pub fn begin_request(app: &mut SolveApp, mut request: Request) -> Result<(), String> {
     if let Some(index) = app.file_load.zip_options.iter().position(|(path, _)| path == &request.path) {
@@ -1248,22 +1251,16 @@ pub fn begin_request(app: &mut SolveApp, mut request: Request) -> Result<(), Str
                 r
             }
             Kind::Open => {
-<<<<<<< HEAD
-                let r = app.open_path_with(&request.path, &request.options);
-                #[cfg(target_arch = "wasm32")]
-                if r.is_ok() && request.archive_staging.is_some() {
-                    app.session.archive_staging = request.archive_staging.clone();
-                    app.session.path = None;
-                }
-||||||| 7071492abe6d
-                let r = app.open_path_with(&request.path, &request.options);
-=======
                 let r = if let Some(name) = request.linked_name.take() {
                     app.open_linked_path_with(&request.path, &request.options, name)
                 } else {
                     app.open_path_with(&request.path, &request.options)
                 };
->>>>>>> refs/tmp/main1231f
+                #[cfg(target_arch = "wasm32")]
+                if r.is_ok() && request.archive_staging.is_some() {
+                    app.session.archive_staging = request.archive_staging.clone();
+                    app.session.path = None;
+                }
                 // Opened in place of the blank tab it made, with no switch to it.
                 crate::edit_in_place::attach(app);
                 if r.is_ok() && opens_unlocked(&request) {

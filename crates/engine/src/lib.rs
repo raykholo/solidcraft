@@ -7449,23 +7449,20 @@ impl Session {
     }
 
     fn execute_registered(&mut self, spec: &CommandSpec, params: &Value) -> Result<Value> {
-<<<<<<< HEAD
-        #[cfg(not(target_arch = "wasm32"))]
-        if let (Some(staging), Some(scope)) = (self.archive_staging.clone(), solidcraft_io::vfs::current_scope()) {
-            let scope = scope.with_staging_folder(staging.path());
-            return solidcraft_io::vfs::scoped(Some(scope), || {
-                self.run_copy_command(spec.id, params, |session| session.execute_registered_inner(spec, params))
-            });
-        }
-        self.run_copy_command(spec.id, params, |session| session.execute_registered_inner(spec, params))
-||||||| 7071492abe6d
-        self.run_copy_command(spec.id, params, |session| session.execute_registered_inner(spec, params))
-=======
         // Switching rows changes the design only to the row, and a save only what it writes down:
         // the rows checked before stay checked.
         let switches = spec.id == "config.activate";
         let keeps = switches || matches!(spec.id, "file.save" | "file.save_as");
-        let run = |session: &mut Self| session.run_copy_command(spec.id, params, |session| session.execute_registered_inner(spec, params));
+        let run = |session: &mut Self| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let (Some(staging), Some(scope)) = (session.archive_staging.clone(), solidcraft_io::vfs::current_scope()) {
+                let scope = scope.with_staging_folder(staging.path());
+                return solidcraft_io::vfs::scoped(Some(scope), || {
+                    session.run_copy_command(spec.id, params, |session| session.execute_registered_inner(spec, params))
+                });
+            }
+            session.run_copy_command(spec.id, params, |session| session.execute_registered_inner(spec, params))
+        };
         // A command refused or cancelled applies nothing: not what it found in rows either.
         let found = (self.row_checks.clone(), self.row_failures.clone());
         let replacements = self.replacements;
@@ -7485,7 +7482,6 @@ impl Session {
             (self.row_checks, self.row_failures) = found;
         }
         out
->>>>>>> refs/tmp/main1231f
     }
 
     fn execute_registered_inner(&mut self, spec: &CommandSpec, params: &Value) -> Result<Value> {
