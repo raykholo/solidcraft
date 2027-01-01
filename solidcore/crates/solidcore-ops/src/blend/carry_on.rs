@@ -247,7 +247,6 @@ fn v(a: [f64; 3]) -> Vec3 {
     Vec3::new(a[0], a[1], a[2])
 }
 
-<<<<<<< HEAD
 /// `blend` of `carried`, the asked body (of size `size`) with its flat faces `faces` (in the plane
 /// through `origin` along `x` and `y`) carried on, and whether it lacks a boss or a piece of one.
 /// `None` where it does not build.
@@ -277,6 +276,10 @@ fn blend_carried<O: CarryOnOps>(
     over_bosses: bool,
     blend: impl Fn(&O::Body) -> Result<O::Body, O::Error>,
 ) -> Option<(O::Body, bool)> {
+    // Keep main's round and its feature-preserving retries first.
+    if let Ok(rounded) = blend(carried) {
+        return Some((rounded, false));
+    }
     let clear = |lost: &[LostBoss]| {
         lost.iter().all(|boss| {
             let level = || solidcore::blend::carried_face::in_plane(origin, x, y, &boss.rim, size);
@@ -301,8 +304,6 @@ fn blend_carried<O: CarryOnOps>(
         .map(|rounded| (rounded, true))
 }
 
-||||||| 74a97b54eaba
-=======
 fn span_along(plane: &Plane, bounds: &Aabb3, margin: f64) -> [f64; 2] {
     solidcore::blend::carried_face::span_along(
         [plane.origin.x, plane.origin.y, plane.origin.z],
@@ -398,7 +399,6 @@ fn either_way<O: CarryOnOps>(
         .or_else(|refused| ops.boolean(b, a, op).map_err(|_| refused))
 }
 
->>>>>>> refs/tmp/main1231f
 /// `rounded` (the blend of `body` with `slab` joined to it) less what lies outside `body`, `slab`
 /// and `keep` within `block` (the added material's box, the room larger each way):
 /// `body` joined to the added material within `keep`, without taking that material on its own.
@@ -1111,21 +1111,6 @@ pub fn carry_on<O: CarryOnOps>(
                     .boolean(&target, column, CarryOnBool::Cut)
                     .map_err(failed(what))?
                     .ok_or_else(nothing(what))?;
-<<<<<<< HEAD
-                Ok((joined, kept))
-            });
-        let (joined, added, history) = match joined_direct {
-            Ok((joined, kept)) => (joined, Some(kept), true),
-            // the blended body lacks a boss or a piece of one, so nothing is built from it
-            Err(first) if lacking => return Err(Some(first)),
-            Err(first) => {
-||||||| 74a97b54eaba
-                Ok((joined, kept))
-            });
-        let (joined, added, history) = match joined_direct {
-            Ok((joined, kept)) => (joined, Some(kept), true),
-            Err(first) => {
-=======
             }
             Ok(target)
         };
@@ -1168,7 +1153,10 @@ pub fn carry_on<O: CarryOnOps>(
                 .ok_or_else(nothing(what))?;
             let keep = cut_aside(keep)?;
             within(ops.boolean(&fill, &keep, CarryOnBool::Intersect)).or_else(|first| {
->>>>>>> refs/tmp/main1231f
+                // A missing boss is restored only by joining the kept fill to the original.
+                if lacking {
+                    return Err(first);
+                }
                 let joined =
                     blended_within(ops, body, &slab, &rounded, &keep, room.block).ok_or(first)?;
                 let added = ops.boolean(&joined, body, CarryOnBool::Cut).ok().flatten();

@@ -426,16 +426,6 @@ pub struct BandIsland {
     pub rim: Vec<Point3>,
     /// A point a little inside it by its far face.
     pub probe: Point3,
-<<<<<<< HEAD
-    /// More of them, by the far face's own rim: a round can cover the middle of a short boss's
-    /// top and not its far side (solidcraft#36825).
-    pub around: Vec<Point3>,
-    /// Whether its far face has an opening in it: a tube's top.
-    pub ring: bool,
-    /// The outward normal of the face it stands on, at its rim.
-    up: Vec3,
-||||||| 74a97b54eaba
-=======
     /// More of them, by the far face's own rim: a round can cover the middle of a short boss's
     /// top and not its far side (solidcraft#36825). With them, the points of that rim they were
     /// read from, which lie on the boundary: a round can lose a sliver thinner than the step in.
@@ -449,7 +439,8 @@ pub struct BandIsland {
     pub brim: Vec<[Point3; 2]>,
     /// Whether the band is a concave edge's, whose round adds material.
     pub fills: bool,
->>>>>>> refs/tmp/main1231f
+    /// The outward normal of the face it stands on, at its rim.
+    up: Vec3,
     /// Its far face, which the probe was stepped off.
     far: FaceId,
     /// The step from the far face to the probe.
@@ -463,7 +454,8 @@ impl BandIsland {
     /// far up, or four times that. Over an upright side the last two are in the boss.
     #[must_use]
     pub fn over(&self) -> Vec<Point3> {
-        let top = std::iter::once(&self.probe).chain(&self.around);
+        // Main stores each boundary point followed by its stepped-in probe.
+        let top = std::iter::once(&self.probe).chain(self.around.iter().skip(1).step_by(2));
         let mut points: Vec<Point3> = top.map(|&p| p - self.off * 2.0).collect();
         for &p in &self.rim {
             let step = (self.at - p) * AROUND_STEP;
@@ -479,48 +471,6 @@ impl BandIsland {
 /// below (a hole) or height above (a boss) the face its rim is on, along the far face's normal.
 const PROBE_STEP: f64 = 0.05;
 
-<<<<<<< HEAD
-/// How far from its far face's rim, as a share of the way to that face's interior point, each
-/// probe of [`BandIsland::around`] lies.
-const AROUND_STEP: f64 = 0.05;
-
-/// The most probes [`BandIsland::around`] holds.
-const MOST_AROUND: usize = 16;
-
-/// The points of [`BandIsland::around`]: read along the edges of the far face `far`, each moved
-/// [`AROUND_STEP`] of the way to the face's interior point `inner` and then `step`, the main
-/// probe's own step. One nearer the face the island stands on than half the far face's depth
-/// (`middle` and `up`, a point and the normal of that face) is left out: a cone's or a dome's far
-/// face runs down to it.
-fn around(
-    k: &Kernel,
-    b: &Brep,
-    far: FaceId,
-    (inner, step): (Point3, Vec3),
-    (middle, up): (Point3, Vec3),
-) -> Result<Vec<Point3>> {
-    let depth = |p: Point3| (p - middle).dot(up).abs();
-    let edges = crate::topology::face::p4::edges(b, far, None, false, None)?;
-    let each = (MOST_AROUND / edges.len().max(1)).clamp(1, RIM_SAMPLES);
-    let mut points = Vec::new();
-    for e in edges.into_iter().take(MOST_AROUND) {
-        let Some(curve) = b.edge(e)?.curve.as_ref() else {
-            continue;
-        };
-        let span = edge::interval(b, e)?;
-        for i in 0..each {
-            #[allow(clippy::cast_precision_loss)]
-            let p = curve.evaluate_point(k, span.evaluate(i as f64 / each as f64))?;
-            if depth(p) >= 0.5 * depth(inner) {
-                points.push(p + (inner - p) * AROUND_STEP + step);
-            }
-        }
-    }
-    Ok(points)
-}
-
-||||||| 74a97b54eaba
-=======
 /// How far from its far face's rim, as a share of the way to that face's interior point, each
 /// probe of [`BandIsland::around`] that is not on the rim lies.
 const AROUND_STEP: f64 = 0.05;
@@ -688,7 +638,6 @@ fn beside_wall(
     Ok(at)
 }
 
->>>>>>> refs/tmp/main1231f
 /// The length of the step for an island `depth` deep or high: [`PROBE_STEP`] of it, but where
 /// that is within twice `zone`, in which a point reads as on the far face, twice `zone` and at
 /// most half the way to the rim's face.
@@ -782,16 +731,6 @@ fn probe(
     }
     let zone = brep_zone_tol_3d(k, b, SmallTopoType::NormalSize);
     let off = normal.value * (toward.signum() * probe_step(depth, zone));
-<<<<<<< HEAD
-    // (where they cannot be read the island is still watched by its first probe)
-    let around = match around(k, b, f, (p, off), (middle, up)) {
-        Ok(around) => around,
-        Err(e) if e.is_cancelled() => return Err(e),
-        Err(_) => Vec::new(),
-    };
-    let ring = face_get_boundary_loops(b, f).is_ok_and(|l| l.edge_counts.len() > 1);
-||||||| 74a97b54eaba
-=======
     let top = top.filter(|&(height, _)| height > 2.0 * zone);
     let (bores, brim) = match top.map(|(height, f)| bored(k, b, (&faces, f), (height, up), zone)) {
         Some(Ok(found)) => found,
@@ -804,23 +743,16 @@ fn probe(
         Err(e) if e.is_cancelled() => return Err(e),
         Err(_) => Vec::new(),
     };
->>>>>>> refs/tmp/main1231f
     Ok(Some(BandIsland {
         faces,
         at: middle,
         rim: along,
         probe: p + off,
-<<<<<<< HEAD
-        around,
-        ring,
-        up,
-||||||| 74a97b54eaba
-=======
         around,
         bores,
         brim,
         fills: false,
->>>>>>> refs/tmp/main1231f
+        up,
         far: f,
         off,
     }))

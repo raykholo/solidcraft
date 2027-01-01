@@ -3738,11 +3738,11 @@ impl Body {
             .iter()
             .map(|&p| point(p))
             .collect::<Result<Vec<_>>>()?;
-        with_body("any_on_faces", self, |k, b| {
+        with_body_rays("any_on_faces", self, |k, mut b, _| {
             let tolerance = b.tolerance();
             for &f in &faces {
                 for &p in &points {
-                    if face_p1::point_on_face(k, b, f, p, tolerance)?.is_some() {
+                    if face_p1::point_on_face_edit(k, b.reborrow(), f, p, tolerance)?.is_some() {
                         return Ok(Ok(true));
                     }
                 }
