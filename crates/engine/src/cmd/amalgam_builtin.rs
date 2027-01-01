@@ -10,7 +10,7 @@ struct Builtin {
     design: OnceLock<std::result::Result<Vec<u8>, String>>,
 }
 
-static TOOLS: &[Builtin] = &[
+static TOOLS: [Builtin; 4] = [
     Builtin {
         path: "builtin:press-in/nut",
         text: include_str!(concat!(env!("OUT_DIR"), "/package-inputs/examples/tools/press-in/nut.json")),
