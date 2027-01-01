@@ -1,0 +1,6 @@
+solidcraft-ui-egui turning_the_view
+solidcraft-ui-egui camera_query
+solidcraft-ui-egui plugin_install_review
+solidcraft-ui-egui plugin_events
+solidcraft-ui-egui plugin_menu::tests::native
+solidcraft-engine view_navigation
