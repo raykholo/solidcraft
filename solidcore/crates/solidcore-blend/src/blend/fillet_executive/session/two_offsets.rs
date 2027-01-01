@@ -1219,6 +1219,87 @@ fn meet_at_a_vertex(b: &crate::Brep, one: EdgeId, other: EdgeId) -> Result<bool>
         .any(|v| from == Some(v) || to == Some(v)))
 }
 
+/// The outer end vertices of an open chain of picked pieces of one whole edge: every vertex
+/// shared by an odd number of the chain's edges (its two outer ends, not interior split
+/// vertices where pieces meet across a seam or curve split).
+///
+/// # Errors
+///
+/// Those of the topology reads.
+fn open_chain_ends(
+    b: &crate::Brep,
+    edges: &[EdgeId],
+    on_chain: &[usize],
+) -> Result<Vec<crate::topology::VertexId>> {
+    let mut ends = Vec::new();
+    for &i in on_chain {
+        let Some(&id) = edges.get(i) else {
+            continue;
+        };
+        let (start, end) = edge::start_end_vertices(b, id)?;
+        for v in [start, end].into_iter().flatten() {
+            if ends.contains(&v) {
+                ends.retain(|&w| w != v);
+            } else {
+                ends.push(v);
+            }
+        }
+    }
+    Ok(ends)
+}
+
+/// Whether edge `edges[other]` (or another picked piece of its whole edge on the same tangent
+/// chain) ends at one of `chain_ends`: the two geometric edges meet at a real corner of this
+/// chamfer call even where a seam or curve split places `other` in the interior of its edge.
+///
+/// # Errors
+///
+/// Those of the topology reads and [`super::fit_size::whole_edge`].
+fn whole_edge_meets_ends(
+    k: &Kernel,
+    b: &mut crate::Brep,
+    edges: &[EdgeId],
+    chains: &[usize],
+    on_chain: &[usize],
+    chain_ends: &[crate::topology::VertexId],
+    other: usize,
+) -> Result<bool> {
+    if chain_ends.is_empty() {
+        return Ok(false);
+    }
+    let Some(&id) = edges.get(other) else {
+        return Ok(false);
+    };
+    let (from, to) = edge::start_end_vertices(b, id)?;
+    if [from, to]
+        .into_iter()
+        .flatten()
+        .any(|v| chain_ends.contains(&v))
+    {
+        return Ok(true);
+    }
+    let other_chain = chains.get(other).copied();
+    let (whole, _) = super::fit_size::whole_edge(k, b, id)?;
+    for (j, &piece) in edges.iter().enumerate() {
+        if j == other
+            || on_chain.contains(&j)
+            || chains.get(j).copied() != other_chain
+            || !whole.contains(&piece)
+        {
+            continue;
+        }
+        let (p_from, p_to) = edge::start_end_vertices(b, piece)?;
+        if [p_from, p_to]
+            .into_iter()
+            .flatten()
+            .any(|v| chain_ends.contains(&v))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// How many pairs of pieces [`edges_apart`] bounds before it leaves two edges undecided, which
 /// counts them as near: they keep the one offset they had.
 const MAX_PAIRS: usize = 4096;
@@ -1510,7 +1591,9 @@ impl Chamfers<'_> {
     }
 
     /// The edges off the chain `on_chain` whose bands may meet one of its bands on a face both lie
-    /// on ([`faces_shared_near`]), each with the faces it so shares with the chain.
+    /// on ([`faces_shared_near`]), each with the faces it so shares with the chain. An edge in
+    /// pieces that meets the chain's at a corner of both is none of them, whichever two pieces are
+    /// near (#45797): the corner trims both bands, as where the two edges are whole.
     ///
     /// # Errors
     ///
@@ -1518,7 +1601,7 @@ impl Chamfers<'_> {
     fn near(
         &self,
         k: &Kernel,
-        b: &crate::Brep,
+        b: &mut crate::Brep,
         on_chain: &[usize],
         found: &mut Found,
     ) -> Result<Near> {
@@ -1532,6 +1615,8 @@ impl Chamfers<'_> {
             let size = value(OP_ALONG, self.sizes, i)?;
             Ok(self.wedges.get(i).and_then(|&w| chamfer_reach(size, w)))
         };
+        // none for a closed chain
+        let ends = open_chain_ends(b, self.edges, on_chain)?;
         let mut near = Near::new();
         for other in 0..self.edges.len() {
             if on_chain.contains(&other) {
@@ -1547,9 +1632,12 @@ impl Chamfers<'_> {
                     }
                 }
             }
-            if !shared.is_empty() {
-                near.push((other, shared));
+            if shared.is_empty()
+                || whole_edge_meets_ends(k, b, self.edges, self.chains, on_chain, &ends, other)?
+            {
+                continue;
             }
+            near.push((other, shared));
         }
         found.near.insert(first, near.clone());
         Ok(near)
