@@ -1,0 +1,6 @@
+solidcraft-kernel-solidcore surface_extend
+solidcraft-kernel-solidcore splitface
+solidcore-ops runs_clear
+solidcore-ops extend
+solidcore-kernel trim_extend
+solidcraft-engine extend
