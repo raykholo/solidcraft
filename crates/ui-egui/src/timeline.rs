@@ -1379,6 +1379,9 @@ pub(crate) fn last_edited(app: &SolveApp, id: u64) -> bool {
 /// the window has been idle a moment (no input, no file being read or saved, no feature editor
 /// open), so it never competes with what the user does first, and taken on an idle frame too.
 ///
+/// In a browser tab ([`SolveApp::rebuild_once_changed`]) it waits for the first change of the design:
+/// one that is only looked at is shown as it was saved, and needs none of its bodies in memory.
+///
 /// The running rebuild asks for no frames: it wakes the window once when it ends, and a body that
 /// came out differently is said on the status line with the feature that made it.
 pub(crate) fn tick_open_rebuild(app: &mut SolveApp, ctx: &egui::Context) {
@@ -1400,6 +1403,10 @@ pub(crate) fn tick_open_rebuild(app: &mut SolveApp, ctx: &egui::Context) {
     }
     // Stamped while nothing rebuilds too: the frame a file finished loading in is not idle.
     if !app.session.rechecking() {
+        return;
+    }
+    if app.rebuild_once_changed && app.session.recheck_waiting() && !app.session.document_differs() {
+        // Nothing to ask a frame for: the change itself does.
         return;
     }
     if editing {

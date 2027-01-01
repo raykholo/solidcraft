@@ -282,12 +282,8 @@ fn a_parameter_value_changed_while_the_editor_opens_is_kept() {
     assert_whole(&h, 10.0, "the value undone");
 }
 
-// A design another build saved opens with that build's model and is rebuilt beside the window,
-// which takes the rebuild once idle. Taken under an editor opened meanwhile, it left OK and
-// Cancel refusing the design as changed, with the marker still rolled back (#29683). The rebuild
-// waits for the editor to close, and is taken after it, on the design as OK or Cancel left it.
-#[test]
-fn an_editor_open_when_another_builds_design_is_rebuilt_keeps_ok_and_cancel() {
+/// The extrude of [`make`], saved by another day's build on another operating system.
+fn saved_by_another_build() -> Vec<u8> {
     use std::io::{Read as _, Write as _};
     let mut built = make(json!({}));
     // The window leaves the SMLib checks of the last features running beside it, and a model is
@@ -318,7 +314,48 @@ fn an_editor_open_when_another_builds_design_is_rebuilt_keeps_ok_and_cancel() {
         zip.write_all(&data).unwrap();
     }
     zip.finish().unwrap();
-    let file = file.into_inner();
+    file.into_inner()
+}
+
+/// In a browser tab a design another build saved is rebuilt once it is changed, not while it is only
+/// looked at: the rebuild of a large one can use up the tab's memory (#45882).
+#[test]
+fn a_design_only_looked_at_in_a_browser_tab_is_not_rebuilt() {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.rebuild_once_changed = true;
+    let path = h.dir.join("only-looked-at.sc");
+    std::fs::write(&path, saved_by_another_build()).unwrap();
+    h.app.open_path_async(&path.to_string_lossy());
+    let began = std::time::Instant::now();
+    while !h.app.file_load.idle() && began.elapsed() < std::time::Duration::from_secs(120) {
+        h.frames(1);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    // 10 s on the harness clock, far past the idle time the rebuild waits for.
+    h.frames(600);
+    assert!(h.app.session.recheck_waiting(), "looked at, and not rebuilt");
+    h.app.run("browser.visibility", json!({"items":["Main"],"visible":false})).unwrap();
+    h.frames(600);
+    assert!(h.app.session.recheck_waiting(), "a body hidden changes nothing that is rebuilt");
+    let depth = h.app.session.doc.find_feature("Depth").unwrap().id;
+    h.app.run("timeline.edit", json!({"feature":depth,"set":{"distance":"15 mm"}})).unwrap();
+    let began = std::time::Instant::now();
+    while h.app.session.rechecking() && began.elapsed() < std::time::Duration::from_secs(120) {
+        h.frames(60);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(!h.app.session.rechecking(), "rebuilt once it was changed");
+    assert_eq!(extent(&h).distance, "15 mm");
+}
+
+// A design another build saved opens with that build's model and is rebuilt beside the window,
+// which takes the rebuild once idle. Taken under an editor opened meanwhile, it left OK and
+// Cancel refusing the design as changed, with the marker still rolled back (#29683). The rebuild
+// waits for the editor to close, and is taken after it, on the design as OK or Cancel left it.
+#[test]
+fn an_editor_open_when_another_builds_design_is_rebuilt_keeps_ok_and_cancel() {
+    let file = saved_by_another_build();
     for ok in [true, false] {
         let mut h = Harness::new();
         h.app.home.open = false;
