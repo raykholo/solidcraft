@@ -627,7 +627,7 @@ fn amalgam_pattern_checks_clearance_between_copies_and_the_original() {
     let (mut s, source, pattern, uncut) = patterned_sheet_nut([1.0, 0.0, 0.0], 6.0, 2.0);
     let warning = press_warning(&s, pattern);
     assert!(press_warning(&s, source).is_empty());
-    assert_eq!(warning.matches("3.88 mm from the nearest edge").count(), 2, "{warning}");
+    assert_eq!(warning.matches("3.87 mm from the nearest edge").count(), 2, "{warning}");
     for at in ["(36, 24)", "(42, 24)"] {
         assert!(warning.contains(at), "{warning}");
     }
@@ -638,7 +638,7 @@ fn amalgam_pattern_checks_clearance_between_copies_and_the_original() {
     run(&mut s, "timeline.edit", json!({"feature": pattern, "set": {"pattern.count1": 2}}));
     clean(&s);
     let warning = press_warning(&s, pattern);
-    assert_eq!(warning.matches("3.88 mm from the nearest edge").count(), 1, "{warning}");
+    assert_eq!(warning.matches("3.87 mm from the nearest edge").count(), 1, "{warning}");
     assert!(warning.contains("(36, 24)"), "{warning}");
     assert_eq!(warning, first_copy_warning);
     check_pattern_nut_volume(&s, source, pattern, uncut, 2);

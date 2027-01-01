@@ -741,7 +741,7 @@ fn mirror_refuses_amalgamate_new_without_a_proven_symmetry() {
     let error = s.execute("solid.mirror", &json!({"features": [owner], "plane": "YZ"})).unwrap_err().to_string();
     assert!(error.contains("New") && error.contains("symmetry"), "{error}");
     assert_eq!(s.doc.to_json(), before);
-    run(&mut s, "timeline.edit", json!({"feature": owner, "set": {"tool.new": false}}));
+    run(&mut s, "timeline.edit", json!({"feature": owner, "set": {"new": false}}));
     run(&mut s, "solid.mirror", json!({"features": [owner], "plane": {"origin": [50,0,0], "normal": [1,0,0]}}));
     // Two disjoint Cups still lose 2*54*pi; optional nuts change no plate volume.
     assert!((volume(&s, "Plate") - (100_000.0 - 108.0 * PI)).abs() < 1e-3);
@@ -1158,18 +1158,18 @@ fn changing_a_placed_tools_size_never_reads_another_revision_or_another_design()
         assert!((volume(s, "Plate") - (100_000.0 - 140.0)).abs() < 1e-6);
     };
     run(&mut tool, "timeline.edit", json!({"feature": "Cutter blank", "set": {"length": "9 mm"}}));
-    run(&mut tool, "file.save", json!({"path": file}));
+    run(&mut tool, "file.save", json!({"path": file, "overwrite": true}));
     kept(&mut s);
 
     let mut other = Session::default();
     run(&mut other, "parameters.add", json!({"name": "Depth", "expression": "3 mm"}));
     run(&mut other, "solid.cylinder", json!({"base": [0, 0, "-Depth"], "radius": 8, "height": "Depth", "body_name": "Cutter"}));
     run(&mut other, "solid.amalgam_tag", json!({"remove": "Cutter", "name": "Sized cutter"}));
-    run(&mut other, "file.save", json!({"path": file}));
+    run(&mut other, "file.save", json!({"path": file, "overwrite": true}));
     kept(&mut s);
 
     run(&mut tool, "edit.undo", json!({}));
-    run(&mut tool, "file.save", json!({"path": file}));
+    run(&mut tool, "file.save", json!({"path": file, "overwrite": true}));
     run(&mut s, "timeline.edit", deeper);
     assert!((volume(&s, "Plate") - (100_000.0 - 210.0)).abs() < 1e-6);
 }
@@ -1542,7 +1542,7 @@ fn new_occurrences_follow_seed_keys_and_keep_visibility_and_definition_looks() {
     assert_eq!(s.doc.appearances, appearances);
     assert!(s.visibility.hidden_occurrences.contains(&vec![b]));
     let mut kind = serde_json::to_value(&s.doc.feature(sketch).unwrap().kind).unwrap();
-    kind["plane"]["origin"] = json!([10, 20, 10]);
+    kind["plane"]["plane"]["origin"] = json!([10, 20, 10]);
     run(&mut s, "timeline.edit", json!({"feature": sketch, "set": {"plane": kind["plane"]}}));
     let pose = s.doc.occurrences.iter().find(|o| o.id == b).unwrap().transform;
     assert_eq!(pose[3], [85.0, 95.0, 10.0, 1.0]);
@@ -1785,7 +1785,7 @@ fn saving_and_opening_keep_the_new_definition_key_for_later_placements() {
     assert_eq!(new_places(&s, second).0, component);
     run(&mut s, "file.save", json!({"path": destination}));
     let mut opened = Session::default();
-    run(&mut opened, "file.open", json!({"path": destination}));
+    run(&mut opened, "doc.open", json!({"path": destination}));
     let third = run(&mut opened, "solid.amalgamate", json!({"path": file, "seeds": [seed("a")]}))["feature"].as_u64().unwrap();
     assert_eq!(new_places(&opened, third).0, component);
     assert_eq!(opened.doc.amalgam_new.len(), 1);
@@ -1855,7 +1855,7 @@ fn update_links_can_select_tools_without_new_and_retains_a_copy_edge_name() {
     let file = dir.path("tool.sc");
     tool_design(&file);
     let mut tool = Session::default();
-    run(&mut tool, "file.open", json!({"path": file}));
+    run(&mut tool, "doc.open", json!({"path": file}));
     let mut s = target();
     let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Notch", "seeds": [seed("b")], "remove_from": "Plate"}))["feature"]
         .as_u64()
@@ -2066,7 +2066,7 @@ fn a_missing_amalgam_seed_does_not_stop_other_component_patterns() {
     run(&mut s, "solid.box", json!({"length": 2, "width": 2, "height": 2, "body_name": "Cube"}));
     run(&mut s, "component.activate", json!({"component": 0}));
     let pattern =
-        run(&mut s, "solid.pattern.rectangular", json!({"components": [component], "dir1": [1, 0, 0], "count1": 2, "spacing1": 10}))["feature"]
+        run(&mut s, "solid.pattern.rectangular", json!({"components": ["Cube"], "dir1": [1, 0, 0], "count1": 2, "spacing1": 10}))["feature"]
             .as_u64()
             .unwrap();
     if let FeatureKind::Amalgamate { seeds, .. } = &mut s.doc_mut().feature_mut(owner).unwrap().kind {
@@ -2133,7 +2133,8 @@ fn an_amalgamate_edited_to_values_in_use_shares_their_definition() {
     let component = new_places(&s, owners[0]).0;
     assert_eq!(new_places(&s, owners[1]).0, component);
     let nuts: Vec<_> = s.model.state().bodies.iter().filter(|b| s.doc.model_body_component(b) == component).map(|b| b.name.clone()).collect();
-    assert_eq!(nuts.len(), 2, "{nuts:?}");
+    assert_eq!(nuts.len(), 1, "one definition: {nuts:?}");
+    assert_eq!(s.doc.occurrences.iter().filter(|o| o.component == component).count(), 2);
     for nut in nuts {
         assert!((volume(&s, &nut) - (50.0 - 4.5 * PI)).abs() < 1e-3, "{nut}: {}", volume(&s, &nut));
     }
@@ -2232,7 +2233,7 @@ fn tool_update_can_gain_lose_and_restore_new_without_replacing_the_component() {
     let file = dir.path("tool.sc");
     tool_design(&file);
     let mut tool = Session::default();
-    run(&mut tool, "file.open", json!({"path": file}));
+    run(&mut tool, "doc.open", json!({"path": file}));
     let mut s = target();
     let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Notch", "seeds": [seed("a")], "remove_from": "Plate"}))["feature"]
         .as_u64()
@@ -2457,7 +2458,7 @@ fn saving_reopening_and_save_as_keep_builtin_paths_and_unavailable_snapshots() {
         run(&mut s, "file.save", json!({"path": saved, "linked_bodies": false}));
         run(&mut s, "file.save_as", json!({"path": moved, "linked_bodies": false}));
         let mut opened = Session::default();
-        run(&mut opened, "file.open", json!({"path": moved}));
+        run(&mut opened, "doc.open", json!({"path": moved}));
         solidcraft_io::vfs::scoped(Some(solidcraft_io::vfs::PathScope::new([])), || {
             opened.refresh();
             assert!(opened.model.results.iter().all(|result| result.error.is_none()));
