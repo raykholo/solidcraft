@@ -4749,17 +4749,50 @@ impl super::p1::LinearCrossSectionFsg {
                 return Ok(None);
             }
         }
+        // Build as before first. Build can replace its rails before refusing, so an exact
+        // construction after that refusal must use the original station data.
+        let saved_rails = [rail1.clone(), rail2.clone()];
+        let saved_uv = [uv[0].clone(), uv[1].clone()];
         let mut gn = GnSectionFsg::chord();
+        let [uv0, uv1] = uv;
         let built = gn.build_chord(
             k,
             center_line,
-            [rail1, rail2],
+            [&mut *rail1, &mut *rail2],
             approx_tol_3d,
             bases,
-            uv,
+            [&mut *uv0, &mut *uv1],
             offsets,
             chamfer,
-        )?;
+        );
+        let built = match built {
+            Ok(Some(made)) => Some(made),
+            Err(error) if error.is_unported_or_cancelled() => return Err(error),
+            refused => {
+                match chord_on_cylinders(
+                    k,
+                    approx_tol_3d,
+                    center_line,
+                    &saved_rails,
+                    bases,
+                    &saved_uv,
+                    [o1, o2],
+                    chamfer,
+                ) {
+                    Ok(Some(made)) => {
+                        [*rail1, *rail2] = made.rails;
+                        for (w, on_face) in [uv0, uv1].into_iter().zip(made.uv) {
+                            *w = on_face;
+                        }
+                        Some(made.surface)
+                    }
+                    Err(error) if error.is_unported_or_cancelled() => return Err(error),
+                    // Keep the first construction's typed reason if this class cannot
+                    // prove an exact replacement. A failed certificate never makes a net.
+                    Ok(None) | Err(_) => return refused,
+                }
+            }
+        };
         // on a round's net the chamfer is its own certified net alone: its definition would end
         // where the round's net does, and a later shell or fillet could not extend it past there
         Ok(built.map(|made| match made.kind() {
@@ -4767,6 +4800,165 @@ impl super::p1::LinearCrossSectionFsg {
             _ => made,
         }))
     }
+}
+
+/// After the ordinary chord construction refuses, build its exact plane where one or both
+/// supports are cylinders invariant along a straight leader. The original signed offsets
+/// select the offset component; no normals' nearly singular intersection is solved again.
+#[allow(clippy::too_many_arguments)]
+fn chord_on_cylinders(
+    k: &Kernel,
+    tol: f64,
+    center_line: &BSplineCurve,
+    rails: &[BSplineCurve; 2],
+    bases: [&Surface; 2],
+    uv: &[BSplineCurve; 2],
+    offset_surfaces: [&crate::surface::offset_surface::OffsetSurface; 2],
+    chamfer: crate::surface::procedural_blend::chamfer::ChamferDefinition,
+) -> Result<Option<FlatChord>> {
+    use crate::blend::fillet_exact::{chord_implicit, classify_supports, ClassInputs};
+    use crate::geom::expansion;
+    use crate::surface::implicit::AnalyticSupport;
+    use crate::surface::surface::SurfaceKind;
+
+    // Do not promote a fitted quadric, a cone or a varying-radius section to an exact plane.
+    let mut cylinder = false;
+    for face in bases {
+        match face.kind() {
+            SurfaceKind::Plane(_) => {}
+            SurfaceKind::Cone(cone) if cone.cylinder => {
+                use crate::curve::curve::CurveKind;
+                // The new UV rails are lines: their axial coordinate must map affinely
+                // to height, not to an imported generator's rational reparametrisation.
+                match cone.rev.gen_curve().map(Curve::kind) {
+                    Some(CurveKind::Line(_)) => {}
+                    Some(CurveKind::BSpline(generator)) => {
+                        let form = generator.canonical()?;
+                        let weight = form.weights.first().copied().unwrap_or(1.0);
+                        if form.degree != 1
+                            || form.control_points.len() != 2
+                            || !(weight.is_finite() && weight > 0.0)
+                            || !form.weights.iter().all(|w| {
+                                w.partial_cmp(&weight) == Some(core::cmp::Ordering::Equal)
+                            })
+                        {
+                            return Ok(None);
+                        }
+                    }
+                    _ => return Ok(None),
+                }
+                cylinder = true;
+            }
+            _ => return Ok(None),
+        }
+        if !AnalyticSupport::label_stands(k, face)? {
+            return Ok(None);
+        }
+    }
+    if !cylinder {
+        return Ok(None);
+    }
+    let ivl = center_line.natural_interval();
+    let (s0, s1) = (ivl.min(), ivl.max());
+    let mut inputs = ClassInputs {
+        uv: [Point2::new(0.0, 0.0); 2],
+        offsets: [0.0; 2],
+        centre: center_line.evaluate_point(s0)?,
+        tol,
+        ball_on_collapsed: false,
+        radii_can_change: false,
+    };
+    let mut inward = [Vec3::ZERO; 2];
+    for ((((foot_uv, signed), inward), (face, w)), offset) in inputs
+        .uv
+        .iter_mut()
+        .zip(inputs.offsets.iter_mut())
+        .zip(inward.iter_mut())
+        .zip(bases.into_iter().zip(uv))
+        .zip(offset_surfaces)
+    {
+        let p = w.evaluate_point(s0)?;
+        *foot_uv = Point2::new(p.x, p.y);
+        let normal = face
+            .evaluate_normal(k, *foot_uv, Side::Left, Side::Left)?
+            .unitize()?;
+        *signed = offset.signed_offset_along(k, *foot_uv, normal)?;
+        if !signed.is_finite() {
+            return Ok(None);
+        }
+        *inward = normal * signed.signum();
+    }
+    let offsets = inputs.offsets.map(f64::abs);
+    if !chamfer.holds(offsets) {
+        return Ok(None);
+    }
+    let blend = classify_supports(k, bases, &inputs)?;
+    if chord_implicit(&blend).is_none() {
+        return Ok(None);
+    }
+    // Prove the leader straight along this spine, rather than accepting a sampled line.
+    let (points, _) = center_line.control_polygon()?;
+    let Some(&first) = points.first() else {
+        return Ok(None);
+    };
+    let Some(origin_cross) = expansion::cross(first, blend.dir) else {
+        return Ok(None);
+    };
+    if !points.iter().all(|p| {
+        expansion::cross(*p, blend.dir).is_some_and(|cross| {
+            cross
+                .iter()
+                .zip(&origin_cross)
+                .all(|(a, b)| expansion::is_zero(&expansion::sub(a, b)))
+        })
+    }) {
+        return Ok(None);
+    }
+    let on_line = |c: Point3| blend.point + blend.dir * (c - blend.point).dot(blend.dir);
+    let centres = [
+        on_line(inputs.centre),
+        on_line(center_line.evaluate_point(s1)?),
+    ];
+    let mut feet = [[Point3::ZERO; 2]; 2];
+    for ((ends, face), rail) in feet.iter_mut().zip(&blend.faces).zip(rails) {
+        for ((end, centre), s) in ends.iter_mut().zip(centres).zip([s0, s1]) {
+            let Some(foot) = face.foot(centre) else {
+                return Ok(None);
+            };
+            let gap = foot.distance(rail.evaluate_point(s)?);
+            if !gap.is_finite() || gap > tol {
+                return Ok(None);
+            }
+            *end = foot;
+        }
+    }
+    let mut rails = (*rails).clone();
+    let mut uv = (*uv).clone();
+    let [rail0, rail1] = &mut rails;
+    let [uv0, uv1] = &mut uv;
+    let Some(surface) = plane_through_chord_feet(
+        k,
+        tol,
+        center_line,
+        [rail0, rail1],
+        bases,
+        [uv0, uv1],
+        inward,
+        offsets,
+        chamfer,
+        &ChordFeet {
+            rails: feet,
+            centres,
+        },
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(FlatChord {
+        surface,
+        rails,
+        uv,
+    }))
 }
 
 /// A chamfer built on the planes of flat faces ([`chord_on_flat_faces`]).
@@ -5011,11 +5203,7 @@ fn chord_between_planes(
     offsets: [f64; 2],
     chamfer: crate::surface::procedural_blend::chamfer::ChamferDefinition,
 ) -> Result<Option<Surface>> {
-    use crate::blend::fillet_exact::ClassInputs;
-    use crate::geom::extent2d::Extent2d;
-    use crate::geom::vector2d::Vec2;
     use crate::surface::plane::Plane;
-    use crate::surface::procedural_blend::exact::ExactRound;
     use crate::surface::surface::SurfaceKind;
     let ivl = center_line.natural_interval();
     let (s0, s1) = (ivl.min(), ivl.max());
@@ -5057,6 +5245,59 @@ fn chord_between_planes(
             return Ok(None);
         }
     }
+    plane_through_chord_feet(
+        k,
+        tol,
+        center_line,
+        rails,
+        bases,
+        uv,
+        inward,
+        offsets,
+        chamfer,
+        &ChordFeet {
+            rails: feet,
+            centres: [l0, l1],
+        },
+    )
+}
+
+/// The endpoints of the two rails and of the exact offset line between their feet.
+struct ChordFeet {
+    rails: [[Point3; 2]; 2],
+    centres: [Point3; 2],
+}
+
+/// Builds the exact chord's plane and its parameter curves over the original interval.
+/// The planar path and the cylindrical construction after a refusal share this builder.
+#[allow(clippy::too_many_arguments)]
+fn plane_through_chord_feet(
+    k: &Kernel,
+    tol: f64,
+    center_line: &BSplineCurve,
+    rails: [&mut BSplineCurve; 2],
+    bases: [&Surface; 2],
+    uv: [&mut BSplineCurve; 2],
+    inward: [Vec3; 2],
+    offsets: [f64; 2],
+    chamfer: crate::surface::procedural_blend::chamfer::ChamferDefinition,
+    feet: &ChordFeet,
+) -> Result<Option<Surface>> {
+    use crate::blend::fillet_exact::ClassInputs;
+    use crate::geom::extent2d::Extent2d;
+    use crate::geom::vector2d::Vec2;
+    use crate::surface::plane::Plane;
+    use crate::surface::procedural_blend::exact::ExactRound;
+    use crate::surface::surface::p4::NoObject;
+    use crate::surface::surface::p5::DropPointOptions;
+    use crate::surface::surface::SurfaceKind;
+
+    let ivl = center_line.natural_interval();
+    let (s0, s1) = (ivl.min(), ivl.max());
+    let ChordFeet {
+        rails: feet,
+        centres: [l0, l1],
+    } = *feet;
     let [[a0, a1], [b0, _]] = feet;
     let along = a1 - a0;
     let across = b0 - a0;
@@ -5076,14 +5317,44 @@ fn chord_between_planes(
     set_line(&mut leader, 3, [l0, l1], [s0, s1])?;
     leader.set_out_of_bounds_enabled(true);
     let mut feet_uv = [Point2::new(0.0, 0.0); 2];
-    for (((rail, w), (f, pl)), fuv) in rails
+    for (((rail, w), (f, face)), fuv) in rails
         .into_iter()
         .zip(uv)
-        .zip(feet.iter().zip([p1, p2]))
+        .zip(feet.iter().zip(bases))
         .zip(feet_uv.iter_mut())
     {
-        let w0 = pl.project_point_to_uv_domain(f[0]);
-        let w1 = pl.project_point_to_uv_domain(f[1]);
+        let project = |p, t| -> Result<Option<Point2>> {
+            if let SurfaceKind::Plane(pl) = face.kind() {
+                return Ok(Some(pl.project_point_to_uv_domain(p)));
+            }
+            let guess = w.evaluate_point(t)?;
+            let domain = face.natural_uv_domain_with_nurb(k)?;
+            let dropped = face.drop_point::<NoObject>(
+                k,
+                p,
+                &domain,
+                &DropPointOptions {
+                    guess_uv: Some(Point2::new(guess.x, guess.y)),
+                    ..DropPointOptions::default()
+                },
+            )?;
+            Ok((dropped.success && dropped.gap.is_finite() && dropped.gap <= tol)
+                .then_some(dropped.result_uv))
+        };
+        let (Some(w0), Some(w1)) = (project(f[0], s0)?, project(f[1], s1)?) else {
+            return Ok(None);
+        };
+        if let SurfaceKind::Cone(cone) = face.kind() {
+            // A line in UV must be a generator, not a winding across the periodic seam.
+            let (a, b) = if cone.rev.swap_uv() {
+                (w0.y, w1.y)
+            } else {
+                (w0.x, w1.x)
+            };
+            if a.partial_cmp(&b) != Some(core::cmp::Ordering::Equal) {
+                return Ok(None);
+            }
+        }
         *fuv = w0;
         set_line(rail, 3, [f[0], f[1]], [s0, s1])?;
         let dim = w.dim;
@@ -5368,6 +5639,145 @@ pub struct SurfaceSurfaceStart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lens section is two R5 disks separated by 8. A setback d from (4,3) gives
+    /// q=(4C+3T)/25, h=(3C-4T)/25, C=25-d^2/2, T=d sqrt(25-d^2/4).
+    /// Its offset line is (4,4h/q,z), radius 5-20/q. The chord is y=h, so
+    /// integrating 2sqrt(25-y^2)-8 from -3 to h gives the area in the ops volume test.
+    /// These are original analytic supports, not planes fitted to a computed net.
+    fn check_cylindrical_chord(d: f64, sign: f64, turned: bool, swapped: bool) {
+        use crate::surface::cone::Cone;
+        use crate::surface::procedural_blend::chamfer::ChamferDefinition;
+        use crate::surface::procedural_blend::exact::ExactClass;
+        use crate::surface::procedural_blend::BlendRef;
+        use crate::surface::surface::p4::NoObject;
+        use crate::surface::surface::p5::DropPointOptions;
+        use crate::surface::surface::SurfaceKind;
+
+        let k = Kernel::default();
+        let c = 25.0 - 0.5 * d * d;
+        let t = d * (25.0_f64 - 0.25 * d * d).sqrt();
+        let q = (4.0 * c + 3.0 * t) / 25.0;
+        let h = sign * (3.0 * c - 4.0 * t) / 25.0;
+        let r = 5.0 - 20.0 / q;
+        let turn = |v: Vec3| {
+            if turned {
+                Vec3::new(v.z, v.x, v.y)
+            } else {
+                v
+            }
+        };
+        let shift = Vec3::new(50.0, 0.0, 0.0);
+        let place = |v| turn(v) + shift;
+        let cylinder = |x| {
+            Surface::from(Cone::new_cylinder_bounded(
+                place(p(x, 0.0, 0.0)),
+                turn(Vec3::X),
+                turn(Vec3::Y),
+                5.0,
+                0.0,
+                360.0,
+                10.0,
+                false,
+                false,
+                true,
+            ))
+        };
+        let faces = if swapped {
+            [cylinder(8.0), cylinder(0.0)]
+        } else {
+            [cylinder(0.0), cylinder(8.0)]
+        };
+        let xs = if swapped { [8.0 - q, q] } else { [q, 8.0 - q] };
+        let offsets = faces.clone().map(|face| {
+            crate::surface::offset_surface::OffsetSurface::new(&k, -r, face, false, SS_UNKNOWN)
+                .unwrap()
+        });
+        let ends = [
+            place(p(4.0, 4.0 * h / q, 0.0)),
+            place(p(4.0, 4.0 * h / q, 10.0)),
+        ];
+        let mut leader = line(ends[0], ends[1]);
+        set_line(&mut leader, 3, ends, [2.0, 7.0]).unwrap();
+        let rails = xs.map(|x| {
+            let ends = [place(p(x, h, 0.0)), place(p(x, h, 10.0))];
+            let mut rail = line(ends[0], ends[1]);
+            set_line(&mut rail, 3, ends, [2.0, 7.0]).unwrap();
+            rail
+        });
+        let uv: Vec<_> = faces
+            .iter()
+            .zip(&rails)
+            .map(|(face, rail)| {
+                let domain = face.natural_uv_domain_with_nurb(&k).unwrap();
+                let ends = [2.0, 7.0].map(|s| {
+                    let dropped = face
+                        .drop_point::<NoObject>(
+                            &k,
+                            rail.evaluate_point(s).unwrap(),
+                            &domain,
+                            &DropPointOptions::default(),
+                        )
+                        .unwrap();
+                    assert!(dropped.success);
+                    p(dropped.result_uv.x, dropped.result_uv.y, 0.0)
+                });
+                let mut w = line(ends[0], ends[1]);
+                set_line(&mut w, 2, ends, [2.0, 7.0]).unwrap();
+                w
+            })
+            .collect();
+        let uv = [uv[0].clone(), uv[1].clone()];
+        let chamfer =
+            ChamferDefinition::of_offsets([r; 2], 2.0 * det::asin(3.0 / 5.0)).unwrap();
+        let made = chord_on_cylinders(
+            &k,
+            1e-5,
+            &leader,
+            &rails,
+            [&faces[0], &faces[1]],
+            &uv,
+            [&offsets[0], &offsets[1]],
+            chamfer,
+        )
+        .unwrap()
+        .expect("the exact chord remains available after a refusal");
+        assert!(matches!(made.surface.kind(), SurfaceKind::Plane(_)));
+        let Some(BlendRef::Exact { round, .. }) = made.surface.procedural_blend() else {
+            panic!("the construction must certify its chord before accepting it");
+        };
+        assert_eq!(round.class(), ExactClass::Chord);
+        round.recertify(&k, &made.surface).unwrap();
+        for s in [2.0, 4.5, 7.0] {
+            for (v, x) in [(0.0, xs[0]), (0.5, 4.0), (1.0, xs[1])] {
+                let want = place(p(x, h, 2.0 * (s - 2.0)));
+                let got = made
+                    .surface
+                    .evaluate_point(&k, Point2::new(s, v))
+                    .unwrap();
+                assert!(got.distance(want) < 1e-7, "{got:?} vs {want:?}");
+            }
+            for ((face, rail), w) in faces.iter().zip(&made.rails).zip(&made.uv) {
+                let w = w.evaluate_point(s).unwrap();
+                let foot = face.evaluate_point(&k, Point2::new(w.x, w.y)).unwrap();
+                assert!(foot.distance(rail.evaluate_point(s).unwrap()) < 1e-8);
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_lens_chord_has_an_exact_plane_near_the_widest_section() {
+        // Both rows failed admission before cylinders were allowed in `chord_implicit`.
+        // The neighbour remains the same chord as the ordinary successful construction.
+        for d in [3.162_f64, 3.1] {
+            check_cylindrical_chord(d, 1.0, false, false);
+        }
+    }
+
+    #[test]
+    fn a_refused_lens_chord_keeps_its_plane_when_reflected_turned_and_swapped() {
+        check_cylindrical_chord(3.162, -1.0, true, true);
+    }
 
     /// A G^n section certificate that spent its work budget is not flattened to `SM_ERR`.
     #[test]
