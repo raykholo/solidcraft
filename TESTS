@@ -1,0 +1,5 @@
+solidcraft-kernel-solidcore delete_face
+solidcraft-kernel-solidcore closing_plane
+solidcore-kernel rim_cut
+solidcore-ops rim_cut
+solidcraft-engine delete_face
