@@ -1990,7 +1990,7 @@ fn tool_update_failures_are_atomic_and_do_not_block_other_links() {
                 run(&mut tool, "timeline.edit", json!({"feature": "Nut blank", "set": {"height": "3 mm"}}));
                 run(&mut tool, "file.save", json!({"path": file}));
             }
-            _ => unreachable!(),
+            _ => panic!("another case"),
         }
         let failing_component = new_places(&s, owners[0]).0;
         let definition = s.doc.amalgam_new[&failing_component].clone();

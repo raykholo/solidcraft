@@ -8876,8 +8876,8 @@ fn amalgam_tag_moves_a_body_to_the_second_role_and_ok_runs_only_the_tag() {
     for role in 0..3 {
         d.active = role;
         d.pick(&h.app.session, Sel::Body { name: "Plate".into() });
-        for other in 0..3 {
-            assert_eq!(d.inputs[other].items.len(), usize::from(other == role));
+        for (other, input) in d.inputs.iter().enumerate().take(3) {
+            assert_eq!(input.items.len(), usize::from(other == role));
         }
     }
     if let Kind::AmalgamTag(f) = &mut d.kind {

@@ -15,6 +15,10 @@ const FLUSH_NUT: &str = "builtin:press-in/flush-nut";
 const STUD: &str = "builtin:press-in/stud";
 const STANDOFF: &str = "builtin:press-in/blind-standoff";
 
+fn square(x: f64) -> f64 {
+    x * x
+}
+
 fn run(s: &mut Session, command: &str, params: Value) -> Value {
     s.execute(command, &params).unwrap_or_else(|error| panic!("{command} {params}: {error}"))
 }
@@ -129,25 +133,25 @@ fn check_row(s: &Session, kind: HardwareKind, row: &Row, thickness: f64, depth: 
     let state = s.model.state();
     assert_eq!(state.bodies.len(), 2);
     let tag = s.doc.features.iter().find(|feature| matches!(feature.kind, FeatureKind::AmalgamTag { .. })).unwrap();
-    let FeatureKind::AmalgamTag { remove, add, new, seat } = &tag.kind else { unreachable!() };
+    let FeatureKind::AmalgamTag { remove, add, new, seat } = &tag.kind else { panic!("another feature") };
     assert_eq!(remove.iter().map(|body| body.0.as_str()).collect::<Vec<_>>(), ["Mounting hole"]);
     assert!(add.is_empty());
     assert_eq!(new.iter().map(|body| body.0.as_str()).collect::<Vec<_>>(), ["Part"]);
     assert!(matches!(seat, Some(AlignFrame::SketchPoint { point, .. }) if point == "seat"));
     let frame = seat.as_ref().unwrap().placement(&s.doc, &state).unwrap();
     assert_eq!(frame, solidcraft_doc::IDENTITY);
-    geometry(&body(s, "Mounting hole"), PI / 4.0 * row.hole.powi(2) * (thickness + 0.02), row.hole / 2.0, -thickness - 0.01, 0.01);
+    geometry(&body(s, "Mounting hole"), PI / 4.0 * square(row.hole) * (thickness + 0.02), row.hole / 2.0, -thickness - 0.01, 0.01);
     let (volume, radius, low, high) = match kind {
         HardwareKind::Nut => (
-            PI / 4.0 * ((row.shank.powi(2) - row.diameter.powi(2)) * depth + (row.head.powi(2) - row.diameter.powi(2)) * row.head_height),
+            PI / 4.0 * ((square(row.shank) - square(row.diameter)) * depth + (square(row.head) - square(row.diameter)) * row.head_height),
             row.head / 2.0,
             -depth,
             row.head_height,
         ),
-        HardwareKind::FlushNut => (PI / 4.0 * (row.shank.powi(2) - row.diameter.powi(2)) * depth, row.shank / 2.0, -depth, 0.0),
-        HardwareKind::Stud => (PI / 4.0 * row.diameter.powi(2) * length, row.diameter / 2.0, -thickness, length - thickness),
+        HardwareKind::FlushNut => (PI / 4.0 * (square(row.shank) - square(row.diameter)) * depth, row.shank / 2.0, -depth, 0.0),
+        HardwareKind::Stud => (PI / 4.0 * square(row.diameter) * length, row.diameter / 2.0, -thickness, length - thickness),
         HardwareKind::Standoff => {
-            (PI / 4.0 * (row.shank.powi(2) * length - row.diameter.powi(2) * bore_depth), row.shank / 2.0, -thickness, length - thickness)
+            (PI / 4.0 * (square(row.shank) * length - square(row.diameter) * bore_depth), row.shank / 2.0, -thickness, length - thickness)
         }
     };
     let part = body(s, "Part");
@@ -225,7 +229,7 @@ fn nut_scripts_do_not_invent_a_shank_for_thin_stock_and_recover_when_a_code_fits
             change(&mut s, "SheetThickness", too_thin);
             assert!(s.model.state().body("Part").is_none(), "{} at {too_thin} invented a part", row.thread);
             assert!(s.model.results.iter().any(|result| result.error.is_some()));
-            geometry(&body(&s, "Mounting hole"), PI / 4.0 * row.hole.powi(2) * (too_thin + 0.02), row.hole / 2.0, -too_thin - 0.01, 0.01);
+            geometry(&body(&s, "Mounting hole"), PI / 4.0 * square(row.hole) * (too_thin + 0.02), row.hole / 2.0, -too_thin - 0.01, 0.01);
             for (thickness, depth) in [row.thin, 4.0].into_iter().zip(row.depths) {
                 change(&mut s, "SheetThickness", thickness);
                 check_row(&s, kind, &row, thickness, depth, 12.0, 5.0);
@@ -489,7 +493,7 @@ fn every_builtin_configuration_matches_the_hardware_sizes_table() {
 /// thickness differs from the 2 mm sheet: both warn and still build.
 #[test]
 fn a_built_in_nut_goes_into_a_sheet_with_its_hole_in_the_flat_and_warns_where_it_does_not_fit() {
-    let hole = PI / 4.0 * 4.25_f64.powi(2);
+    let hole = PI / 4.0 * square(4.25);
     for (x, thickness, near_edge, differs) in [(31, Some("2 mm"), false, false), (3, Some("2 mm"), true, false), (31, None, false, true)] {
         let mut s = Session::default();
         run(&mut s, "sheet.manage_rules", json!({"name": "Gauge", "thickness": 2, "active": true}));
@@ -563,13 +567,13 @@ fn check_pattern_nut_volume(s: &Session, source: u64, pattern: u64, uncut: f64, 
     let size = hardware_sizes_of(HardwareKind::Nut).into_iter().find(|size| size.thread == "M3").unwrap();
     // Each disjoint, fully contained mounting hole removes T*pi*(d/2)^2.
     // The table gives d=4.25; T=2. Cutter run-out and the New nut remove no more.
-    let expected = uncut - count as f64 * 2.0 * PI * (size.hole / 2.0).powi(2);
+    let expected = uncut - count as f64 * 2.0 * PI * square(size.hole / 2.0);
     close(kernel::measure(&body(s, "Panel")).unwrap().volume, expected);
     assert_eq!(s.doc.occurrences.len(), count);
     // The same frozen tool and pattern, with only the warning metadata removed,
     // must produce the same volume. No catalogue check may change the booleans.
     let mut unchecked = (*s.doc).clone();
-    let FeatureKind::Amalgamate { tool, .. } = &mut unchecked.feature_mut(source).unwrap().kind else { unreachable!() };
+    let FeatureKind::Amalgamate { tool, .. } = &mut unchecked.feature_mut(source).unwrap().kind else { panic!("another feature") };
     tool.source.press_in = None;
     let unchecked = Session::opened(unchecked, None);
     clean(&unchecked);
