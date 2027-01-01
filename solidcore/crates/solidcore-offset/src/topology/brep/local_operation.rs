@@ -68,6 +68,11 @@
 //! proved on it exactly: the face's copied UV loops keep their angles there, and its seam
 //! lifts to one edge, where it was refused as a seam opened.
 
+//! (not upstream) A defined planar chamfer follows parallel translations of its two
+//! support planes. The wedge and chord translate rigidly, including the definition;
+//! the ordinary intersections trim the ends. A face explicitly named still takes its
+//! supplied surface, and a rotated or curved support keeps the ordinary construction.
+
 use crate::math::det;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -2289,6 +2294,11 @@ pub(crate) fn local_operation_for_thread(
             },
         ));
     }
+    // A planar chamfer is the chord on its two supports, not a third wall to leave
+    // behind. Parallel moves of those supports translate their wedge and its chord
+    // together, preserving even unequal setbacks and the stored definition.
+    let (faces, surfaces) = following_planar_chamfers(k, b, faces, surfaces)?;
+    let faces = faces.as_slice();
     // Try the input's own cone/cylinder/torus seam parameterisations first, as `shell_brep_simple_reporting`
     // tries `Clearance::Features` only after the unturned attempt is refused: a seam turned clear
     // of a feature can meet another of the offset's limits where the input's seam did not, so
@@ -5991,6 +6001,142 @@ fn same_plane(p: &Axis2Placement, q: &Axis2Placement) -> bool {
         )
     };
     same().unwrap_or(false)
+}
+
+/// The neighbouring faces on the two planes of a planar chamfer's exact definition.
+/// A bevel drawn as a wall, a curved chamfer or a definition no longer on its supports
+/// is left to the ordinary local operation. Plane identities use exact determinants,
+/// not proximity, face widths or sampled points.
+pub(crate) fn planar_chamfer_supports(b: &Brep, face: FaceId) -> Result<Option<[FaceId; 2]>> {
+    use crate::surface::procedural_blend::exact::ExactClass;
+
+    let Some(surface) = face_ops::surface(b, face)? else {
+        return Ok(None);
+    };
+    if !matches!(surface.kind(), SurfaceKind::Plane(_)) {
+        return Ok(None);
+    }
+    let Some(round) = surface.procedural_blend().and_then(|d| d.exact()) else {
+        return Ok(None);
+    };
+    if round.class() != ExactClass::Chord || round.sagitta() != 0.0 {
+        return Ok(None);
+    }
+    let mut supports = Vec::new();
+    for i in [0, 1] {
+        let Some(SurfaceKind::Plane(plane)) = round.support(i).map(Surface::kind) else {
+            return Ok(None);
+        };
+        let mut found = None;
+        for e in face4::edges(b, face, None, false, None)? {
+            for neighbour in crate::topology::edge::faces(b, e, None)? {
+                if neighbour == face {
+                    continue;
+                }
+                let Some(SurfaceKind::Plane(other)) =
+                    face_ops::surface(b, neighbour)?.map(Surface::kind)
+                else {
+                    continue;
+                };
+                if same_plane(plane.position(), other.position()) {
+                    if found.is_some_and(|f| f != neighbour) {
+                        return Ok(None);
+                    }
+                    found = Some(neighbour);
+                }
+            }
+        }
+        let Some(found) = found else {
+            return Ok(None);
+        };
+        supports.push(found);
+    }
+    Ok(match supports.as_slice() {
+        &[a, b] if a != b => Some([a, b]),
+        _ => None,
+    })
+}
+
+/// Parallel planar replacements move a defined chamfer by the translation `t` with
+/// `n1.t = d1` and `n2.t = d2`. With `a = n1 × n2`,
+/// `t = (d1 (n2 × a) + d2 (a × n1)) / (a.a)`.
+/// This is a rigid translation of the whole definition, so its setbacks stay fixed;
+/// its ends are trimmed by the unchanged end faces in the ordinary local operation.
+fn following_planar_chamfers(
+    k: &Kernel,
+    b: &Brep,
+    faces: &[FaceId],
+    surfaces: Vec<Surface>,
+) -> Result<(Vec<FaceId>, Vec<Surface>)> {
+    let mut following = Vec::new();
+    for &face in b.face_list() {
+        k.check_cancelled(OP)?;
+        if faces.contains(&face) {
+            continue;
+        }
+        let Some(supports) = planar_chamfer_supports(b, face)? else {
+            continue;
+        };
+        if !supports.iter().any(|f| faces.contains(f)) {
+            continue;
+        }
+        let mut planes = Vec::new();
+        for support in supports {
+            let Some(SurfaceKind::Plane(own)) = face_ops::surface(b, support)?.map(Surface::kind)
+            else {
+                continue;
+            };
+            let position = own.position();
+            let normal = position.x_axis().cross(position.y_axis());
+            let given = faces.iter().zip(&surfaces).find(|(f, _)| **f == support);
+            let distance = match given {
+                None => 0.0,
+                Some((_, given)) => {
+                    let SurfaceKind::Plane(given) = given.kind() else {
+                        break;
+                    };
+                    let q = given.position();
+                    let parallel = [q.x_axis(), q.y_axis()].into_iter().all(|v| {
+                        exact::det3(position.x_axis(), position.y_axis(), v)
+                            .is_some_and(|d| exact::is_zero(&d))
+                    });
+                    if !parallel || spans(q) != Some(true) {
+                        break;
+                    }
+                    normal.dot(q.origin() - position.origin())
+                }
+            };
+            planes.push((normal, distance));
+        }
+        let &[(n1, d1), (n2, d2)] = planes.as_slice() else {
+            continue;
+        };
+        let axis = n1.cross(n2);
+        let divisor = axis.dot(axis);
+        if !divisor.is_finite() || divisor <= 0.0 {
+            continue;
+        }
+        let translation = (n2.cross(axis) * d1 + axis.cross(n1) * d2) / divisor;
+        if translation == Vec3::ZERO {
+            continue;
+        }
+        let mut placement = Axis2Placement::IDENTITY;
+        placement.translate(translation);
+        let mut moved = face_ops::surface(b, face)?
+            .ok_or_else(|| SolidError::topology(OP, TopologyFailure::FaceWithoutSurface))?
+            .copy(k)?;
+        moved.transform(k, &placement, None)?;
+        following.push((face, moved));
+    }
+    let mut faces = faces.to_vec();
+    let mut surfaces = surfaces;
+    // Extra supplied surfaces were ignored before; keep appended pairs aligned too.
+    surfaces.truncate(faces.len());
+    for (face, surface) in following {
+        faces.push(face);
+        surfaces.push(surface);
+    }
+    Ok((faces, surfaces))
 }
 
 /// Whether `p`'s z axis line (through its origin along `x × y`) is `q`'s, either sense:

@@ -4749,6 +4749,19 @@ fn first_closing(
                 if moved.contains(&c) {
                     continue;
                 }
+                // A defined planar chamfer follows the translated wedge in the local
+                // operation. Its far rail moves too, so it has no closing event here.
+                if local_operation::planar_chamfer_supports(b, c)?.is_some_and(|supports| {
+                    supports.iter().any(|s| moved.contains(s))
+                        && supports.iter().all(|s| {
+                            !moved.contains(s)
+                                || levels
+                                    .iter()
+                                    .any(|(f, l)| f == s && matches!(l, Level::Plane(_)))
+                        })
+                }) {
+                    continue;
+                }
                 let closing = match l {
                     Level::Plane(p) => closes_at(b, c, p, moved)?,
                     Level::Cylinder { .. } => closes_at_level(k, b, c, l, moved)?,
@@ -5143,8 +5156,8 @@ impl OffsetFacesExecutive {
     /// face must then lie on one of the new surfaces.
     ///
     /// Not in the fork: where the move closes a face beside a moved plane to nothing short
-    /// of `distance` ([`first_closing`], a chamfer between a pocket's floor and its wall
-    /// once the floor rises by the chamfer's height), the faces move that far first. The
+    /// of `distance` ([`first_closing`], a stationary bevel drawn between a pocket's floor
+    /// and its wall, unlike a defined chamfer that follows), the faces move that far first. The
     /// face closes there, the local operation squeezes it out (WR-566), and the faces move
     /// the rest of the way on the body without it, one such event at a time, as a moving
     /// front of offset planes passes its events (the straight skeleton's wavefront). Moved

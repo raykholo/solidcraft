@@ -1,0 +1,1 @@
+offset: planar chamfers keep their setbacks when Offset Face or Transform Face translates their support planes (#43143)

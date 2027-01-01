@@ -10192,19 +10192,166 @@ fn chamfered_pocket(edges: &[([f64; 3], f64)]) -> Body {
     b
 }
 
-/// The pocket's floor raised 20 to z = 50, past every chamfer on it: each chamfer lies
-/// between the old floor and the new one, so the raise consumes it and the walls run down
-/// to the raised floor, as on a pocket that had no chamfer. V = 400 300 150 - 340 240 100
-/// = 9840000, with the plain pocket's 11 faces (the block's 6, the top holding the pocket's
-/// rim as its inner loop, 4 walls, the floor), 24 edges (the block's 12, the rim's 4, the
-/// pocket's 4 upright corners, the floor's 4) and 16 vertices.
+/// solidcraft#43143: the end of a 40 x 24 x 10 plate, with its top edge chamfered 1,
+/// moves by d. The section loses a right triangle of area 1/2, so
+/// V = (40 + d) * 24 * 10 - 24/2. The reflected part has the same volume.
+#[test]
+fn a_chamfer_keeps_its_size_beside_an_offset_or_translated_face() {
+    all_fixes();
+    for reflected in [false, true] {
+        let (end, sign) = if reflected { (0.0, -1.0) } else { (40.0, 1.0) };
+        for (distance, expected) in [
+            (5.0, 10788.0),
+            (1.0, 9828.0),
+            (-0.5, 9468.0),
+            (-1.0, 9348.0),
+            (-3.0, 8868.0),
+        ] {
+            for transform in [false, true] {
+                let row =
+                    format!("reflected {reflected}, distance {distance}, transform {transform}");
+                let b = make_box([0.0; 3], [40.0, 24.0, 10.0])
+                    .unwrap_or_else(|e| panic!("{row}: box: {e:?}"));
+                let edge = edge_at(&b, [end, 12.0, 10.0]);
+                blend(&b, Blend::Chamfer, &[edge], &[1.0], &[], Corners::Filled)
+                    .unwrap_or_else(|e| panic!("{row}: chamfer: {e:?}"));
+                // Features exchange records between calls: keep the definition through
+                // that boundary as the command's chamfer-to-face-move path does.
+                let (record, _) = b
+                    .to_record()
+                    .unwrap_or_else(|e| panic!("{row}: record: {e:?}"));
+                let (b, o) = Body::from_record(&record, false)
+                    .unwrap_or_else(|e| panic!("{row}: reload: {e:?}"));
+                let picked = through(&b, &o, [end, 12.0, 4.0]);
+                if transform {
+                    let changed = transform_face(
+                        &b,
+                        &o,
+                        picked,
+                        [sign * distance, 0.0, 0.0],
+                        [0.0; 3],
+                        [0.0, 0.0, 1.0],
+                        0.0,
+                    )
+                    .unwrap_or_else(|e| panic!("{row}: transform: {e:?}"));
+                    assert!(changed, "{row}");
+                } else {
+                    offset_faces(&b, &o, &[picked], distance)
+                        .unwrap_or_else(|e| panic!("{row}: offset: {e:?}"));
+                }
+                assert!(
+                    rel(volume(&b), expected) < 1e-9,
+                    "{row}: volume {}",
+                    volume(&b)
+                );
+                assert_eq!(
+                    b.counts()
+                        .unwrap_or_else(|e| panic!("{row}: counts: {e:?}")),
+                    [7, 15, 10],
+                    "{row}"
+                );
+                b.check_solid()
+                    .unwrap_or_else(|e| panic!("{row}: solid: {e:?}"));
+                let moved_end = end + sign * distance;
+                // The two rails still stand 1 mm from the sharp corner (moved_end, y, 10).
+                let k = Kernel::default();
+                let brep = b.lock();
+                for point in [[moved_end, 12.0, 9.0], [moved_end - sign, 12.0, 10.0]] {
+                    let on = Point3::new(point[0], point[1], point[2]);
+                    assert!(
+                        brep.edge_list().iter().any(|&e| {
+                            edge_closest_point(&k, &brep, e, on)
+                                .is_ok_and(|c| c.closest.distance < 1e-9)
+                        }),
+                        "{row}: rail {point:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Moving the face where the chamfer ends changes its length, not its support wedge.
+/// The plate becomes 40 x 29 x 10, with the original triangle removed over all 29 mm:
+/// V = 40*29*10 - 29/2 = 11585.5. An unchamfered neighbour still gains its full slab.
+#[test]
+fn moving_a_chamfers_end_or_a_plain_face_keeps_the_existing_result() {
+    all_fixes();
+    for chamfer in [false, true] {
+        let b = make_box([0.0; 3], [40.0, 24.0, 10.0])
+            .unwrap_or_else(|e| panic!("chamfer {chamfer}: box: {e:?}"));
+        if chamfer {
+            let edge = edge_at(&b, [40.0, 12.0, 10.0]);
+            blend(&b, Blend::Chamfer, &[edge], &[1.0], &[], Corners::Filled)
+                .unwrap_or_else(|e| panic!("chamfer {chamfer}: blend: {e:?}"));
+        }
+        let o = order(&b);
+        let end = through(&b, &o, [20.0, 24.0, 5.0]);
+        offset_faces(&b, &o, &[end], 5.0)
+            .unwrap_or_else(|e| panic!("chamfer {chamfer}: offset: {e:?}"));
+        let expected = if chamfer { 11585.5 } else { 11600.0 };
+        assert!(
+            rel(volume(&b), expected) < 1e-9,
+            "chamfer {chamfer}: {}",
+            volume(&b)
+        );
+        b.check_solid()
+            .unwrap_or_else(|e| panic!("chamfer {chamfer}: solid: {e:?}"));
+    }
+}
+
+/// The same plate with setbacks 2 and 1 loses 24*2*1/2 = 24 mm³. Moving the
+/// end out 5 preserves that loss; moving both supports out 2 makes a 42 x 24 x 12
+/// plate, again less 24. This also checks that a chamfer found from both sides moves once.
+#[test]
+fn unequal_chamfer_setbacks_follow_one_or_both_supports() {
+    all_fixes();
+    for both in [false, true] {
+        let b = make_box([0.0; 3], [40.0, 24.0, 10.0])
+            .unwrap_or_else(|e| panic!("both {both}: box: {e:?}"));
+        let o = order(&b);
+        let end = through(&b, &o, [40.0, 12.0, 4.0]);
+        let edge = edge_at(&b, [40.0, 12.0, 10.0]);
+        crate::blend::chamfer_sides_ordered(
+            &b,
+            &o,
+            &[edge],
+            &[end],
+            2.0,
+            crate::blend::ChamferSecond::Distance(1.0),
+        )
+        .unwrap_or_else(|e| panic!("both {both}: chamfer: {e:?}"));
+        let o = order(&b);
+        let mut picked = vec![through(&b, &o, [40.0, 12.0, 4.0])];
+        if both {
+            picked.push(through(&b, &o, [20.0, 12.0, 10.0]));
+        }
+        let distance = if both { 2.0 } else { 5.0 };
+        offset_faces(&b, &o, &picked, distance)
+            .unwrap_or_else(|e| panic!("both {both}: offset: {e:?}"));
+        let expected = if both { 12072.0 } else { 10776.0 };
+        assert!(
+            rel(volume(&b), expected) < 1e-9,
+            "both {both}: volume {}",
+            volume(&b)
+        );
+        b.check_solid()
+            .unwrap_or_else(|e| panic!("both {both}: solid: {e:?}"));
+    }
+}
+
+/// The plain pocket's volume with its floor at z = 50, before its chamfers' material.
 const RAISED_POCKET: f64 = 400.0 * 300.0 * 150.0 - 340.0 * 240.0 * 100.0;
 
-/// tangency-labs/solidcore#3451: the four floor edges chamfered 10 and the floor raised 20.
-/// The chamfers close to nothing at a raise of 10, where their faces meet in a mitre at
-/// each corner; the rest of the raise is the unchamfered pocket's.
+/// The ring of four chamfers of leg c: integrate the inset rectangle's perimeter over
+/// the triangular section, c²/2 * (2*(340+240) - 8*c/3).
+fn pocket_chamfer_ring(c: f64) -> f64 {
+    c * c / 2.0 * (2.0 * (340.0 + 240.0) - 8.0 * c / 3.0)
+}
+
+/// The four 10 mm chamfers follow the raised floor at their original size.
 #[test]
-fn a_pocket_floor_raised_past_its_chamfers_consumes_them() {
+fn a_pocket_floor_raised_past_its_chamfers_keeps_their_sizes() {
     all_fixes();
     let b = chamfered_pocket(&[
         ([200.0, 30.0, 30.0], 10.0),
@@ -10216,47 +10363,43 @@ fn a_pocket_floor_raised_past_its_chamfers_consumes_them() {
         &b,
         &[[200.0, 150.0, 30.0]],
         20.0,
-        RAISED_POCKET,
-        [11, 24, 16],
+        RAISED_POCKET + pocket_chamfer_ring(10.0),
+        [15, 32, 20],
     );
 }
 
-/// One floor edge chamfered 10, its chamfer ending on the two upright walls beside it, and
-/// the floor raised 20: the chamfer is consumed and the pocket is the plain raised one.
+/// One chamfer follows the raised floor: its triangular prism adds 340*10²/2 = 17000.
 #[test]
-fn a_pocket_floor_raised_past_one_chamfered_edge_consumes_the_chamfer() {
+fn a_pocket_floor_raised_past_one_chamfered_edge_keeps_the_chamfer() {
     all_fixes();
     let b = chamfered_pocket(&[([200.0, 30.0, 30.0], 10.0)]);
     moved_to(
         &b,
         &[[200.0, 150.0, 30.0]],
         20.0,
-        RAISED_POCKET,
-        [11, 24, 16],
+        RAISED_POCKET + 17000.0,
+        [12, 27, 18],
     );
 }
 
-/// Two opposite floor edges chamfered 5 and 10 and the floor raised 20: the chamfer of 5
-/// closes first, the one of 10 later, and both are consumed.
+/// Two opposite chamfers keep legs 5 and 10, adding 340*(5²+10²)/2 = 21250.
 #[test]
-fn a_pocket_floor_raised_past_two_chamfers_of_different_sizes_consumes_both() {
+fn a_pocket_floor_raised_past_two_chamfers_keeps_their_different_sizes() {
     all_fixes();
     let b = chamfered_pocket(&[([200.0, 30.0, 30.0], 5.0), ([200.0, 270.0, 30.0], 10.0)]);
     moved_to(
         &b,
         &[[200.0, 150.0, 30.0]],
         20.0,
-        RAISED_POCKET,
-        [11, 24, 16],
+        RAISED_POCKET + 21250.0,
+        [13, 30, 20],
     );
 }
 
-/// A block 30 x 20 x 20 with its four top edges chamfered 5 and its top lowered 10: the
-/// chamfers lie between the top and z = 15, above the lowered top at z = 10, so the move
-/// cuts them away and the block is the plain one 30 x 20 x 10, V = 6000, with 6 faces,
-/// 12 edges and 8 vertices.
+/// The top lowered 10 keeps its chamfers of 5: integrate the lost area
+/// 2*(30+20)*s - 4*s² for s in [0,5], giving 1250 - 500/3 removed from 6000.
 #[test]
-fn a_block_top_lowered_past_its_chamfers_cuts_them_away() {
+fn a_block_top_lowered_past_its_chamfers_keeps_their_sizes() {
     all_fixes();
     let b = make_box([0.0; 3], [30.0, 20.0, 20.0]).unwrap();
     let rims = [
@@ -10267,7 +10410,13 @@ fn a_block_top_lowered_past_its_chamfers_cuts_them_away() {
     ];
     let picked: Vec<usize> = rims.iter().map(|&p| edge_at(&b, p)).collect();
     blend(&b, Blend::Chamfer, &picked, &[5.0; 4], &[], Corners::Filled).unwrap();
-    moved_to(&b, &[[15.0, 10.0, 20.0]], -10.0, 6000.0, [6, 12, 8]);
+    moved_to(
+        &b,
+        &[[15.0, 10.0, 20.0]],
+        -10.0,
+        6000.0 - 1250.0 + 500.0 / 3.0,
+        [10, 20, 12],
+    );
 }
 
 /// The block 30 x 20 x 20 with its half x < 15 cut down to z = 10, and the lower top raised
@@ -10296,12 +10445,9 @@ fn a_step_raised_past_its_upper_top_never_carries_the_upper_top() {
     }
 }
 
-/// The chamfered pocket's floor raised 130, past its chamfers and past the block's top at
-/// z = 150: once the chamfers are consumed the walls reach the top, a face that stays, so
-/// the rest of the move is one step. Built, the pocket is filled and its floor stands 10
-/// above the top: V = 400 300 150 + 340 240 10 = 18816000, with 11 faces (the block's 6, its
-/// top holding the raised part's foot as its inner loop, the part's 4 walls and top), 24
-/// edges and 16 vertices; refused, the call returns an error. Never another body.
+/// Raised past the outer top, a built floor stands at z = 160, its chamfers extending
+/// to z = 170. The chamfers add their original ring volume to the raised plain pocket;
+/// the outer top stays at z = 150. A move that cannot build that body is refused.
 #[test]
 fn a_pocket_floor_raised_past_its_chamfers_and_its_rim_never_carries_the_top() {
     all_fixes();
@@ -10315,20 +10461,15 @@ fn a_pocket_floor_raised_past_its_chamfers_and_its_rim_never_carries_the_top() {
     let floor = through(&b, &o, [200.0, 150.0, 30.0]);
     if offset_faces(&b, &o, &[floor], 130.0).is_ok() {
         let measured = volume(&b);
-        let v = 400.0 * 300.0 * 150.0 + 340.0 * 240.0 * 10.0;
+        let v = 400.0 * 300.0 * 150.0 + 340.0 * 240.0 * 10.0 + pocket_chamfer_ring(10.0);
         assert!(rel(measured, v) < 1e-9, "{measured} vs {v}");
-        assert_eq!(b.counts().unwrap(), [11, 24, 16]);
+        assert_eq!(b.counts().unwrap(), [15, 32, 20]);
     }
 }
 
-/// The chamfered pocket in a block whose strip x < 15 is cut down to z = 140, and the
-/// pocket's floor and the strip's top raised 15 together. The chamfers close at a raise of
-/// 10, where the strip's top reaches the upper top at z = 150, a face that stays: moved
-/// there first, the strip's top would merge with the upper top and carry it on. Built,
-/// the floor is at z = 45 and the strip stands 5 above the upper top, which stays at
-/// z = 150: V = 385 300 150 + 15 300 155 - 340 240 105 = 9454500, with the step's 8 faces,
-/// 18 edges and 12 vertices and the plain pocket's 5 faces, 12 edges and 8 vertices;
-/// refused, the call returns an error. Never another body.
+/// The pocket floor and a separate lower top rise 15 together. The floor is at z = 45,
+/// its chamfers still 10, and the strip stands at z = 155 beside the outer top at 150.
+/// V = 385*300*150 + 15*300*155 - 340*240*105 + the original chamfer ring.
 #[test]
 fn a_pocket_floor_and_a_step_raised_together_never_carry_the_upper_top() {
     all_fixes();
@@ -10370,20 +10511,17 @@ fn a_pocket_floor_and_a_step_raised_together_never_carry_the_upper_top() {
     faces.sort_unstable();
     if offset_faces(&b, &o, &faces, 15.0).is_ok() {
         let measured = volume(&b);
-        let v = 385.0 * 300.0 * 150.0 + 15.0 * 300.0 * 155.0 - 340.0 * 240.0 * 105.0;
+        let v = 385.0 * 300.0 * 150.0 + 15.0 * 300.0 * 155.0 - 340.0 * 240.0 * 105.0
+            + pocket_chamfer_ring(10.0);
         assert!(rel(measured, v) < 1e-9, "{measured} vs {v}");
-        assert_eq!(b.counts().unwrap(), [13, 30, 20]);
+        assert_eq!(b.counts().unwrap(), [17, 38, 24]);
     }
 }
 
-/// The four chamfers of 10 with the floor raised 6, short of where they close: each keeps
-/// legs of t = 4 from z = 36 up to the wall at z = 40, mitred at the corners. A mitred ring
-/// of one cross-section is its area times the path of the section's centroid, here t / 3
-/// from the walls: (t² / 2)(2 (340 + 240) - 8 t / 3) = 9194.667 on the pocket of floor
-/// z = 36, V = 400 300 150 - 340 240 114 + 9194.667 = 8706794.667. The chamfered pocket's
-/// 15 faces, 32 edges and 20 vertices stay.
+/// Raised 6, the floor is at z = 36 and the chamfers reach z = 46, still with legs 10.
+/// V = 400*300*150 - 340*240*114 + the original ring; the topology stays.
 #[test]
-fn a_pocket_floor_raised_short_of_its_chamfers_keeps_them_shorter() {
+fn a_pocket_floor_raised_short_of_its_chamfers_keeps_their_sizes() {
     all_fixes();
     let b = chamfered_pocket(&[
         ([200.0, 30.0, 30.0], 10.0),
@@ -10391,9 +10529,7 @@ fn a_pocket_floor_raised_short_of_its_chamfers_keeps_them_shorter() {
         ([30.0, 150.0, 30.0], 10.0),
         ([370.0, 150.0, 30.0], 10.0),
     ]);
-    let t = 4.0;
-    let ring = t * t / 2.0 * (2.0 * (340.0 + 240.0) - 8.0 * t / 3.0);
-    let v = 400.0 * 300.0 * 150.0 - 340.0 * 240.0 * 114.0 + ring;
+    let v = 400.0 * 300.0 * 150.0 - 340.0 * 240.0 * 114.0 + pocket_chamfer_ring(10.0);
     moved_to(&b, &[[200.0, 150.0, 30.0]], 6.0, v, [15, 32, 20]);
 }
 
