@@ -2982,7 +2982,7 @@ fn mark_moved(b: &mut Brep, picked: &[FaceId]) -> solidcore::Result<()> {
 ///
 /// # Errors
 /// The kernel's, from the topology queries and the curves' drops.
-fn complete_uv_trims(k: &Kernel, b: &mut Brep) -> solidcore::Result<()> {
+pub(crate) fn complete_uv_trims(k: &Kernel, b: &mut Brep) -> solidcore::Result<()> {
     use solidcore::topology::edgeuse::p1 as eu1;
     for f in b.face_list().to_vec() {
         let mut missing = false;
@@ -3026,7 +3026,7 @@ fn moved_faces(b: &mut Brep) -> solidcore::Result<bool> {
 /// angle allows (naming the largest the face can turn by) are geometric refusals
 /// ([`Error::OffsetRefused`]); any other refusal names what the face is
 /// ([`Error::Unsupported`]).
-fn draft_refused(r: DraftRefusal) -> Error {
+pub(crate) fn draft_refused(r: DraftRefusal) -> Error {
     match r {
         DraftRefusal::PullInNeutralPlane => Error::Argument,
         DraftRefusal::ConeCloses => Error::OffsetRefused {
