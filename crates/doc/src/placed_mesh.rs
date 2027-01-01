@@ -110,7 +110,7 @@ impl ModelBody {
 
     /// Identity of the reference cell, shared by every rigid occurrence of a definition.
     pub fn reference_id(&self) -> usize {
-        std::ptr::from_ref(self.reference_cell()) as usize
+        Arc::as_ptr(self.reference_cell()) as usize
     }
 
     /// Does this definition carry a saved display chunk? Does not read or decode it.
