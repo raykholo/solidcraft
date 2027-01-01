@@ -416,6 +416,152 @@ fn lens_boss() -> (Vec<u8>, Vec<usize>, [usize; 2]) {
     (lens.to_smb(false).unwrap(), rim, walls)
 }
 
+/// Two radius-5 circles at x=0 and x=8 meet at (4,+-3). For a chord setback d
+/// from (4,3), subtracting the circle equations gives 4q+3h=C=25-d^2/2.
+/// With T=d sqrt(25-d^2/4), the contact is ((4C+3T)/25,(3C-4T)/25).
+/// Integrating the lens width 2sqrt(25-z^2)-8 from -3 to h and multiplying
+/// by the length 10 gives this volume. At d=3.162 it is 40.8811307601 mm^3;
+/// the widest point h=0 is at d=sqrt(10), not at d=3.162 exactly.
+fn lens_rod_chamfer_volume(d: f64) -> f64 {
+    let c = 25.0 - 0.5 * d * d;
+    let t = d * (25.0_f64 - 0.25 * d * d).sqrt();
+    let h = (3.0 * c - 4.0 * t) / 25.0;
+    10.0 * (25.0 * (3.0_f64 / 5.0).asin() - 12.0
+        + h * (25.0_f64 - h * h).sqrt()
+        + 25.0 * (h / 5.0).asin()
+        - 8.0 * h)
+}
+
+#[test]
+fn a_lens_rod_chamfer_near_its_widest_section_has_a_volume_in_every_position() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    all_fixes();
+    // The issue's failing poses, the reflected edge, and neighbours that already build.
+    for (shift, sign, d) in [
+        (0.0, 1.0, 3.162),
+        (50.0, 1.0, 3.16),
+        (100.0, 1.0, 3.16),
+        (0.0, -1.0, 3.162),
+        (50.0, -1.0, 3.162),
+        (0.0, 1.0, 3.1),
+        (0.0, 1.0, 3.17),
+    ] {
+        let row = format!("lens x={shift}, edge sign={sign}, d={d}");
+        let rod = |x| {
+            let b = make_cylinder([x, 0.0, 0.0], 5.0, 10.0)
+                .unwrap_or_else(|e| panic!("{row}: cylinder: {e:?}"));
+            // Row vectors: +Z becomes +Y, +Y becomes -Z; translation is the last row.
+            b.transform(&[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [shift, 0.0, 0.0, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("{row}: turn cylinder: {e:?}"));
+            b
+        };
+        let lens = boolean(rod(0.0), rod(8.0), BooleanOp::Intersect)
+            .unwrap_or_else(|e| panic!("{row}: intersect: {e:?}"))
+            .unwrap_or_else(|| panic!("{row}: empty intersection"));
+        let selected = edge_at(&lens, [shift + 4.0, 5.0, sign * 3.0]);
+        blend(&lens, Blend::Chamfer, &[selected], &[d], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{row}: chamfer: {e:?}"));
+        let want = lens_rod_chamfer_volume(d);
+        let mass = lens
+            .mass_properties(1e-8)
+            .unwrap_or_else(|e| panic!("{row}: mass properties: {e:?}"));
+        assert!(
+            (mass.volume - want).abs() < 1e-6,
+            "{row}: {} vs {want}",
+            mass.volume
+        );
+        let c = 25.0 - 0.5 * d * d;
+        let t = d * (25.0_f64 - 0.25 * d * d).sqrt();
+        let q = (4.0 * c + 3.0 * t) / 25.0;
+        let h = (3.0 * c - 4.0 * t) / 25.0;
+        for x in [8.0 - q, q] {
+            assert!(
+                vertex_lies_at(&lens, [shift + x, 0.0, sign * h]),
+                "{row}: contact x={x}"
+            );
+        }
+        let bytes = lens.to_smb(false).unwrap_or_else(|e| panic!("{row}: write: {e:?}"));
+        let reread = Body::from_smb(bytes, false).unwrap_or_else(|e| panic!("{row}: read: {e:?}"));
+        let got = reread
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("{row}: volume after read: {e:?}"));
+        assert!((got - want).abs() < 1e-6, "{row}: after read {got} vs {want}");
+        let check = reread
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{row}: check: {e:?}"));
+        assert!(check.is_valid(), "{row}: {check:?}");
+        assert!(
+            reread
+                .is_manifold_solid()
+                .unwrap_or_else(|e| panic!("{row}: manifold: {e:?}")),
+            "{row}"
+        );
+    }
+}
+
+/// The flat shaft's section is the disk x^2+y^2<=25 cut at x=3. Its area is
+/// A0=25pi-25acos(3/5)+12. From P=(3,4), F=(3,4-d) and Q=(u,v) with
+/// u=(3C-4T)/25, v=(4C+3T)/25, C=25-d^2/2, T=d sqrt(25-d^2/4).
+/// The chamfer removes triangle PFQ plus the circle segment PQ:
+/// d(3-u)/2 + (25theta-T)/2, theta=2asin(d/10).
+/// Thus d=3.9996 leaves 584.5095567 mm^3 over a length of 10.
+#[test]
+fn a_flat_shaft_chamfer_near_the_middle_of_the_flat_keeps_its_volume() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    all_fixes();
+    for d in [3.9_f64, 3.9996] {
+        let row = format!("flat shaft d={d}");
+        let shaft = make_cylinder([0.0; 3], 5.0, 10.0)
+            .unwrap_or_else(|e| panic!("{row}: shaft: {e:?}"));
+        let tool = make_box([3.0, -10.0, -1.0], [20.0, 20.0, 12.0])
+            .unwrap_or_else(|e| panic!("{row}: box: {e:?}"));
+        let shaft = boolean(shaft, tool, BooleanOp::Subtract)
+            .unwrap_or_else(|e| panic!("{row}: flat cut: {e:?}"))
+            .unwrap_or_else(|| panic!("{row}: empty flat cut"));
+        let selected = edge_at(&shaft, [3.0, 4.0, 5.0]);
+        blend(&shaft, Blend::Chamfer, &[selected], &[d], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{row}: chamfer: {e:?}"));
+        let c = 25.0 - 0.5 * d * d;
+        let t = d * (25.0_f64 - 0.25 * d * d).sqrt();
+        let u = (3.0 * c - 4.0 * t) / 25.0;
+        let theta = 2.0 * (d / 10.0).asin();
+        let want = 10.0
+            * (25.0 * PI - 25.0 * (3.0_f64 / 5.0).acos() + 12.0
+                - 0.5 * d * (3.0 - u)
+                - 0.5 * (25.0 * theta - t));
+        let got = shaft
+            .mass_properties(1e-8)
+            .unwrap_or_else(|e| panic!("{row}: mass properties: {e:?}"));
+        assert!(
+            (got.volume - want).abs() < 1e-6,
+            "{row}: {} vs {want}",
+            got.volume
+        );
+        // The issue's next cut used to find an edge far off its own face. A transverse
+        // cut at half the extrusion length must leave exactly half the volume.
+        let cutter = make_box([-10.0, -10.0, 5.0], [20.0, 20.0, 6.0])
+            .unwrap_or_else(|e| panic!("{row}: transverse box: {e:?}"));
+        let half = boolean(shaft, cutter, BooleanOp::Subtract)
+            .unwrap_or_else(|e| panic!("{row}: next cut: {e:?}"))
+            .unwrap_or_else(|| panic!("{row}: empty next cut"));
+        let got = half
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("{row}: next volume: {e:?}"));
+        assert!(
+            (got - 0.5 * want).abs() < 1e-6,
+            "{row}: half {got} vs {}",
+            0.5 * want
+        );
+    }
+}
+
 #[test]
 fn a_lens_boss_keeps_its_setback_corners_and_its_refusal() {
     // The top face's whole rim at the larger radius and the upright edges between the two

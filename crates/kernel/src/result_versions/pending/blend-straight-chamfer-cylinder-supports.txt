@@ -1,0 +1,1 @@
+blend: a straight chamfer beside a cylinder whose axis runs along the edge is an exact plane, also where it ends near the cylinder's widest section (#43031)

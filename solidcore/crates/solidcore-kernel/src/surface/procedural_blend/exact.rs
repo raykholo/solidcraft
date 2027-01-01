@@ -368,7 +368,7 @@ pub enum ExactClass {
     Circle,
     /// One point: a piece of the ball.
     Point,
-    /// A chamfer (order 0): between planes (#2486) the chord between the feet of the line
+    /// A chamfer (order 0): along a straight spine the chord between the feet of the line
     /// its offsets meet in, the plane through them; round a circle (#17875) the chord
     /// between the feet of the circle its offsets meet in, turned about the faces' axis.
     Chord,
@@ -517,7 +517,7 @@ impl ExactRound {
         })
     }
 
-    /// A chamfer, the chord (between planes, #2486; round a circle, #17875), of the sizes
+    /// A chamfer, the chord (along a straight spine, or round a circle), of the sizes
     /// `chamfer`, on copies of `supports`, its offsets the inputs' (their sizes `chamfer`
     /// gives).
     ///
@@ -685,18 +685,31 @@ impl ExactRound {
             self.circle_chord_distance(k, net, &blend)?;
             return Ok(0.0);
         }
-        // the chord (#2486): a line spine between planes, of sizes that give its offsets
+        // A straight-spine chord, of sizes that give its offsets. The implicit construction
+        // proves that its supports are invariant along the spine, including cylinders.
         let (reclassified, surface) = if self.class == ExactClass::Chord {
-            let planes = blend.faces.iter().all(|f| f.kind == QuadricKind::Plane);
+            if !blend.faces.iter().all(|f| f.kind == QuadricKind::Plane) {
+                for support in [a, b] {
+                    // A quadric recognised within tolerance is not enough for a new
+                    // exact chord. Its support's own net must prove the analytic label.
+                    if !matches!(
+                        AnalyticSupport::check(k, support)?,
+                        AnalyticSupport::Plane { .. } | AnalyticSupport::Cylinder { .. }
+                    ) {
+                        return Err(SolidError::invalid_input(
+                            "surface::procedural_blend::exact::ExactRound::recertify",
+                            "a straight chord needs planar or cylindrical supports",
+                        ));
+                    }
+                }
+            }
             let sized = match self.chamfer {
-                Some(c) if planes => chord_sizes_match(k, [a, b], c, &self.inputs)?,
+                Some(c) => chord_sizes_match(k, [a, b], c, &self.inputs)?,
                 _ => false,
             };
-            let chord = blend.spine == BlendSpine::Line && planes && sized;
-            (
-                chord.then_some(ExactClass::Chord.name()),
-                arc_section_implicit(&blend, self.sagitta).map(ClassSurface::Implicit),
-            )
+            let surface = arc_section_implicit(&blend, self.sagitta).map(ClassSurface::Implicit);
+            let chord = blend.spine == BlendSpine::Line && surface.is_some() && sized;
+            (chord.then_some(ExactClass::Chord.name()), surface)
         } else {
             (
                 ExactClass::of_spine(blend.spine).map(ExactClass::name),
