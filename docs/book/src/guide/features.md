@@ -1332,8 +1332,9 @@ these managed components: use Update Links for the whole tool or edit its Amalga
 feature's parameters. Colours and notes belong to the shared component definition;
 individual occurrence colours and notes are not supported.
 
-Through Remove cuts on sheets follow the flat pattern through unfolding and refolding.
-Add keeps its material on the body, with the same flat-pattern limitations as Join.
+A Remove body that cuts through a sheet metal target cuts its flat pattern too, as Extrude
+does; a pocket that does not run through the sheet is refused. What an Add body joins to a
+sheet stays on the body, with the same limits in the flat pattern as Join.
 
 ### Tool sizes
 
@@ -1343,7 +1344,9 @@ and must satisfy the tool's own rules. Unknown names and values outside a rule's
 are refused. Each placement keeps its values and exact geometry independently.
 
 Use `timeline.edit {feature, set: {parameters: {Depth: "6 mm"}}}` to change the values.
-This reads the tool again and refuses the edit if the file is missing or invalid. An empty
+This reads the tool again, and only the revision that was placed: the edit is refused, and the
+placement stays as it is, if the file is missing, has changed since, or holds another design.
+Update Links brings in the changed file. An empty
 map or `null` clears the overrides and uses the configuration row again. A tool with New
 bodies whose new values another Amalgamate already uses takes that one's copy, so both share
 one component; Update Links refreshes both. Other edits and

@@ -99,7 +99,7 @@ fn amalgamate(s: &mut Session, p: &Value) -> Result<Value> {
             solidcraft_doc::amalgam::check_target(body).map_err(|e| bad(cmd, e.to_string()))?;
         }
     }
-    let mut tool = super::amalgam_new::frozen_tool(s, read_tool(s, p, given, args.tag.as_deref(), cmd)?);
+    let mut tool = super::amalgam_new::frozen_tool(s, read_tool(s, p, given, args.tag.as_deref(), None, cmd)?);
     tool.new = args.new.unwrap_or(true);
     // The seeds, each found on this design now and named by what it is found by.
     let mut seeds = Vec::with_capacity(args.seeds.len());
@@ -131,14 +131,14 @@ fn amalgamate(s: &mut Session, p: &Value) -> Result<Value> {
 /// The tool the tag `tag` (default: the last one) labels in the design at `given`, as the
 /// design's configuration row in `p` builds it: the tagged bodies at the end of its timeline,
 /// moved so the tag's seat is the origin, as B-rep records, with the design's names for their
-/// faces.
-pub(super) fn read_tool(s: &Session, p: &Value, given: &str, tag: Option<&str>, cmd: &str) -> Result<AmalgamTool> {
-    read_tool_design(s, p, given, tag, cmd).map(|(tool, _)| tool)
+/// faces. `placed`: the only revision of the design it may be read from.
+pub(super) fn read_tool(s: &Session, p: &Value, given: &str, tag: Option<&str>, placed: Option<&str>, cmd: &str) -> Result<AmalgamTool> {
+    read_tool_design(s, p, given, tag, placed, cmd).map(|(tool, _)| tool)
 }
 
 /// Both inspection and placement read, rebuild, select and validate exactly the same tool.
-fn read_tool_design(s: &Session, p: &Value, given: &str, tag: Option<&str>, cmd: &str) -> Result<(AmalgamTool, Session)> {
-    let (part, mut source) = super::component_link::open_amalgam_tool(s, p, given, cmd)?;
+fn read_tool_design(s: &Session, p: &Value, given: &str, tag: Option<&str>, placed: Option<&str>, cmd: &str) -> Result<(AmalgamTool, Session)> {
+    let (part, mut source) = super::component_link::open_amalgam_tool(s, p, given, placed, cmd)?;
     if let Some(kind) = amalgam_builtin::kind(given) {
         let rows = part.doc.param_rows();
         let sheet_thickness = rows
@@ -226,7 +226,8 @@ fn tool_tags(part: &Session) -> Vec<&solidcraft_doc::Feature> {
         .collect()
 }
 
-/// Parameter edits re-read the source atomically. An ordinary rebuild never does.
+/// Parameter edits re-read the source atomically, and only the revision that was placed: another
+/// one, or another design at the same path, is refused. An ordinary rebuild never reads it.
 pub(super) fn edit_parameters(s: &Session, feature: &solidcraft_doc::Feature, set: &mut Value, cmd: &str) -> Result<bool> {
     let FeatureKind::Amalgamate { tool, .. } = &feature.kind else { return Ok(false) };
     let Some(fields) = set.as_object_mut() else { return Ok(false) };
@@ -304,7 +305,14 @@ pub(super) fn edit_parameters(s: &Session, feature: &solidcraft_doc::Feature, se
     }
     let file = super::design_link::resolve(s.path.as_deref(), &tool.source.path);
     // Values another Amalgamate already uses take its snapshot, as placing the tool again does.
-    let mut next = super::amalgam_new::frozen_tool(s, read_tool(s, &params, &file.to_string_lossy(), Some(&tool.tag), cmd)?);
+    let mut next =
+        super::amalgam_new::frozen_tool(s, read_tool(s, &params, &file.to_string_lossy(), Some(&tool.tag), Some(&tool.source.revision), cmd)?);
+    if next.source.revision != tool.source.revision {
+        return Err(bad(
+            cmd,
+            "another Amalgamate uses these values with another revision of this tool; Update Links brings both to the same one first",
+        ));
+    }
     next.new = fields.remove("tool.new").and_then(|v| v.as_bool()).unwrap_or(tool.new);
     fields.insert("tool".into(), serde_json::to_value(next).map_err(|e| bad(cmd, e.to_string()))?);
     Ok(true)
@@ -320,7 +328,7 @@ fn inspect(s: &mut Session, p: &Value) -> Result<Value> {
         if p.get("feature").is_some() {
             return Err(bad(cmd, "give `path` or `feature`, not both"));
         }
-        let (tool, part) = read_tool_design(s, p, path, args.tag.as_deref(), cmd)?;
+        let (tool, part) = read_tool_design(s, p, path, args.tag.as_deref(), None, cmd)?;
         let tags = tool_tags(&part)
             .into_iter()
             .filter_map(|f| match &f.kind {
@@ -392,7 +400,7 @@ pub(super) fn inspect_tools(s: &Session, feature: Option<u64>) -> Result<Vec<Pla
         let file = resolve(s.path.as_deref(), &tool.source.path);
         let (outdated, state, reason) = if amalgam_builtin::is_builtin(&tool.source.path) {
             let current = amalgam_builtin::digest(&tool.source.path);
-            let outdated = current.as_ref().zip(tool.source.file_sha256.as_ref()).map(|(now, kept)| now != kept);
+            let outdated = current.as_ref().map(|now| *now != tool.source.revision);
             let state = Some(if current.is_none() {
                 LinkState::Unreadable
             } else if outdated == Some(true) {
@@ -404,12 +412,11 @@ pub(super) fn inspect_tools(s: &Session, feature: Option<u64>) -> Result<Vec<Pla
             (outdated, state, reason)
         } else {
             let (found, problem, _) = link_stat(&file, s.path.as_deref());
-            let outdated = tool
-                .source
-                .file_sha256
-                .as_ref()
-                .filter(|_| found == Some(true))
-                .and_then(|kept| super::component_link::file_sha256_against(&file, s.path.as_deref(), false, kept).map(|now| now != *kept));
+            let kept = &tool.source.revision;
+            let outdated = (found == Some(true))
+                .then(|| super::component_link::file_sha256_against(&file, s.path.as_deref(), false, kept))
+                .flatten()
+                .map(|now| now != *kept);
             let (state, reason) = match problem {
                 Some(problem) => (Some(problem.state), Some(problem.reason)),
                 None => (outdated.map(|old| if old { LinkState::OutOfDate } else { LinkState::UpToDate }), None),

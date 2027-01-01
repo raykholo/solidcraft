@@ -71,7 +71,7 @@ fn redefine(doc: &mut Document, component: u64, tool: &AmalgamTool) -> solidcraf
     };
     if let Some(link) = doc.links.get_mut(&component) {
         link.source_names = source_names;
-        link.file_sha256 = tool.source.file_sha256.clone();
+        link.file_sha256 = Some(tool.source.revision.clone());
     }
     if let Some(link) = doc.amalgam_new.get_mut(&component) {
         *link.tool = tool.clone();
@@ -188,7 +188,7 @@ fn reconcile_tool(doc: &mut Document, st: &ModelState, selected: &AmalgamTool) -
                             .filter(|(_, role)| **role == Role::New)
                             .map(|(body, _)| body.name.clone())
                             .collect(),
-                        file_sha256: tool.source.file_sha256.clone(),
+                        file_sha256: Some(tool.source.revision.clone()),
                         ..Default::default()
                     },
                 );
@@ -396,7 +396,7 @@ fn update_tool(s: &mut Session, previous: &AmalgamTool) -> Result<bool> {
     let cmd = "component.update_links";
     if super::amalgam_builtin::is_builtin(&previous.source.path)
         && super::amalgam_builtin::digest(&previous.source.path)
-            .is_some_and(|digest| every_use(&s.doc, previous, |held| Some(&digest) == held.source.file_sha256.as_ref()))
+            .is_some_and(|digest| every_use(&s.doc, previous, |held| digest == held.source.revision))
     {
         return Ok(false);
     }
@@ -405,7 +405,7 @@ fn update_tool(s: &mut Session, previous: &AmalgamTool) -> Result<bool> {
         params["configuration_identity"] = serde_json::json!(previous.source.configuration_identity);
     }
     let file = super::design_link::resolve(s.path.as_deref(), &previous.source.path);
-    let mut tool = super::amalgam::read_tool(s, &params, &file.to_string_lossy(), Some(&previous.tag), cmd)?;
+    let mut tool = super::amalgam::read_tool(s, &params, &file.to_string_lossy(), Some(&previous.tag), None, cmd)?;
     tool.new = previous.new;
     let current = |held: &AmalgamTool| {
         let mut held = held.clone();

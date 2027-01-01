@@ -1114,36 +1114,64 @@ fn amalgamate_parameter_errors_name_the_value_and_leave_the_design_unchanged() {
     }
 }
 
-/// Editing values reads the source again. First the 7 x 5 cutter removes 7*5*4=140 mm³,
-/// then 7*5*5=175. Making its source 9 mm wide does not change that placement on rebuild;
-/// the next edit takes the new footprint, removing 9*5*6=270 mm³. Stored-map and dotted
-/// edits also read the source, taking 180 and 90 mm³ at depths 4 and 2 respectively.
+/// Editing values reads the source again. The 7 x 5 cutter removes 7*5*4=140 mm³, then
+/// 7*5*5=175. Stored-map and dotted edits read it too, taking 140 and 70 mm³ at depths 4 and 2.
 #[test]
 fn editing_amalgamate_parameters_rereads_the_tool_and_refuses_a_missing_file() {
     let dir = crate::tests::Folder::new("amalgamate-edit-size");
     let file = dir.path("tool.sc");
-    let mut tool = sized_amalgam_tool(&file);
+    sized_amalgam_tool(&file);
     let mut s = target();
     let id = run(&mut s, "solid.amalgamate", json!({"path": file, "parameters": {"Depth": "4 mm"}, "seeds": [seed("a")], "remove_from": "Plate"}))["feature"].as_u64().unwrap();
     assert!((volume(&s, "Plate") - (100_000.0 - 140.0)).abs() < 1e-6);
     run(&mut s, "timeline.edit", json!({"feature": id, "set": {"parameters": {"Depth": "5 mm"}}}));
     assert!((volume(&s, "Plate") - (100_000.0 - 175.0)).abs() < 1e-6);
-    run(&mut tool, "timeline.edit", json!({"feature": "Cutter blank", "set": {"length": "9 mm"}}));
-    run(&mut tool, "file.save", json!({"path": file}));
-    s.refresh();
-    assert!((volume(&s, "Plate") - (100_000.0 - 175.0)).abs() < 1e-6);
-    run(&mut s, "timeline.edit", json!({"feature": id, "set": {"parameters": {"Depth": "6 mm"}}}));
-    assert!((volume(&s, "Plate") - (100_000.0 - 270.0)).abs() < 1e-6);
     run(&mut s, "timeline.edit", json!({"feature": id, "set": {"tool": {"source": {"parameters": {"Depth": "4 mm"}}}}}));
-    assert!((volume(&s, "Plate") - (100_000.0 - 180.0)).abs() < 1e-6);
+    assert!((volume(&s, "Plate") - (100_000.0 - 140.0)).abs() < 1e-6);
     run(&mut s, "timeline.edit", json!({"feature": id, "set": {"tool.source.parameters.Depth": "2 mm"}}));
-    assert!((volume(&s, "Plate") - (100_000.0 - 90.0)).abs() < 1e-6);
+    assert!((volume(&s, "Plate") - (100_000.0 - 70.0)).abs() < 1e-6);
     drop(dir);
     let before = s.doc.to_json();
     let error = s.execute("timeline.edit", &json!({"feature": id, "set": {"parameters": {"Depth": "3 mm"}}})).unwrap_err().to_string();
     assert!(!error.is_empty() && error.contains("tool.sc"), "{error}");
     assert_eq!(s.doc.to_json(), before);
-    assert!((volume(&s, "Plate") - (100_000.0 - 90.0)).abs() < 1e-6);
+    assert!((volume(&s, "Plate") - (100_000.0 - 70.0)).abs() < 1e-6);
+}
+
+/// The path only says where to look. A 7 x 5 cutter placed 4 mm deep removes 7*5*4=140 mm³ and
+/// keeps doing so when its size is changed while the file holds the tool made 9 mm wide, or another
+/// design with a tag and a parameter of the same names. With the tool as it was placed back in the
+/// file, saved again, the size changes: 7*5*6=210 mm³.
+#[test]
+fn changing_a_placed_tools_size_never_reads_another_revision_or_another_design() {
+    let dir = crate::tests::Folder::new("amalgamate-other-revision");
+    let file = dir.path("tool.sc");
+    let mut tool = sized_amalgam_tool(&file);
+    let mut s = target();
+    let id = run(&mut s, "solid.amalgamate", json!({"path": file, "parameters": {"Depth": "4 mm"}, "seeds": [seed("a")], "remove_from": "Plate"}))["feature"].as_u64().unwrap();
+    let before = s.doc.to_json();
+    let deeper = json!({"feature": id, "set": {"parameters": {"Depth": "6 mm"}}});
+    let kept = |s: &mut Session| {
+        let error = s.execute("timeline.edit", &deeper).unwrap_err().to_string();
+        assert!(error.contains("tool.sc") && error.contains("has changed since this tool was placed, or is another design"), "{error}");
+        assert_eq!(s.doc.to_json(), before);
+        assert!((volume(s, "Plate") - (100_000.0 - 140.0)).abs() < 1e-6);
+    };
+    run(&mut tool, "timeline.edit", json!({"feature": "Cutter blank", "set": {"length": "9 mm"}}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    kept(&mut s);
+
+    let mut other = Session::default();
+    run(&mut other, "parameters.add", json!({"name": "Depth", "expression": "3 mm"}));
+    run(&mut other, "solid.cylinder", json!({"base": [0, 0, "-Depth"], "radius": 8, "height": "Depth", "body_name": "Cutter"}));
+    run(&mut other, "solid.amalgam_tag", json!({"remove": "Cutter", "name": "Sized cutter"}));
+    run(&mut other, "file.save", json!({"path": file}));
+    kept(&mut s);
+
+    run(&mut tool, "edit.undo", json!({}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    run(&mut s, "timeline.edit", deeper);
+    assert!((volume(&s, "Plate") - (100_000.0 - 210.0)).abs() < 1e-6);
 }
 
 /// Taking a parameter out of the map gives the tool's own value back, also where the map is
@@ -2088,21 +2116,19 @@ fn a_lost_amalgam_place_refuses_only_the_command_that_lost_it() {
     assert!(s.model.result(placed).unwrap().error.is_none());
 }
 
-/// Values another Amalgamate uses take its copy of the tool, though the file changed since: both
+/// Values another Amalgamate uses take its copy of the tool: both
 /// nuts are 5*5*2 less a bore of radius 1.5 through 2 mm, so 50 - 4.5*pi each, of one component.
 #[test]
 fn an_amalgamate_edited_to_values_in_use_shares_their_definition() {
     let dir = crate::tests::Folder::new("amalgamate-edit-to-shared");
     let file = dir.path("nut.sc");
-    let mut tool = new_body_tool(&file, false);
+    new_body_tool(&file, false);
     let mut s = target();
     let mut owners = Vec::new();
     for (size, point) in [(3, "a"), (4, "b")] {
         let p = json!({"path": file, "parameters": {"Size": size}, "seeds": [seed(point)]});
         owners.push(run(&mut s, "solid.amalgamate", p)["feature"].as_u64().unwrap());
     }
-    run(&mut tool, "timeline.edit", json!({"feature": "Nut blank", "set": {"height": "3 mm"}}));
-    run(&mut tool, "file.save", json!({"path": file}));
     run(&mut s, "timeline.edit", json!({"feature": owners[1], "set": {"parameters": {"Size": 3}}}));
     let component = new_places(&s, owners[0]).0;
     assert_eq!(new_places(&s, owners[1]).0, component);
@@ -2133,23 +2159,20 @@ fn a_tool_placed_again_after_its_last_place_is_deleted_takes_the_changed_file() 
     assert!((volume(&s, &nut) - (75.0 - 4.5 * PI)).abs() < 1e-3, "{}", volume(&s, &nut));
 }
 
-/// Two cutters 7*5*4 take 280 mm³. The file widens to 9 mm and an edit gives only the first the new
-/// copy: 180 + 140. Update Links still finds the second one old, and then both take 180.
+/// A cutter 7*5*4 takes 140 mm³. The file widens to 9 mm, and a second one placed from it takes 180.
+/// Update Links still finds the first one old, and then both take 180.
 #[test]
 fn update_links_reaches_an_older_copy_behind_an_up_to_date_one() {
     let dir = crate::tests::Folder::new("amalgamate-mixed-copies");
     let file = dir.path("tool.sc");
     let mut tool = sized_amalgam_tool(&file);
     let mut s = target();
-    let mut owners = Vec::new();
-    for point in ["a", "b"] {
-        let p = json!({"path": file, "parameters": {"Depth": "4 mm"}, "seeds": [seed(point)], "remove_from": "Plate"});
-        owners.push(run(&mut s, "solid.amalgamate", p)["feature"].as_u64().unwrap());
-    }
-    assert!((volume(&s, "Plate") - (100_000.0 - 280.0)).abs() < 1e-6);
+    let place = |point: &str| json!({"path": file, "parameters": {"Depth": "4 mm"}, "seeds": [seed(point)], "remove_from": "Plate"});
+    run(&mut s, "solid.amalgamate", place("a"));
+    assert!((volume(&s, "Plate") - (100_000.0 - 140.0)).abs() < 1e-6);
     run(&mut tool, "timeline.edit", json!({"feature": "Cutter blank", "set": {"length": "9 mm"}}));
     run(&mut tool, "file.save", json!({"path": file}));
-    run(&mut s, "timeline.edit", json!({"feature": owners[0], "set": {"parameters": {"Depth": "4 mm"}}}));
+    run(&mut s, "solid.amalgamate", place("b"));
     assert!((volume(&s, "Plate") - (100_000.0 - 320.0)).abs() < 1e-6);
     let reply = run(&mut s, "component.update_links", json!({}));
     assert_eq!(reply["updated"].as_array().unwrap().len(), 1, "{reply}");
@@ -2380,9 +2403,9 @@ fn builtins_report_changed_text_but_keep_the_snapshot_until_update_links() {
         let component = new_places(&s, owner).0;
         let old = solidcraft_doc::DesignLink::file_digest(b"previous app's tool script");
         if let FeatureKind::Amalgamate { tool, .. } = &mut s.doc_mut().feature_mut(owner).unwrap().kind {
-            tool.source.file_sha256 = Some(old.clone());
+            tool.source.revision.clone_from(&old);
         }
-        s.doc_mut().amalgam_new.get_mut(&component).unwrap().tool.source.file_sha256 = Some(old.clone());
+        s.doc_mut().amalgam_new.get_mut(&component).unwrap().tool.source.revision.clone_from(&old);
         s.doc_mut().links.get_mut(&component).unwrap().file_sha256 = Some(old);
         let snapshot = s.doc.amalgam_new[&component].tool.records.clone();
         let occurrences = new_places(&s, owner).1;
@@ -2402,7 +2425,7 @@ fn builtins_report_changed_text_but_keep_the_snapshot_until_update_links() {
         let status = run(&mut s, "amalgam.inspect", json!({"feature": owner}));
         assert_eq!(status["amalgams"][0]["outdated"], false);
         assert_eq!(status["amalgams"][0]["state"], "up_to_date");
-        assert_eq!(s.doc.amalgam_new[&component].tool.source.file_sha256, super::amalgam_builtin::digest("builtin:press-in/nut"));
+        assert_eq!(Some(s.doc.amalgam_new[&component].tool.source.revision.clone()), super::amalgam_builtin::digest("builtin:press-in/nut"));
         assert_eq!(s.doc.amalgam_new[&component].tool.records, snapshot);
         assert_eq!(new_places(&s, owner).1, occurrences);
         assert!((volume(&s, "Plate") - (100_000.0 - 45.15625 * PI)).abs() < 1e-6);

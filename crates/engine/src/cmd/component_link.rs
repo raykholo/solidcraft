@@ -2507,27 +2507,48 @@ fn configuration_id(bytes: &[u8], key: Option<RowKey<'_>>, expected: Option<Opti
 }
 
 /// Open a tool through the same bounded source and configuration evaluation as Insert Design.
-pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) -> Result<(Session, solidcraft_doc::amalgam::AmalgamSource)> {
+/// With `placed`, the revision an Amalgamate was placed from, any other file is refused: the path
+/// only says where to look.
+pub(super) fn open_amalgam_tool(
+    s: &Session,
+    p: &Value,
+    given: &str,
+    placed: Option<&str>,
+    cmd: &str,
+) -> Result<(Session, solidcraft_doc::amalgam::AmalgamSource)> {
     let selection = configuration_key(p, None, cmd)?;
     let values = link_parameters(p, &std::collections::BTreeMap::new(), cmd)?;
     let expected = expected_configuration_identity(p, cmd)?;
     let builtin = super::amalgam_builtin::is_builtin(given);
-    let (source, bytes) = if builtin {
+    let (source, bytes, revision) = if builtin {
         let bytes = super::amalgam_builtin::design(given, cmd)?.to_vec();
         let text = String::from_utf8(bytes.clone()).map_err(|e| bad(cmd, e.to_string()))?;
-        (Source::Session { name: given.into(), text }, bytes)
+        (Source::Session { name: given.into(), text }, bytes, super::amalgam_builtin::digest(given))
     } else {
         link_refused(s.path.as_deref(), given).map_err(|e| bad(cmd, e.to_string()))?;
         let file = absolute(Path::new(given));
         let bytes = read_link(&file, s.path.as_deref(), false)?;
-        if !check_link_candidate(&file, s.path.as_deref(), &bytes)? {
-            return Err(bad(cmd, "the tool link graph exceeds the cycle-check limits; simplify its links before placing it"));
-        }
-        (Source::File(file), bytes)
+        let revision = content_fingerprint(&bytes);
+        (Source::File(file), bytes, revision)
     };
+    if placed.is_some_and(|placed| revision.as_deref() != Some(placed)) {
+        return Err(bad(
+            cmd,
+            format!(
+                "{given} has changed since this tool was placed, or is another design, so the placed tool stays as it is; Update Links uses it as it is now"
+            ),
+        ));
+    }
+    if let Some(file) = source.file()
+        && !check_link_candidate(file, s.path.as_deref(), &bytes)?
+    {
+        return Err(bad(cmd, "the tool link graph exceeds the cycle-check limits; simplify its links before placing it"));
+    }
     let configuration = configuration_id(&bytes, selection, expected).map_err(|e| bad(cmd, e.to_string()))?;
     let configuration = with_parameters(configuration, &values);
     let (doc, saved) = parse_design_bytes(&source, &bytes)?;
+    // A file that isn't a design is refused above, with the reader's own reason.
+    let revision = revision.ok_or_else(|| bad(cmd, format!("{given} can't be read as a design")))?;
     if let Some(file) = source.file()
         && !super::design_link::check_amalgam_cycles(s.path.as_deref(), file, &doc)?
     {
@@ -2573,7 +2594,7 @@ pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) 
             configuration: configuration.and_then(|c| c.row),
             configuration_name,
             configuration_identity: configuration.and_then(|c| c.identity),
-            file_sha256: if builtin { super::amalgam_builtin::digest(given) } else { Some(DesignLink::file_digest(&bytes)) },
+            revision,
             parameters: parameters_map(configuration),
             press_in: None,
         },

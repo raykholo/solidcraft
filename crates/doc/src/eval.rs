@@ -18089,8 +18089,8 @@ fn absorb_sheet_cuts(
     absorb_sheet_changes(doc, vals, before, after, f, validation, warning, takes_material(doc, f, 0))
 }
 
-/// Read each ordered Amalgamate phase separately: Add has Join's warning behaviour even
-/// when the tool also removes material. Ordinary features use their own cut rule above.
+/// [`absorb_sheet_cuts`] for a change that `cuts` or adds. An Amalgamate reads its two phases one
+/// after the other: what it adds is read as a join is, also when its tool takes material away too.
 #[allow(clippy::too_many_arguments)]
 fn absorb_sheet_changes(
     doc: &Document,
