@@ -15,7 +15,7 @@ use cad_geom::Aabb3;
 use solidcore::blend::carried_face::{BehindOther, EndRound};
 use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
-use super::band_features::{Loss, LostBoss, LostBosses, with_lost_bosses};
+use super::band_features::{with_lost_bosses, Loss, LostBoss, LostBosses};
 use super::{CarriedFace, FillPastRim, Raised, RimBound};
 
 /// A boolean of [`CarryOnOps::boolean`].

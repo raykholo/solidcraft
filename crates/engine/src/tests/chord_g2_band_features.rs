@@ -454,6 +454,54 @@ fn a_pin_on_the_face_beside_a_pinned_counterbore_is_never_lost() {
     }
 }
 
+/// #38046, review: the low pin of the test above, whole again both with the pinned counterbore under
+/// the same round, where the wall's face is carried on, and without it, where the pin gets its piece
+/// back from the body before the round. Alone: 16800, the fill `(1 - pi/4) 4^2 40`, and the 0.020400
+/// of the pin that stands out of it.
+#[test]
+fn a_low_pin_is_whole_with_and_without_a_pinned_counterbore_beside_it() {
+    let out = out_of_the_round(4.0, 0.4, 1.4, 0.9);
+    let alone = 16_800.0 + (1.0 - PI / 4.0) * 640.0 + out;
+    assert!((alone - 16_937.365_575).abs() < 1e-5, "{alone}");
+    for (pinned, want) in [(true, PINNED.want() + out), (false, alone)] {
+        for kind in ["constant", "chord"] {
+            let mut s = Session::default();
+            Counterbore::block(&mut s);
+            if pinned {
+                PINNED.cut(&mut s);
+            }
+            run(&mut s, "solid.cylinder", json!({"base": [30, -11.4, 9], "radius": 0.4, "height": 1.9, "axis": "Z", "operation": "join"}));
+            run(&mut s, "solid.fillet", PINNED.fillet(kind));
+            let got = volume(&mut s);
+            assert!((got - want).abs() < 1e-5, "{kind}, counterbore {pinned}: {got} against {want}");
+        }
+    }
+}
+
+/// #38046, review: a low pin with a blind hole in its top, beside a counterbore with a pin in it.
+/// The hole stays open up through the round. To the part without the low pin come the 0.001832 of
+/// the pin that stands out of the round, less the hole from its floor, 0.6005 over the block, up to
+/// the round, 0.108094: the round is over the pin's top everywhere above the hole (at least
+/// `4 - sqrt(16 - 3.1861^2)` = 1.5816 high, 0.8139 from the wall, and the pin is 1.5012).
+#[test]
+fn a_blind_hole_in_a_low_pin_beside_a_pinned_counterbore_stays_open() {
+    let part = Counterbore { round: 4.0, bore: 1.2281, deep: 2.0095, off: 2.654, pin: 0.4725, top: 1.1658, aside: 0.0 };
+    let (radius, off, floor) = (0.1676, 0.6463, 0.6005);
+    // What of a cylinder as wide as the hole, from its floor up, is under the round.
+    let hole = out_of_the_round(4.0, radius, off, 4.0);
+    let hole = PI * radius * radius * (4.0 - floor) - hole;
+    let want = part.want() + out_of_the_round(4.0, 0.3351, off, 1.5012) - hole;
+    assert!((want - 16_928.565_568).abs() < 1e-5, "{want}");
+    let mut s = Session::default();
+    Counterbore::block(&mut s);
+    run(&mut s, "solid.cylinder", json!({"base": [10, -10.6463, 9], "radius": 0.3351, "height": 2.5012, "axis": "Z", "operation": "join"}));
+    run(&mut s, "solid.cylinder", json!({"base": [10, -10.6463, 10.6005], "radius": radius, "height": 20, "axis": "Z", "operation": "cut"}));
+    part.cut(&mut s);
+    run(&mut s, "solid.fillet", part.fillet("constant"));
+    let got = volume(&mut s);
+    assert!((got - want).abs() < 1e-5, "{got} against {want}");
+}
+
 /// #38036: a low pin on the block that the round covers whole, beside a counterbore with a pin in
 /// it. The part is the one the round makes without the low pin: what the round adds over the low pin
 /// is kept with the rest. So it is where the round is made again without the pin in the counterbore,
