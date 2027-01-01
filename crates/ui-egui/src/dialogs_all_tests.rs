@@ -8909,7 +8909,7 @@ fn amalgamate_named_places_toggle_and_faces_explain_how_to_make_a_place() {
     d.pick(&h.app.session, b.clone());
     let two = apply_commands(&h.app, &d).unwrap();
     assert_eq!(two[0].1["seeds"].as_array().unwrap().len(), 2);
-    d.pick(&h.app.session, a);
+    d.pick(&h.app.session, a.clone());
     let one = apply_commands(&h.app, &d).unwrap();
     assert_eq!(one[0].1["seeds"], json!([{"sketch":sketch.parse::<u64>().unwrap(),"point":"b"}]));
     d.pick(&h.app.session, Sel::Face { body: "Plate".into(), index: 0, point: Vec3::new(10., 10., 5.) });

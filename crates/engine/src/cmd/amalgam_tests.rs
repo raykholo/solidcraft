@@ -2490,7 +2490,7 @@ fn new_amalgam_parts_leave_an_overlapping_sheet_and_its_flat_pattern_unchanged()
     assert!(s.model.state().body("Panel").unwrap().body.same_shape(&sheet));
     assert_eq!(s.model.state().surface_sheets[0], record);
     assert!((volume(&s, "Panel") - 6862.0).abs() < 1e-6);
-    let area = record.shown().regions.iter().map(cad_values::Region2::area).sum::<f64>();
+    let area = record.shown().regions.iter().map(solidcraft_geom::Region2Geom::area).sum::<f64>();
     assert!((area - 3431.0).abs() < 1e-6);
     let state = s.model.state();
     let nut = state.bodies.iter().find(|b| b.name != "Panel").unwrap();

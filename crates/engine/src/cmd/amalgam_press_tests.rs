@@ -507,7 +507,7 @@ fn a_built_in_nut_goes_into_a_sheet_with_its_hole_in_the_flat_and_warns_where_it
         let feature = run(&mut s, "solid.amalgamate", params)["feature"].as_u64().unwrap();
         clean(&s);
         let state = s.model.state();
-        let area = state.surface_sheets[0].shown().regions.iter().map(cad_values::Region2::area).sum::<f64>();
+        let area = state.surface_sheets[0].shown().regions.iter().map(solidcraft_geom::Region2Geom::area).sum::<f64>();
         close(area, 73.0 * 47.0 - hole);
         close(kernel::measure(&body(&s, "Panel")).unwrap().volume, 2.0 * (73.0 * 47.0 - hole));
         assert_eq!(s.doc.occurrences.len(), 1);
@@ -568,7 +568,7 @@ fn check_pattern_nut_volume(s: &Session, source: u64, pattern: u64, uncut: f64, 
     assert_eq!(s.doc.occurrences.len(), count);
     // The same frozen tool and pattern, with only the warning metadata removed,
     // must produce the same volume. No catalogue check may change the booleans.
-    let mut unchecked = s.doc.clone();
+    let mut unchecked = (*s.doc).clone();
     let FeatureKind::Amalgamate { tool, .. } = &mut unchecked.feature_mut(source).unwrap().kind else { unreachable!() };
     tool.source.press_in = None;
     let unchecked = Session::opened(unchecked, None);
