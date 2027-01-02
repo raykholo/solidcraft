@@ -2953,3 +2953,48 @@ fn a_round_0_80_0_cut_off_flat_at_a_low_wall_s_top_says_so_when_opened() {
     let want = before + 100.0 * rolled_over_a_low_wall(12.5, 9.0) - middle.taken(12.5, 9.0);
     assert!((volume(&mut s) - want).abs() < 1e-3, "{} against {want}", volume(&mut s));
 }
+
+#[test]
+fn t42802_probe() {
+    let boss = |x: f64, y: f64, r: f64, up: f64| {
+        ("solid.cylinder", json!({"base": [x, y, -1], "axis": [0, 0, 1], "radius": r, "height": 1.0 + up, "operation": "join", "targets": ["B"]}))
+    };
+    let block = |x: f64, y: f64, l: f64, w: f64| {
+        ("solid.box", json!({"corner": [x, y, -1], "length": l, "width": w, "height": 1.3, "operation": "join", "targets": ["B"]}))
+    };
+    let c_block = || block(15.24, -4.19, 3.52, 2.88);
+    for (what, long, high, r, at, lean, radius, from, cover) in [
+        ("C", 100.0, 5.0, 7.6, [17.0, -3.2], [0.0, 0.45], 0.8, -1.0, Some(c_block())),
+        ("D", 40.0, 12.0, 16.2, [17.0, -2.74], [0.0, 0.2], 0.5, -40.0, Some(boss(17.0, -2.54, 0.7982, 0.8))),
+        ("E", 40.0, 9.0, 9.4, [16.85, -5.21], [0.15, 0.45], 0.8, -40.0, Some(boss(17.0, -4.76, 1.299, 0.3))),
+        ("C no hole", 100.0, 5.0, 7.6, [17.0, -3.2], [0.0, 0.45], 0.0, -1.0, Some(c_block())),
+        ("C bare wall", 100.0, 5.0, 7.6, [17.0, -3.2], [0.0, 0.45], 0.0, -1.0, None),
+        ("C boss", 100.0, 5.0, 7.6, [17.0, -3.2], [0.0, 0.45], 0.8, -1.0, Some(boss(17.0, -2.75, 1.4, 0.3))),
+        ("C open", 100.0, 5.0, 7.6, [17.0, -3.2], [0.0, 0.45], 0.8, -1.0, None),
+        ("C nearer", 100.0, 5.0, 7.6, [17.0, -2.4], [0.0, 0.45], 0.8, -1.0, Some(block(15.24, -3.39, 3.52, 2.88))),
+        ("C r 9.5", 100.0, 5.0, 9.5, [17.0, -3.2], [0.0, 0.45], 0.8, -1.0, Some(c_block())),
+    ] {
+        eprintln!("T42802 ===== {what}");
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [0, -60, -22], "length": long, "width": 72, "height": 22, "operation": "new", "body_name": "B"}));
+        run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": long, "width": 12, "height": high, "operation": "join", "targets": ["B"]}));
+        if radius > 0.0 {
+            let base = [at[0] + lean[0] * (from + 1.0), at[1] + lean[1] * (from + 1.0), from];
+            run(
+                &mut s,
+                "solid.cylinder",
+                json!({"base": base, "axis": [lean[0], lean[1], 1.0], "radius": radius, "height": 100, "operation": "cut", "targets": ["B"]}),
+            );
+        }
+        if let Some((id, p)) = cover {
+            run(&mut s, id, p);
+        }
+        let before = volume(&mut s);
+        let out = s.execute("solid.fillet", &json!({"edges": [[3, 0, 0]], "radius": r}));
+        match out {
+            Ok(_) => eprintln!("T42802 RESULT {what}: adds {:.6}", volume(&mut s) - before),
+            Err(e) => eprintln!("T42802 RESULT {what}: {e}"),
+        }
+    }
+    panic!("T42802 done");
+}

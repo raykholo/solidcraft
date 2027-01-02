@@ -1423,6 +1423,7 @@ fn carried_on_round(
     let Some(form) = body.ops_body() else { return Ok(None) };
     let (ops, order) = &*form;
     let Ok(found) = solidcore_ops::carried_faces_ordered(ops, order, e, reach) else { return Ok(None) };
+    eprintln!("T42802 K carried_on_round reach={reach} rolls={rolls} found={:?}", found.iter().map(|c| c.face).collect::<Vec<_>>());
     if found.is_empty() {
         return Ok(None);
     }
@@ -1440,17 +1441,28 @@ fn carried_on_round(
         // `blend_over_holes` takes any error of the blend for a refusal: work that was stopped is kept here.
         let stop = std::cell::Cell::new(None);
         let over_closed = |closed: &Traced| {
-            blend(closed).or_else(|refused| match rolled_over_closed(&steps, closed, (pick, reach)) {
-                Ok(rolled) => rolled.ok_or(refused),
-                Err(stopped) => {
-                    stop.set(Some(stopped));
-                    Err(refused)
+            blend(closed).or_else(|refused| {
+                match {
+                    eprintln!("T42802 K closed refused: {refused:?}");
+                    rolled_over_closed(&steps, closed, (pick, reach))
+                } {
+                    Ok(rolled) => rolled.ok_or(refused),
+                    Err(stopped) => {
+                        stop.set(Some(stopped));
+                        Err(refused)
+                    }
                 }
             })
         };
         let over_holes = solidcore_ops::blend_over_holes(&steps, &Traced::asked(body), &keep_found, body.size(), &over_closed);
         if let Some(stopped) = stop.take() {
             return Err(stopped);
+        }
+        match &over_holes {
+            Ok(solidcore_ops::OverHoles::Built(_)) => eprintln!("T42802 K over_holes BUILT"),
+            Ok(solidcore_ops::OverHoles::Refused) => eprintln!("T42802 K over_holes REFUSED"),
+            Ok(solidcore_ops::OverHoles::No) => eprintln!("T42802 K over_holes NO"),
+            Err(f) => eprintln!("T42802 K over_holes ERR {f:?}"),
         }
         match over_holes {
             Ok(solidcore_ops::OverHoles::Built(c)) => {
@@ -1464,6 +1476,12 @@ fn carried_on_round(
         let over_bites = solidcore_ops::blend_over_bites(&steps, &Traced::asked(body), &keep_found, body.size(), &over_closed);
         if let Some(stopped) = stop.take() {
             return Err(stopped);
+        }
+        match &over_bites {
+            Ok(solidcore_ops::OverBites::Built(_)) => eprintln!("T42802 K over_bites BUILT"),
+            Ok(solidcore_ops::OverBites::No) => eprintln!("T42802 K over_bites NO"),
+            Ok(solidcore_ops::OverBites::Not { faces, hole, why }) => eprintln!("T42802 K over_bites NOT {faces:?} {hole:?} {why:?}"),
+            Err(f) => eprintln!("T42802 K over_bites ERR {f:?}"),
         }
         match over_bites {
             Ok(solidcore_ops::OverBites::Built(c)) => return Ok(Some(carried_over_body(c, body, e))),
@@ -1598,8 +1616,14 @@ fn rolled_over_closed(steps: &CarryOn<'_>, closed: &Traced, (pick, reach): (Vec3
         Ok(short) => short,
         Err(e) => return only_stopped(crate::body::ops_failure("measuring the ends of the two faces", e)).map(|()| None),
     };
+    eprintln!("T42802 K rolled_over_closed short={:?}", short.iter().map(|s| (s.face, s.both, s.round.is_some())).collect::<Vec<_>>());
     let Some(round) = short.iter().filter(|s| !s.both).find_map(|s| s.round) else { return Ok(None) };
-    match solidcore_ops::roll_on_end(steps, closed, &round) {
+    let rolled = solidcore_ops::roll_on_end(steps, closed, &round);
+    match &rolled {
+        Ok(m) => eprintln!("T42802 K roll_on_end made={}", m.is_some()),
+        Err(f) => eprintln!("T42802 K roll_on_end ERR {f:?}"),
+    }
+    match rolled {
         Ok(made) => Ok(made.map(|made| made.body)),
         Err(f) => only_stopped(step_error(f)).map(|()| None),
     }

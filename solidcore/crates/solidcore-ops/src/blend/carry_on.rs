@@ -769,6 +769,12 @@ pub fn blend_over_bites<O: CarryOnOps>(
                 }
             }
         }
+        eprintln!(
+            "T42802 over_bites face={:?} short={} lids={} bitten={bitten:?} fixed={fixed:?}",
+            c.face,
+            raised.short,
+            raised.lids.len()
+        );
         faces.push((c, raised));
     }
     let Some(&first) = holes.first() else {
@@ -799,6 +805,12 @@ fn over_holes<O: CarryOnOps>(
     size: f64,
     blend: impl Fn(&O::Body) -> Result<O::Body, O::Error>,
 ) -> Result<OverHoles<O::Body>, StepFailure<O::Error>> {
+    for (c, r) in faces {
+        eprintln!("T42802 over_holes face={:?} short={} ledge={} lids={} depth={:?} bites={} unopened={} open={} aside={} feet={} covered={} origin={:?} contact={:?}", c.face, r.short, r.ledge, r.lids.len(), r.lid_depth, r.bites.len(), r.unopened, r.open.len(), r.open_aside.len(), r.aside_feet.len(), r.covered.len(), c.origin, c.contact);
+        for l in &r.lids {
+            eprintln!("T42802   lid {:?}", region_bounds_2d(l));
+        }
+    }
     let plane = |c: &CarriedFace| Plane {
         origin: v(c.origin),
         x: v(c.along),
@@ -834,8 +846,15 @@ fn over_holes<O: CarryOnOps>(
         Err(e) if faces.iter().any(|(_, r)| !r.aside_feet.is_empty()) => {
             return Err(failed("blending the body with its holes closed")(e));
         }
-        Err(_) => return Ok(OverHoles::No),
+        Err(_) => {
+            eprintln!("T42802 blend of closed refused");
+            return Ok(OverHoles::No);
+        }
     };
+    eprintln!(
+        "T42802 blend of closed built, volume {:?}",
+        ops.volume(&rounded).ok()
+    );
     if faces.iter().any(|(_, r)| r.unopened) {
         return Ok(OverHoles::Refused);
     }
@@ -1002,8 +1021,14 @@ fn opened<O: CarryOnOps>(
         .keeps_features(&joined)
         .map_err(failed("checking the holes in the bosses beside the edge"))?
     {
+        eprintln!("T42802 opened: features lost");
         return Ok(OverHoles::No);
     }
+    eprintln!(
+        "T42802 opened: joined {:?} body {:?}",
+        ops.volume(&joined).ok(),
+        ops.volume(body).ok()
+    );
     let what = "measuring the result";
     if ops.volume(&joined).map_err(failed(what))? > ops.volume(body).map_err(failed(what))? {
         Ok(OverHoles::Built(Carried {
