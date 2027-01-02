@@ -3530,6 +3530,20 @@ impl Surface {
         partial_coincidence_ok: bool,
         point_test_off: bool,
     ) -> Result<bool> {
+        // A circular boundary can stay inside the fit band all round while
+        // crossing a sphere twice. Preserve those roots instead of projecting
+        // the whole rim into a false shared boundary.
+        if let SurfaceKind::Sphere(ball) = self.kind() {
+            if crate::curve::ellipse::circle_crosses_sphere(
+                k,
+                curve,
+                ball.base().position().origin(),
+                ball.radius(),
+                distance_tolerance,
+            )? {
+                return Ok(false);
+            }
+        }
         let coincidence = if let Some(context) = context {
             self.simple_coincidence_checker_from(
                 k,
@@ -5245,6 +5259,55 @@ pub fn intersect_srf_bndry_crv(
 mod tests {
     use super::*;
     use crate::geom::vector3d::Vec3;
+
+    /// A unit circle in the plane of a unit sphere's centre, offset by `e`,
+    /// has sphere residual `e^2 + 2 e cos(t)`. For `0<e<2` it crosses twice,
+    /// even when every point lies within the fit band. Previously the sampled
+    /// coincidence test returned a whole range, replacing both roots by a rim.
+    /// Reflection and a turned plane preserve the signs; `e=0` remains coincident.
+    #[test]
+    fn a_circle_crossing_a_sphere_inside_the_fit_band_is_not_a_coincident_range() {
+        use crate::curve::ellipse::{Ellipse, EllipseOptions};
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::surface::sphere::Sphere;
+        use crate::surface::surface::p4::NoObject;
+
+        let k = Kernel::default();
+        let sphere =
+            Surface::from(Sphere::create_canonical(&k, &Axis2Placement::IDENTITY, 1.0).unwrap());
+        let domain = sphere.natural_uv_domain_with_nurb(&k).unwrap();
+        for (x, y) in [(Vec3::X, Vec3::Y), (-Vec3::X, Vec3::Y), (Vec3::Y, Vec3::Z)] {
+            for gap in [0.0, 1.0 / 1_048_576.0] {
+                let e = Ellipse::new_circle(
+                    &k,
+                    x * gap,
+                    x,
+                    y,
+                    Extent1d::from_raw(0.0, 360.0),
+                    1.0,
+                    &EllipseOptions::default(),
+                )
+                .unwrap();
+                // The sweep's rim reaches this decision as an unlabelled NURBS.
+                let curve = Curve::from(e.base().copy());
+                let coincident = sphere
+                    .curve_coincidence_found::<NoObject>(
+                        &k,
+                        [None; 2],
+                        None,
+                        None,
+                        &domain,
+                        &curve,
+                        &curve.natural_interval(),
+                        1e-5,
+                        true,
+                        false,
+                    )
+                    .unwrap();
+                assert_eq!(coincident, gap == 0.0);
+            }
+        }
+    }
 
     /// The fillet's rational patch of #17356 (its base surface, in world coordinates): a line from
     /// M along +x crosses it twice, at t 43.03 and 54.118; both roots must come back.

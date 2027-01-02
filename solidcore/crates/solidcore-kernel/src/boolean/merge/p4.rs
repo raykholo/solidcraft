@@ -72,6 +72,9 @@
 //! with merge data (no face of the other body was copied into them, as when a union fills a
 //! void exactly), takes the class a deleted face has on both sides ([`deleted_face_sides`]);
 //! upstream leaves it the flag it had, so the filled void stayed void.
+//! Exterior source labels resolve the infinite region only with a unique child;
+//! unresolved splits use step 8's geometric search. A resolved child becomes both
+//! the infinite region and the region-list head before nesting reads that order.
 
 use crate::math::det;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
@@ -4898,7 +4901,7 @@ fn update_infinite(
     {
         return Ok(true);
     }
-    let mut count = 0;
+    let mut candidate = None;
     for r in bp::regions(primary, None)? {
         if merge_data(
             attributes,
@@ -4906,11 +4909,22 @@ fn update_infinite(
         )
         .is_some_and(|data| data.has_this_infinite_region() && data.has_other_infinite_region())
         {
-            primary.set_infinite_region(Some(r));
-            count += 1;
+            // Multiple children can inherit the two exterior source labels.
+            // Do not publish an arbitrary one while the search is unresolved.
+            if candidate.is_some() {
+                return Ok(false);
+            }
+            candidate = Some(r);
         }
     }
-    Ok(count <= 1)
+    let Some(region) = candidate else {
+        // No labelled exterior is not a proof that the old pointer survived
+        // the split. Let step 8 locate it on the assembled geometry.
+        return Ok(false);
+    };
+    primary.set_infinite_region(Some(region));
+    primary.set_region_list_head(Some(region));
+    Ok(true)
 }
 
 fn result_solid(operation: BooleanOperation, data: &MergeRegionData, was_solid: bool) -> bool {
@@ -7192,6 +7206,74 @@ mod tests {
                     assert_eq!(
                         coincident_keep(operation, same_side, non_solid, slice_same),
                         coincident_keep(operation, same_side, non_solid, None)
+                    );
+                }
+            }
+        }
+    }
+
+    /// Splitting an exterior can leave zero, one or several children labelled
+    /// with both source exteriors. Only one identifies a region without a ray.
+    /// Zero must request the geometric search; several must not publish the last
+    /// child visited. A unique child must also become the list head, before the
+    /// nesting walk uses that order. Rotating the cube changes none of this.
+    /// Its volume is `2 * 3 * 5 = 30`; no geometric tolerance decides these labels.
+    /// Without the fix the zero-candidate assertion fails, multiple candidates
+    /// change the pointer, and a unique candidate leaves the old list head.
+    /// The unlabelled exterior is the working neighbour and remains untouched.
+    #[test]
+    fn exterior_labels_must_resolve_before_the_region_order_is_published() {
+        use crate::primitive::api_primitives::create_box;
+
+        for turned in [false, true] {
+            for candidates in [0, 1, 2] {
+                let mut k = Kernel::default();
+                let mut body = create_box(&mut k, Point3::ZERO, 2.0, 3.0, 5.0).unwrap();
+                if turned {
+                    let mut frame = Axis2Placement::IDENTITY;
+                    frame.set_canonical(Point3::ZERO, Vec3::X, Vec3::Y).unwrap();
+                    crate::topology::brep::p5::transform(&mut k, &mut body, &frame, None, true)
+                        .unwrap();
+                }
+                let outside = body.infinite_region().unwrap();
+                let regions = bp::regions(&body, None).unwrap();
+                let inside = *regions.iter().find(|&&r| r != outside).unwrap();
+                let intersector = KernelManifoldIntersector::new(1).unwrap();
+                let mut attributes = AttributeStore::new();
+                assert!(update_infinite(&mut body, &intersector, &attributes).unwrap());
+                assert_eq!(body.infinite_region(), Some(outside));
+                assert_eq!(bp::regions(&body, None).unwrap(), regions);
+                for &r in &regions {
+                    let key = intersector.object_key(false, MergeEntity::Region(r));
+                    let both = candidates == 2 || (candidates == 1 && r == outside);
+                    let handle = attributes
+                        .insert(Attribute::merge_region(
+                            key,
+                            2,
+                            ObjectKey(7),
+                            if both { 2 } else { 0 },
+                        ))
+                        .unwrap();
+                    attributes.add_attribute(key, handle).unwrap();
+                }
+                // A unique candidate replaces a stale pointer and list head.
+                if candidates == 1 {
+                    body.set_infinite_region(Some(inside));
+                    body.set_region_list_head(Some(inside));
+                }
+                let before = (body.infinite_region(), bp::regions(&body, None).unwrap());
+                assert_eq!(
+                    update_infinite(&mut body, &intersector, &attributes).unwrap(),
+                    candidates == 1,
+                    "turned={turned}, candidates={candidates}"
+                );
+                if candidates == 1 {
+                    assert_eq!(body.infinite_region(), Some(outside));
+                    assert_eq!(bp::regions(&body, None).unwrap().first(), Some(&outside));
+                } else {
+                    assert_eq!(
+                        (body.infinite_region(), bp::regions(&body, None).unwrap()),
+                        before
                     );
                 }
             }
