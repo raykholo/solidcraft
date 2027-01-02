@@ -1,0 +1,6 @@
+solidcore-offset offset
+solidcore-ops shell
+solidcore-ops thicken
+solidcraft-engine hexagon_with_rounded_chamfer
+solidcraft-engine offset_face
+solidcraft-engine shell
