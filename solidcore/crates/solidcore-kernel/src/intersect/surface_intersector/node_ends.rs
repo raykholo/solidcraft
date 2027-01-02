@@ -89,6 +89,7 @@ use crate::surface::surface::p2::TsectCurveType;
 use crate::surface::surface::Surface;
 
 use super::singular_splits::{branch_lines, singular_point, NearPass};
+use super::sphere_span::{sphere_bezier_image, SpanImage};
 use super::tangent_curves::{along_one_line, node_reach};
 use super::tangent_tracer::{SolveMode, TangentTracer, TcPt};
 
@@ -308,7 +309,9 @@ fn curve_of(dim: u64, knots: &[f64], points: &[Point3]) -> Result<Curve> {
 /// The point and first derivative of `c` at `t`, taken from the side of `t` away from the end
 /// that `start` names (the span kept).
 fn point_and_tangent(k: &Kernel, c: &Curve, t: f64, start: bool) -> Result<(Point3, Vec3)> {
-    let d = c.evaluate(k, t, 1, !start, false)?;
+    // `from_left` names the span search: true starts a span at the knot,
+    // false ends one there. Read the kept span, not the crawl being replaced.
+    let d = c.evaluate(k, t, 1, start, false)?;
     match d.as_slice() {
         [p, v, ..] => Ok((*p, *v)),
         _ => Err(crate::error::SolidError::invalid_input(
@@ -414,6 +417,46 @@ fn branch_end(
     uv_station: Point3,
     same: f64,
 ) -> Result<(Point3, Option<usize>)> {
+    // Rebuilding a span from a station to a node must use the node's image on
+    // that station's chart. Interpolating to its opposite seam image traverses
+    // a full turn; testing only the 3D endpoint cannot distinguish the images.
+    let mut uv_end = uv_end;
+    if let Some((domain, along_v)) = super::p2::periodic_chart(k, srf)? {
+        if along_v {
+            uv_end.y = super::p2::seam_end_coordinate(
+                uv_end.y,
+                uv_station.y,
+                uv_end.y - uv_station.y,
+                domain.min().y,
+                domain.max().y,
+                true,
+            );
+        } else {
+            uv_end.x = super::p2::seam_end_coordinate(
+                uv_end.x,
+                uv_station.x,
+                uv_end.x - uv_station.x,
+                domain.min().x,
+                domain.max().x,
+                true,
+            );
+        }
+    }
+    // On an analytic sphere only a collapsed meridian end has free
+    // longitude. Near a pole, a small displacement caused by changing longitude
+    // proves proximity, not singularity. Flattening that regular endpoint would
+    // change its tangent and introduce a kink in the replacement span.
+    if let crate::surface::surface::SurfaceKind::Sphere(sphere) = srf.kind() {
+        let domain = srf.natural_uv_domain_with_nurb(k)?;
+        let inside_meridian = if sphere.base().swap_uv() {
+            domain.min().x < uv_end.x && uv_end.x < domain.max().x
+        } else {
+            domain.min().y < uv_end.y && uv_end.y < domain.max().y
+        };
+        if inside_meridian {
+            return Ok((uv_end, None));
+        }
+    }
     let Some(at) = soft(srf.evaluate_point(k, Point2::new(uv_end.x, uv_end.y)))? else {
         return Ok((uv_end, None));
     };
@@ -527,6 +570,62 @@ fn passes(k: &Kernel, c: &Curve, surface: Option<&Surface>) -> Result<bool> {
         return Ok(true);
     };
     verified(b.assert_valid_on(k, None, true, ObjectKey(0), surface))
+}
+
+/// The new end span and its join to the retained curve. The opposite end may
+/// still have a crawl of its own: it must not veto building this end. The caller
+/// checks the entire family after both ends have been built, before publishing it.
+fn passes_end(k: &Kernel, p: &Pieces, start: bool, surface: Option<&Surface>) -> Result<bool> {
+    let first = if start {
+        0
+    } else {
+        p.knots.len().saturating_sub(3)
+    };
+    let end = if start {
+        p.knots.len().min(3)
+    } else {
+        p.knots.len()
+    };
+    let Some(last_point) = end.checked_mul(3).and_then(|n| n.checked_sub(2)) else {
+        return Ok(false);
+    };
+    let (Some(knots), Some(points)) =
+        (p.knots.get(first..end), p.points.get(3 * first..last_point))
+    else {
+        return Ok(false);
+    };
+    let c = curve_of(if surface.is_some() { 2 } else { 3 }, knots, points)?;
+    passes(k, &c, surface)
+}
+
+/// Whole-family validation, including the unmodified interior and both joins.
+fn passes_family(k: &Kernel, surfaces: [&Surface; 2], curves: [&Curve; 3]) -> Result<bool> {
+    let [c, a, b] = curves;
+    let [s1, s2] = surfaces;
+    Ok(passes(k, c, None)? && passes(k, a, Some(s1))? && passes(k, b, Some(s2))?)
+}
+
+/// Record only the directions actually published by a completed transaction.
+fn note_pairs_turned(k: &Kernel, c: &Curve, ii: usize, ends: &[End], tol: f64) -> Result<()> {
+    for start in [true, false] {
+        if soft(End::of(k, c, ii, start))?.is_some_and(|end| !keeps_pairs(&end, ends, tol)) {
+            k.contact_readings().note_pair_turned();
+        }
+    }
+    Ok(())
+}
+
+/// The end span's exact Bezier controls, before its curve is assembled.
+fn end_controls(p: &Pieces, start: bool) -> Option<[Point3; 4]> {
+    let points = if start {
+        p.points.get(..4)?
+    } else {
+        p.points.get(p.points.len().checked_sub(4)?..)?
+    };
+    let [a, b, c, d] = points else {
+        return None;
+    };
+    Some([*a, *b, *c, *d])
 }
 
 /// The knot index of the first station from the end `start` names on, past the run of short
@@ -1179,7 +1278,8 @@ fn settled_end(
 /// The three curves of crossing curve `ii` (`pieces`: as [`Pieces`], on the same knots) with the
 /// run at the end `start` names, from the station at knot `m` on, made one span to `to`, and the deviation
 /// measured on it; `None` where the span leaves a surface by more than `tol_3d`, where the check
-/// refuses a curve, or where it turns a pair of ends the caller keeps ([`NodeEnds::Paired`]).
+/// refuses the changed spans or their join, or where it turns a pair of ends the caller
+/// keeps ([`NodeEnds::Paired`]). The caller validates the whole family after both ends.
 #[allow(clippy::too_many_arguments)] // the intersector's curve arrays
 fn span_from(
     k: &Kernel,
@@ -1227,24 +1327,38 @@ fn span_from(
         _ => return Ok(None),
     };
     let made = [&c3n, &u1n, &u2n];
-    let Some(worst) = off_the_surfaces(k, [srf1, srf2], made, lo, hi)? else {
+    let Some(mut worst) = off_the_surfaces(k, [srf1, srf2], made, lo, hi)? else {
         return Ok(None);
     };
     if worst.is_nan() || worst > tol_3d {
         return Ok(None);
     }
-    if !passes(k, &c3n, None)? || !passes(k, &u1n, Some(srf1))? || !passes(k, &u2n, Some(srf2))? {
+    let Some(xyz) = end_controls(&n3, start) else {
         return Ok(None);
+    };
+    for (surface, trim) in [(srf1, &n1), (srf2, &n2)] {
+        let Some(uv) = end_controls(trim, start) else {
+            return Ok(None);
+        };
+        match sphere_bezier_image(surface, uv, xyz, tol_3d) {
+            SpanImage::Certified(bound) => worst = worst.max(bound),
+            SpanImage::NotASphere => {}
+            SpanImage::NotCertified(_) => return Ok(None),
+        }
     }
-    if turns_a_pair {
-        readings.note_pair_turned();
+    if !passes_end(k, &n3, start, None)?
+        || !passes_end(k, &n1, start, Some(srf1))?
+        || !passes_end(k, &n2, start, Some(srf2))?
+    {
+        return Ok(None);
     }
     Ok(Some((c3n, u1n, u2n, worst)))
 }
 
 /// Puts what [`new_end`], or [`settled_end`] where no `near` node is given and that makes nothing,
-/// makes of one end of crossing curve `ii` in that curve's place;
+/// makes of one end of crossing curve `ii` in the staged curve's place;
 /// `false`, with the curve as it was, where the end is left as traced.
+/// The caller must validate the whole family before publishing the staged curves.
 ///
 /// # Errors
 ///
@@ -1260,20 +1374,9 @@ fn replace_end(
     ii: usize,
     start: bool,
     near: Option<&NearEnd<'_, '_>>,
-    curves_3d: &mut [Curve],
-    uv1_curves: &mut [Curve],
-    uv2_curves: &mut [Curve],
-    deviations: &mut [f64],
+    (c, a, b, d): (&mut Curve, &mut Curve, &mut Curve, &mut f64),
 ) -> Result<bool> {
     k.check_cancelled("intersect::node_ends")?;
-    let (Some(c), Some(a), Some(b), Some(d)) = (
-        curves_3d.get_mut(ii),
-        uv1_curves.get_mut(ii),
-        uv2_curves.get_mut(ii),
-        deviations.get_mut(ii),
-    ) else {
-        return Ok(false);
-    };
     let mut made = soft(new_end(
         k,
         srf1,
@@ -1624,6 +1727,15 @@ fn end_at_near_nodes(
             .collect();
         let mut all = true;
         for (end, node) in &away {
+            let (Some(c), Some(a), Some(b), Some(d)) = (
+                c.get_mut(end.curve),
+                u1.get_mut(end.curve),
+                u2.get_mut(end.curve),
+                d.get_mut(end.curve),
+            ) else {
+                all = false;
+                break;
+            };
             all = all
                 && replace_end(
                     k,
@@ -1640,14 +1752,25 @@ fn end_at_near_nodes(
                         clear: 0.0,
                         along_branch: false,
                     }),
-                    &mut c,
-                    &mut u1,
-                    &mut u2,
-                    &mut d,
+                    (c, a, b, d),
                 )?;
+        }
+        for (end, _) in &away {
+            let (Some(c), Some(a), Some(b)) =
+                (c.get(end.curve), u1.get(end.curve), u2.get(end.curve))
+            else {
+                all = false;
+                break;
+            };
+            all = all && passes_family(k, [srf1, srf2], [c, a, b])?;
         }
         if all {
             let moved: Vec<usize> = away.iter().map(|(end, _)| end.curve).collect();
+            for &ii in &moved {
+                if let Some(curve) = c.get(ii) {
+                    note_pairs_turned(k, curve, ii, ends, tol_3d)?;
+                }
+            }
             put(curves_3d, c, &moved);
             put(uv1_curves, u1, &moved);
             put(uv2_curves, u2, &moved);
@@ -1759,6 +1882,15 @@ fn cut_at_near_nodes(
                         clear,
                         along_branch: true,
                     };
+                    let (Some(c), Some(a), Some(b), Some(d)) = (
+                        c.get_mut(piece),
+                        u1.get_mut(piece),
+                        u2.get_mut(piece),
+                        devs.get_mut(piece),
+                    ) else {
+                        all = false;
+                        break;
+                    };
                     made = all
                         && replace_end(
                             k,
@@ -1770,10 +1902,7 @@ fn cut_at_near_nodes(
                             piece,
                             start,
                             Some(&near),
-                            c,
-                            u1,
-                            u2,
-                            &mut devs,
+                            (c, a, b, d),
                         )?;
                     if made || !all {
                         break;
@@ -1782,8 +1911,25 @@ fn cut_at_near_nodes(
                 all = made;
             }
         }
+        // Both new ends and every retained span must pass before any cut is published.
+        for (_, lead, tail) in &cuts {
+            for i in [*lead, *tail] {
+                let (Some(c), Some(a), Some(b)) = (c.get(i), u1.get(i), u2.get(i)) else {
+                    all = false;
+                    break;
+                };
+                all = all && passes_family(k, [srf1, srf2], [c, a, b])?;
+            }
+        }
         if !all {
             continue;
+        }
+        for (_, lead, tail) in &cuts {
+            for i in [*lead, *tail] {
+                if let Some(curve) = c.get(i) {
+                    note_pairs_turned(k, curve, i, &ends, tol_3d)?;
+                }
+            }
         }
         let ends = crossing_ends(k, c, crossing)?;
         let mut caches = DropPointCaches::default();
@@ -2063,8 +2209,20 @@ pub(crate) fn end_at_nodes(
         if !crossing(ii) {
             continue;
         }
+        let (Some(c), Some(a), Some(b), Some(d)) = (
+            curves_3d.get_mut(ii),
+            uv1_curves.get_mut(ii),
+            uv2_curves.get_mut(ii),
+            deviations.get_mut(ii),
+        ) else {
+            continue;
+        };
+        // Build both ends as one transaction. Checking the whole curve after
+        // only the first repair makes two bad ends veto each other's repair.
+        let (mut nc, mut na, mut nb, mut nd) = (c.clone(), a.clone(), b.clone(), *d);
+        let mut changed = false;
         for start in [true, false] {
-            replace_end(
+            changed |= replace_end(
                 k,
                 srf1,
                 srf2,
@@ -2074,11 +2232,15 @@ pub(crate) fn end_at_nodes(
                 ii,
                 start,
                 None,
-                curves_3d,
-                uv1_curves,
-                uv2_curves,
-                deviations,
+                (&mut nc, &mut na, &mut nb, &mut nd),
             )?;
+        }
+        if changed && passes_family(k, [srf1, srf2], [&nc, &na, &nb])? {
+            note_pairs_turned(k, &nc, ii, &ends, tol_3d)?;
+            *c = nc;
+            *a = na;
+            *b = nb;
+            *d = nd;
         }
     }
     // the ends as they are now: those the above made meet are left alone
@@ -2189,6 +2351,189 @@ mod tests {
         assert!(two.with_station(2, 3.5, p, d).is_none());
     }
 
+    /// On a unit sphere `|Su|=sin(v)>0` inside the meridian interval.
+    /// A parallel may fit in the node's proximity band without being one point.
+    /// Moving its longitude and flattening its derivative therefore changes a
+    /// regular branch. The old proximity test does both for the interior rows.
+    /// At an actual pole longitude is free and the old repair must still work.
+    /// Turning the frame, reversing longitude and swapping UV preserve this rank.
+    #[test]
+    fn a_near_pole_branch_keeps_its_regular_endpoint_and_tangent() {
+        use crate::surface::sphere::Sphere;
+
+        let k = Kernel::default();
+        let mut frame = Axis2Placement::IDENTITY;
+        frame
+            .set_canonical(Point3::new(3.0, -2.0, 1.0), Vec3::Y, Vec3::Z)
+            .unwrap();
+        for swapped in [false, true] {
+            let mut surface = Surface::from(Sphere::create_canonical(&k, &frame, 1.0).unwrap());
+            if swapped {
+                surface.swap_uv(&k).unwrap();
+            }
+            for (longitude, next) in [(0.3, 0.4), (0.7, 0.6)] {
+                for latitude in [0.0, 1e-10, 1.0 - 1e-10, 1.0] {
+                    let point = |u, v| {
+                        if swapped {
+                            Point3::new(v, u, 0.0)
+                        } else {
+                            Point3::new(u, v, 0.0)
+                        }
+                    };
+                    let end = point(longitude, latitude);
+                    let station = point(next, 0.5);
+                    let (kept, flat) = branch_end(&k, &surface, end, station, 1e-8).unwrap();
+                    if latitude == 0.0 || latitude == 1.0 {
+                        assert_eq!(flat, Some(if swapped { 1 } else { 0 }));
+                        assert_eq!(kept, point(next, latitude));
+                    } else {
+                        assert_eq!(flat, None);
+                        assert_eq!(kept, end);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Two straight cubic spans meet at t=1, with speeds 1 and 2:
+    /// `3 (P3-P2) / h = 1`, `3 (P4-P3) / h = 2`, with h=1.
+    /// Rebuilding the start must retain speed 2 at the join; rebuilding the end
+    /// must retain speed 1. Reading the discarded side instead creates a derivative
+    /// jump. Reflection and turning preserve these identities; speed 1 on both
+    /// sides is the already smooth neighbour. Without the fix the speed-2 rows
+    /// read the other derivative and the rebuilt span fails the join assertion.
+    #[test]
+    fn a_rebuilt_end_keeps_the_derivative_of_the_retained_span() {
+        let k = &Kernel::default();
+        for axis in [Vec3::X, -Vec3::X, Vec3::Y] {
+            for speed in [1.0, 2.0] {
+                let points = [
+                    0.0,
+                    1.0 / 3.0,
+                    2.0 / 3.0,
+                    1.0,
+                    1.0 + speed / 3.0,
+                    1.0 + 2.0 * speed / 3.0,
+                    1.0 + speed,
+                ]
+                .map(|x| axis * x);
+                let curve = curve_of(3, &[0.0, 1.0, 2.0], &points).unwrap();
+                let parts = pieces(&curve).unwrap().unwrap();
+                for start in [false, true] {
+                    let (at, along) = point_and_tangent(k, &curve, 1.0, start).unwrap();
+                    let expected = axis * if start { speed } else { 1.0 };
+                    assert!(at.distance(axis) < 1e-14);
+                    assert!(along.distance(expected) < 1e-14);
+                    let rebuilt = with_end_span(
+                        &parts,
+                        1,
+                        start,
+                        along,
+                        parts.end(start).unwrap(),
+                        None,
+                        parts.end_knot(start).unwrap(),
+                        None,
+                    )
+                    .unwrap();
+                    let rebuilt = curve_of(3, &rebuilt.knots, &rebuilt.points).unwrap();
+                    for side in [false, true] {
+                        let jet = rebuilt.evaluate(k, 1.0, 1, side, false).unwrap();
+                        assert!(jet[1].distance(expected) < 1e-14);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The line `P(t) = t axis` has two short spans at each end. The first and
+    /// last are `1e-8` long, so their four controls are coincident at the check's
+    /// `1e-6` gap. Replacing each end run by one Hermite span preserves this line
+    /// exactly: both retained derivatives and the chord's speed are 1. The rebuilt
+    /// spans are over `5e-4` long, so their controls clear that gap.
+    /// Checking the first repair against the untouched bad end rejects it; the
+    /// reverse repair is rejected for the same reason. Both must be built before
+    /// checking the entire curve. Reflected and turned lines obey the same identity.
+    /// The two neighbouring straight branches have no crawl and stay unchanged.
+    /// Without the transaction the middle curve keeps both internal poles.
+    #[test]
+    fn two_bad_end_runs_do_not_veto_each_others_replacement() {
+        use crate::geom::vector2d::Vec2;
+
+        let k = &Kernel::default();
+        let tiny = 1e-8_f64;
+        let short = 5e-4_f64;
+        let top = 1.0 + short + tiny;
+        let knots = [0.0, tiny, short, 1.0, 1.0 + short, top];
+        for axis in [Vec3::X, -Vec3::X, Vec3::Y] {
+            let domain = Extent2d::from_bounds(-2.0, -2.0, 3.0, 2.0);
+            let s1 = Surface::from(Plane::new(
+                Vec3::ZERO,
+                axis,
+                Vec3::Z,
+                Vec2::new(1.0, 1.0),
+                &domain,
+            ));
+            let s2 = Surface::from(Plane::new(
+                Vec3::ZERO,
+                axis,
+                Vec3::Z.cross(axis),
+                Vec2::new(1.0, 1.0),
+                &domain,
+            ));
+            let line = |knots: &[f64]| {
+                let mut points = vec![knots[0]];
+                for pair in knots.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    points.extend([a + (b - a) / 3.0, b - (b - a) / 3.0, b]);
+                }
+                let c3 = points.iter().map(|&t| axis * t).collect::<Vec<_>>();
+                let uv = points
+                    .iter()
+                    .map(|&t| Vec3::new(t, 0.0, 0.0))
+                    .collect::<Vec<_>>();
+                [
+                    curve_of(3, knots, &c3).unwrap(),
+                    curve_of(2, knots, &uv).unwrap(),
+                    curve_of(2, knots, &uv).unwrap(),
+                ]
+            };
+            let [mut c3, mut u1, mut u2] =
+                arrays(&[line(&[-1.0, 0.0]), line(&knots), line(&[top, top + 1.0])]);
+            assert!(!passes_family(k, [&s1, &s2], [&c3[1], &u1[1], &u2[1]]).unwrap());
+            let neighbours = [
+                pieces(&c3[0]).unwrap().unwrap(),
+                pieces(&c3[2]).unwrap().unwrap(),
+            ];
+            let mut kinds = vec![TsectCurveType::Crossing; 3];
+            let mut deviations = vec![0.0; 3];
+            end_at_nodes(
+                k,
+                &s1,
+                &s2,
+                1e-5,
+                [domain; 2],
+                3.0,
+                &mut c3,
+                &mut u1,
+                &mut u2,
+                &mut kinds,
+                &mut deviations,
+            )
+            .unwrap();
+            assert!(passes_family(k, [&s1, &s2], [&c3[1], &u1[1], &u2[1]]).unwrap());
+            let rebuilt = pieces(&c3[1]).unwrap().unwrap();
+            assert_eq!(rebuilt.knots, [0.0, short, 1.0, top]);
+            for (i, neighbour) in [0, 2].into_iter().zip(neighbours) {
+                let kept = pieces(&c3[i]).unwrap().unwrap();
+                assert_eq!(kept.knots, neighbour.knots);
+                assert_eq!(kept.points, neighbour.points);
+            }
+            for t in [0.0, short / 2.0, 0.5, 1.0, top] {
+                assert!(c3[1].evaluate_point(k, t).unwrap().distance(axis * t) < 1e-13);
+            }
+        }
+    }
+
     /// #39948 review: two curves from one point are one branch traced twice where they lie in one
     /// direction away from it, whatever they do right at the point. Curves that part there, or run
     /// on through it, or start apart are not.
@@ -2225,6 +2570,59 @@ mod tests {
         assert!(!one(2, 0.0), "square to each other");
         assert!(!one(3, 0.0), "through the point");
         assert!(!one(1, 1e-3), "not from one point");
+    }
+
+    /// A node's two seam images have the same 3D position but only the image
+    /// beside the incoming station belongs to its trim. At longitude 360 degrees
+    /// the cylinder and sphere equal their zero-degree points exactly by their
+    /// definitions. Interpolating from 359 degrees to zero takes almost a whole
+    /// turn; reflecting longitude or swapping UV changes which coordinate needs
+    /// that image, without changing the identity. The already correct image is
+    /// the neighbour. Without chart selection each wrong-image assertion fails.
+    #[test]
+    fn a_node_trim_uses_the_seam_image_beside_its_station() {
+        use crate::surface::sphere::Sphere;
+
+        let k = &Kernel::default();
+        let ball =
+            Surface::from(Sphere::create_canonical(k, &Axis2Placement::IDENTITY, 1.0).unwrap());
+        let wall = Surface::from(
+            Cone::create_canonical_cylinder(k, &Axis2Placement::IDENTITY, 1.0).unwrap(),
+        );
+        for surface in [ball, wall] {
+            for swapped in [false, true] {
+                let mut surface = surface.clone_for_evaluation().unwrap();
+                if swapped {
+                    surface.swap_uv(k).unwrap();
+                }
+                let (domain, along_v) = super::super::p2::periodic_chart(k, &surface)
+                    .unwrap()
+                    .unwrap();
+                let (low, high) = if along_v {
+                    (domain.min().y, domain.max().y)
+                } else {
+                    (domain.min().x, domain.max().x)
+                };
+                let point = |along: f64| {
+                    let mut uv = Vec3::from(domain.evaluate(0.5, 0.5));
+                    if along_v {
+                        uv.y = along;
+                    } else {
+                        uv.x = along;
+                    }
+                    uv
+                };
+                for (from, to) in [(low, high), (high, low)] {
+                    let station = point(to + (from - to) * 0.01);
+                    for image in [from, to] {
+                        let (end, flat) =
+                            branch_end(k, &surface, point(image), station, 1e-12).unwrap();
+                        assert_eq!(end, point(to));
+                        assert_eq!(flat, None, "a seam is not a pole");
+                    }
+                }
+            }
+        }
     }
 
     /// The parameters at `degrees` and height `z` of the cylinder about Z, 5 mm in radius, whose

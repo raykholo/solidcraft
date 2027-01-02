@@ -4437,6 +4437,50 @@ mod tests {
         );
     }
 
+    /// A box has one bounded interior and one exterior. Turning it preserves
+    /// them: a ray from beyond its box support to a face's interior first meets
+    /// that face from the exterior. The restricted witness only considered normals
+    /// parallel to world axes, so it found nothing for either turned row. The
+    /// unturned box is the unchanged neighbour. The sphere test below preserves
+    /// the no-planar-witness route.
+    #[test]
+    fn a_planar_exterior_witness_follows_the_parts_frame() {
+        for sign in [0.0_f64, 1.0, -1.0] {
+            let mut k = Kernel::default();
+            let mut b = crate::primitive::api_primitives::create_box(
+                &mut k,
+                Point3::ZERO,
+                10.0,
+                20.0,
+                30.0,
+            )
+            .unwrap();
+            let mut frame = Axis2Placement::IDENTITY;
+            frame
+                .set_canonical(
+                    Point3::new(3.0, -2.0, 1.0),
+                    Vec3::new(1.0, sign * 0.01, sign * 0.02),
+                    Vec3::new(-sign * 0.01, 1.0, sign * 0.03),
+                )
+                .unwrap();
+            crate::topology::brep::p5::transform(&mut k, &mut b, &frame, None, true).unwrap();
+            let outside = b.infinite_region();
+            assert!(outside.is_some());
+            let query = BrepQuery::of_brep(&b);
+            let bounds =
+                qbrep::calculate_bounding_box(&k, &mut b, BoundingBoxOptions::default()).unwrap();
+            assert_eq!(
+                region_before_a_flat_face(&k, &query, &b, &bounds).unwrap(),
+                outside,
+                "turn={sign}"
+            );
+            assert_eq!(
+                find_infinite_region(&mut k, &mut b, &query, None, None).unwrap(),
+                outside
+            );
+        }
+    }
+
     #[test]
     fn curved_solid_uses_the_general_exterior_ray() {
         let mut k = Kernel::default();

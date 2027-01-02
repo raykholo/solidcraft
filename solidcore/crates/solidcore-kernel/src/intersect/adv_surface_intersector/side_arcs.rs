@@ -32,8 +32,14 @@
 //! contact, by what their fits are off. A loop whose tips turn in less than twenty tolerances
 //! is left out, as before: the B-spline check takes an edge that turns in under nine for a
 //! kink, and a span within the tolerance of the tip can turn about half as wide as the tip does.
+//!
+//! An obliquely swept circle against a sphere centred on its cylinder has a stronger proof
+//! ([`prove_circle_crossing`]): the full control net satisfies the exact cylinder equation,
+//! and its sphere intersection factors into two transversal circles. Such an open trace is
+//! kept without the side-depth or tip-radius restrictions of the thin-loop construction.
 
 use core::cell::Cell;
+use std::borrow::Cow;
 
 use crate::curve::curve::p6::DropPointCaches;
 use crate::curve::curve::Curve;
@@ -50,6 +56,9 @@ use crate::intersect::surface_intersector::p1::{
 use crate::intersect::surface_intersector::p2::drop_crv_deriv;
 use crate::kernel::Kernel;
 use crate::math::{det, min2, EFF_ZERO, PI};
+use crate::nurbs::b_spline_surface::BSplineSurface;
+use crate::nurbs::math::CPoint;
+use crate::surface::implicit::{lies_on_conic, ConicSection};
 use crate::surface::surface::p2::SurfaceKind;
 use crate::surface::surface::Surface;
 
@@ -118,6 +127,125 @@ fn exact(k: &Kernel, s: &Surface) -> Result<bool> {
         Err(e) if e.is_unported_or_cancelled() => Err(e),
         Ok(None) | Err(_) => Ok(false),
     }
+}
+
+/// An open arc of a sphere against a circle swept obliquely through its centre is a
+/// crossing, even when both ends are tangent. Certify the whole cylinder from its control
+/// net; a fitted surface near a contact does not acquire an exact class by this test.
+///
+/// Write the cylinder as `U + t D` about the sphere centre, with `|U| = R` and
+/// `U.n = 0`. The sphere residual factors as `t (t + 2 U.D)`: its two circles are
+/// `U` and `U - 2 D (U.D)`, reflections in the plane square to the unit sweep `D`.
+/// They cross transversally except at the two points `U.D = 0`. If the sweep is square
+/// to the section, they coincide and merely touch: that case is never proved here.
+///
+/// # Errors
+///
+/// Those of reading the trace, building an extrusion's exact net and checking the cylinder.
+pub(super) fn prove_circle_crossing(k: &Kernel, si: &SurfaceIntersector<'_>) -> Result<bool> {
+    if si.doing_self_intersection || si.curve_is_closed {
+        return Ok(false);
+    }
+    let (Some(&first), Some(&last)) = (si.curve_points().first(), si.curve_points().last()) else {
+        return Ok(false);
+    };
+    // As for probationary loops, a trace contained in a tolerance-sized point proves no arc.
+    if si
+        .point(first)?
+        .crv_pos()
+        .distance(si.point(last)?.crv_pos())
+        <= 2.0 * si.this_approx_tol_3d
+    {
+        return Ok(false);
+    }
+    let (wall, ball) = match (
+        si.surface(SrfIndex::First).kind(),
+        si.surface(SrfIndex::Second).kind(),
+    ) {
+        (wall, SurfaceKind::Sphere(ball)) | (SurfaceKind::Sphere(ball), wall) => (wall, ball),
+        _ => return Ok(false),
+    };
+    let form = match wall {
+        SurfaceKind::BSpline(net) => Cow::Borrowed(net),
+        SurfaceKind::SurfOfExtrusion(wall) => wall.base_with_nurb(k)?,
+        _ => return Ok(false),
+    };
+    swept_circle_crosses_sphere(
+        &form,
+        ball.base().position().origin(),
+        ball.radius(),
+        si.this_approx_tol_3d,
+    )
+}
+
+/// Prove the cylinder equation by its Bernstein coefficients, not evaluated points. The
+/// first control triangle only proposes the section plane and the first ruling its sweep;
+/// every patch must then satisfy the proposed equation to the check's arithmetic rounding.
+fn swept_circle_crosses_sphere(
+    form: &BSplineSurface,
+    centre: Point3,
+    radius: f64,
+    tolerance: f64,
+) -> Result<bool> {
+    let Some(net) = form.gw_nurb() else {
+        return Ok(false);
+    };
+    let (p, q) = net.degrees();
+    let mut rows = net.rows();
+    let Some(row) = rows.next() else {
+        return Ok(false);
+    };
+    let point = |p: &CPoint| {
+        let v = p.to_euclid();
+        (p.w > 0.0 && [v.x, v.y, v.z].into_iter().all(f64::is_finite)).then_some(v)
+    };
+    let controls = if p == 1 && q == 2 {
+        row.first()
+            .zip(row.get(1))
+            .zip(row.get(2))
+            .zip(rows.next().and_then(<[CPoint]>::first))
+            .map(|(((a, b), c), d)| [a, b, c, d])
+    } else if p == 2 && q == 1 {
+        row.first()
+            .zip(rows.next().and_then(<[CPoint]>::first))
+            .zip(rows.next().and_then(<[CPoint]>::first))
+            .zip(row.get(1))
+            .map(|(((a, b), c), d)| [a, b, c, d])
+    } else {
+        None
+    };
+    let Some([Some(a), Some(b), Some(c), Some(d)]) = controls.map(|ps| ps.map(point)) else {
+        return Ok(false);
+    };
+    let (Ok(x), Ok(normal), Ok(sweep)) = (
+        (b - a).unitize(),
+        (b - a).cross(c - a).unitize(),
+        (d - a).unitize(),
+    ) else {
+        return Ok(false);
+    };
+    let y = normal.cross(x);
+    let cosine = normal.dot(sweep);
+    // Half the maximum distance of either circle from the other circle's plane. Use the
+    // existing approximation tolerance to leave an unresolved contact band alone.
+    let separation = radius * cosine.abs() * normal.cross(sweep).length();
+    if !separation.is_finite() || separation <= tolerance || cosine == 0.0 || radius <= 0.0 {
+        return Ok(false);
+    }
+    // Pull the section coordinates back along the ruling: fx.D = fy.D = 0. In
+    // these coordinates the cylinder is X^2 + Y^2 = 1. The barycentric forms of
+    // its quarter-circle triangle are (1-Y, X+Y-1, 1-X), of middle weight sqrt(1/2).
+    let fx = (x - normal * (x.dot(sweep) / cosine)) * (1.0 / radius);
+    let fy = (y - normal * (y.dot(sweep) / cosine)) * (1.0 / radius);
+    lies_on_conic(
+        form,
+        &ConicSection::Sweep {
+            origin: centre,
+            forms: [-fy, fx + fy, -fx],
+            offsets: [1.0, -1.0, 1.0],
+            weight: det::sqrt(0.5),
+        },
+    )
 }
 
 /// The side with the deepest crossing beside it that a point of the curve just traced proves:

@@ -887,11 +887,18 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
             // loop that is not a single point within tolerance, or an arc of a
             // crossing that is proved to be one ([`side_arcs`])
             let mut proved_crossing = None;
+            let mut proved_circle = false;
             let mut keep_curve = if !low_angle_start || self.probation_loop_is_large()? {
                 true
             } else {
                 match side_arcs::find(k, &self.base, &out.curves_3d, &mut drop_caches)? {
-                    side_arcs::Found::Nothing => {}
+                    side_arcs::Found::Nothing => {
+                        proved_circle = match side_arcs::prove_circle_crossing(k, &self.base) {
+                            Err(e) if e.is_unported_or_cancelled() => return Err(e),
+                            Err(_) => false,
+                            Ok(proved) => proved,
+                        };
+                    }
                     // (dropped, as a trace that is not proved)
                     side_arcs::Found::Lost(_) if !k.caches.side_pieces.are_joined() => {}
                     side_arcs::Found::Lost(place) => {
@@ -902,14 +909,17 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                         proved_crossing = Some((place, side_arcs::samples(&self.base)?));
                     }
                 }
-                proved_crossing.is_some()
+                proved_crossing.is_some() || proved_circle
             };
 
             // turn m_vCurvePoints into an intersection curve
             let num_curves = out.curves_3d.len();
             match flush_curve(k, &mut self.base, out) {
                 // an arc no curve can be made of is dropped like one that is not proved
-                Err(e) if proved_crossing.is_some() && !e.is_unported_or_cancelled() => {
+                Err(e)
+                    if (proved_crossing.is_some() || proved_circle)
+                        && !e.is_unported_or_cancelled() =>
+                {
                     keep_curve = false;
                 }
                 flushed => flushed?,
@@ -918,6 +928,11 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
 
             // the surfaces change sides across a proved crossing, whatever the angle at its
             // first point says
+            if proved_circle && keep_curve && out.curves_3d.len() > num_curves {
+                if let Some(t @ TsectCurveType::Tangent) = out.curve_types.last_mut() {
+                    *t = TsectCurveType::NearTangent;
+                }
+            }
             if let Some(crossing) = proved_crossing {
                 if keep_curve && out.curves_3d.len() > num_curves {
                     if let Some(t @ TsectCurveType::Tangent) = out.curve_types.last_mut() {

@@ -1740,8 +1740,10 @@ fn pole_tail_gap(
 /// and scaled by `R / |C - c|`), so a curve that lies off the surface, within the drop's own
 /// tests or by an offset, is compared with its drop, not with itself (at a span shrunk to a
 /// point the two ends agree and nothing is proved off).
-/// `false` on any other surface kind, and where the distance is not proved over the
-/// tolerance (certified, or not decided).
+/// Also subdivide when the 3D drop has certified monotone longitude but its UV
+/// Hermite span reverses that coordinate. This uses the same whole-span sign proof
+/// as the surface intersector, independently of the distance allowance.
+/// `false` on any other surface kind, and where neither defect is proved.
 ///
 /// The span test samples three interior points, clamped into the domain, and a span shorter
 /// than 1/8000 of the interval passes whatever its samples say. Near a sphere's pole the UV
@@ -1804,8 +1806,17 @@ fn span_proved_off(
         lift(end.uv_pd[0]),
         lift(end.uv_pd[1]) * delta_t,
     ];
+    // Distance alone cannot see a longitude reversal next to the axis: its
+    // physical displacement is multiplied by the distance to that axis. Subdivide
+    // the original Hermite span instead of emitting a trim with a spurious turn.
+    // This gate also follows the short-span acceptance above; that floor must not
+    // override a proved mismatch in direction.
+    let xyz = [p0, d0, p1, d1];
+    if sphere_span::sphere_span_sweep(surface, uv, xyz) == sphere_span::SpanSweep::TurnsBack {
+        return Ok(true);
+    }
     Ok(matches!(
-        sphere_span::sphere_span_image_kept(k, surface, uv, [p0, d0, p1, d1], approx_tol_3d),
+        sphere_span::sphere_span_image_kept(k, surface, uv, xyz, approx_tol_3d),
         sphere_span::SpanImage::NotCertified(sphere_span::Refusal::Off)
     ))
 }
@@ -4314,6 +4325,80 @@ mod tests {
     use crate::surface::plane::Plane;
     use crate::surface::surface::p2::DropCurveFail;
     use crate::surface::surface::p4::NoObject;
+
+    /// Near a unit sphere's pole, longitude motion is multiplied by the small
+    /// distance to its axis. A UV cubic with u-controls `[.3,.35,.27,.32]`
+    /// reverses twice (derivative coefficients `.05,-.08,.05`), although its
+    /// whole physical motion fits in the distance band. The 3D Hermite span
+    /// follows the monotone endpoints with the chain-rule tangents at both ends.
+    /// The old distance-only gate accepts the reversal; the shared longitude
+    /// certificate requires subdivision. Matching endpoint speeds stay accepted.
+    /// Reversal of traversal and swapped UV exercise both coordinate directions.
+    #[test]
+    fn a_sphere_drop_subdivides_a_longitude_reversal_hidden_inside_its_distance_band() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::nurbs::b_spline_curve::{BSplineCurveForm, CanonicalData, KnotType};
+        use crate::surface::sphere::Sphere;
+
+        let k = Kernel::default();
+        for swapped in [false, true] {
+            let mut surface = Surface::from(
+                Sphere::create_canonical(&k, &Axis2Placement::IDENTITY, 1.0).unwrap(),
+            );
+            if swapped {
+                surface.swap_uv(&k).unwrap();
+            }
+            let uv = |u| {
+                if swapped {
+                    Point2::new(1.0 - 1e-7, u)
+                } else {
+                    Point2::new(u, 1.0 - 1e-7)
+                }
+            };
+            let direction = if swapped {
+                Vec2::new(0.0, 1.0)
+            } else {
+                Vec2::new(1.0, 0.0)
+            };
+            for (u0, u1) in [(0.3, 0.32), (0.32, 0.3)] {
+                let step = u1 - u0;
+                let at = |u| {
+                    let (p, du, dv) = surface
+                        .evaluate_1st_derivatives(&k, uv(u), true, true)
+                        .unwrap();
+                    (p, (du * direction.x + dv * direction.y) * step)
+                };
+                let ((p0, d0), (p1, d1)) = (at(u0), at(u1));
+                let points = [p0, p0 + d0 / 3.0, p1 - d1 / 3.0, p1];
+                let curve = Curve::from(
+                    BSplineCurve::create_canonical(&CanonicalData {
+                        dim: 3,
+                        degree: 3,
+                        control_points: &points,
+                        form: BSplineCurveForm::Unspecified,
+                        knot_multiplicities: &[4, 4],
+                        knots: &[0.0, 1.0],
+                        knot_type: KnotType::Unspecified,
+                        weights: None,
+                        trim: None,
+                    })
+                    .unwrap(),
+                );
+                for speed in [step, step * 7.5] {
+                    let mut start = DropPt::new(0.0, Some(false));
+                    let mut end = DropPt::new(1.0, Some(false));
+                    start.uv_pd = [uv(u0), direction * speed];
+                    end.uv_pd = [uv(u1), direction * speed];
+                    start.on_pole = Some(false);
+                    end.on_pole = Some(false);
+                    assert_eq!(
+                        span_proved_off(&k, &surface, &curve, &start, &end, 1e-5).unwrap(),
+                        speed != step
+                    );
+                }
+            }
+        }
+    }
 
     fn plane() -> Surface {
         Surface::from(Plane::new(
