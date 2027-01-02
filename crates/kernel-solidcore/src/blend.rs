@@ -570,12 +570,18 @@ fn fillet_carrying(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTurn) -
                 if crate::watch::cancelled() {
                     return Err(crate::watch::cancelled_error("fillet"));
                 }
-                or_refused(e, || {
+                let in_the_way = std::cell::Cell::new(None);
+                let made = or_refused(e, || {
                     attempts::run_opt("app.fillet.concave_overflow_round", || {
-                        concave_rolling_round(body, *pick, radius, |carried| straight(carried, one(carried)?))
+                        concave_rolling_round(body, *pick, radius, &in_the_way, |carried| straight(carried, one(carried)?))
                     })
-                })
-                .map(|b| (b, Vec::new()))
+                });
+                match (made, in_the_way.take()) {
+                    (Ok(b), _) => Ok((b, Vec::new())),
+                    // a hole that stops the round says more than the size that would fit beside it
+                    (Err(_), Some(hole)) if !cancelled() => Err(feature_lost(hole)),
+                    (Err(e), _) => Err(e),
+                }
             }
             _ if loop_may_carry(&e) => {
                 if crate::watch::cancelled() {
@@ -1115,14 +1121,23 @@ fn concave_overflow_round(
 ) -> Result<Option<Body>> {
     // Each step checked as it is built: one whose result the check refuses fails that step, so
     // the caller never gets a body the feature's check refuses later.
-    crate::validation::validating(crate::Validation::EachStep, || carried_on_round(body, pick, reach, (false, past_turn, beside), blend)).0
+    crate::validation::validating(crate::Validation::EachStep, || {
+        carried_on_round(body, pick, reach, (false, past_turn, beside), &std::cell::Cell::new(None), blend)
+    })
+    .0
 }
 
 /// [`concave_overflow_round`] of a round of `radius`, which rolls on over the end of a face lower than
-/// it ([`solidcore_ops::blend_over_holes`]).
-fn concave_rolling_round(body: &Body, pick: Vec3, radius: f64, blend: impl Fn(&Body) -> Result<Body>) -> Result<Option<Body>> {
+/// it ([`solidcore_ops::blend_over_holes`]). `in_the_way`: as for [`carried_on_round`].
+fn concave_rolling_round(
+    body: &Body,
+    pick: Vec3,
+    radius: f64,
+    in_the_way: &std::cell::Cell<Option<LostFeature>>,
+    blend: impl Fn(&Body) -> Result<Body>,
+) -> Result<Option<Body>> {
     crate::validation::validating(crate::Validation::EachStep, || {
-        carried_on_round(body, pick, radius, (true, PastTurn::SameSection, Beside::Read), blend)
+        carried_on_round(body, pick, radius, (true, PastTurn::SameSection, Beside::Read), in_the_way, blend)
     })
     .0
 }
@@ -1320,11 +1335,15 @@ fn mouths_run_on(body: &Body, pick: Vec3, contact: Reaches, made: &Body) -> Resu
 /// one carried on was refused for a pin or hole it would remove, that refusal: it names what is in
 /// the way, which the blend's own first failure may not. `rolls`: whether the blend is a round of
 /// radius `reach` ([`concave_rolling_round`]). `past_turn`, `beside`: as for [`concave_overflow_round`].
+/// `in_the_way`: gets the hole that runs out through a wall lower than its round where that can't be
+/// closed, or cut out of the round again ([`solidcore_ops::blend_over_bites`]): where no round is built, that
+/// hole is why.
 fn carried_on_round(
     body: &Body,
     pick: Vec3,
     reach: f64,
     (rolls, past_turn, beside): (bool, PastTurn, Beside),
+    in_the_way: &std::cell::Cell<Option<LostFeature>>,
     blend: impl Fn(&Body) -> Result<Body>,
 ) -> Result<Option<Body>> {
     // Where it applies: one edge picked, a body the kernel holds, and a face to carry on.
@@ -1359,7 +1378,7 @@ fn carried_on_round(
                 }
             })
         };
-        let over_holes = solidcore_ops::blend_over_holes(&steps, &Traced::asked(body), &keep_found, body.size(), over_closed);
+        let over_holes = solidcore_ops::blend_over_holes(&steps, &Traced::asked(body), &keep_found, body.size(), &over_closed);
         if let Some(stopped) = stop.take() {
             return Err(stopped);
         }
@@ -1369,6 +1388,23 @@ fn carried_on_round(
             }
             Ok(solidcore_ops::OverHoles::Refused) => return lost.take().map_or(Ok(None), |lost| Err(feature_lost(lost))),
             Ok(solidcore_ops::OverHoles::No) => {}
+            Err(f) => return Err(carried_on_failure(failed_step(f))),
+        }
+        // The same where the hole runs out through the low face's end, which is then no hole in the face.
+        let over_bites = solidcore_ops::blend_over_bites(&steps, &Traced::asked(body), &keep_found, body.size(), &over_closed);
+        if let Some(stopped) = stop.take() {
+            return Err(stopped);
+        }
+        match over_bites {
+            Ok(solidcore_ops::OverBites::Built(c)) => return Ok(Some(carried_over_body(c, body, e))),
+            Ok(solidcore_ops::OverBites::No) => {}
+            Ok(solidcore_ops::OverBites::Not { faces, hole, why }) => {
+                if let Some(f) = why {
+                    only_stopped(step_error(f))?;
+                }
+                in_the_way.set(hole.map(|at| (solidcore_ops::BandFeatureKind::Hole, at)));
+                keep_found = without_bitten_walls(&steps, keep_found, &faces)?;
+            }
             Err(f) => return Err(carried_on_failure(failed_step(f))),
         }
         // Try faces that hold the round without cutting it off square into a flat ledge first (so
@@ -1390,15 +1426,46 @@ fn carried_on_round(
     if !rolls {
         return carried_on_found(body, (&keep_found, &rec, e), (reach, past_turn, beside, rolls), blend);
     }
+    carried_or_rolled(body, (keep_found, &rec, e), (reach, past_turn, beside), blend)
+}
+
+/// `found` without those of `faces` (walls that end before the round does and have a hole running out
+/// through that end, [`solidcore_ops::OverBites::Not`]) on which something stands or opens too: with one
+/// of those carried on, [`solidcore_ops::carry_on`] can't tell a round cut off flat at the wall's end from
+/// one that leaves room for that.
+fn without_bitten_walls(steps: &CarryOn<'_>, found: Vec<solidcore_ops::CarriedFace>, faces: &[usize]) -> Result<Vec<solidcore_ops::CarriedFace>> {
+    let mut kept = Vec::with_capacity(found.len());
+    for c in found {
+        if faces.contains(&c.face) {
+            let raised = solidcore_ops::CarryOnOps::raised(steps, &c)?;
+            if !(raised.lids.is_empty() && raised.feet.is_empty() && raised.bores.is_empty()) {
+                continue;
+            }
+        }
+        kept.push(c);
+    }
+    Ok(kept)
+}
+
+/// [`carried_on_round`]'s last ways for a round of `reach`: with one of the faces `found` carried on, or
+/// with the ball rolling on the sharp end of a face too low for it.
+fn carried_or_rolled(
+    body: &Body,
+    (found, rec, e): (Vec<solidcore_ops::CarriedFace>, &Faces, usize),
+    (reach, past_turn, beside): (f64, PastTurn, Beside),
+    blend: impl Fn(&Traced) -> Result<Traced>,
+) -> Result<Option<Body>> {
+    let Some(form) = body.ops_body() else { return Ok(None) };
+    let (ops, order) = &*form;
     let measured = |err| crate::body::ops_failure("measuring the ends of the two faces", err);
     // A ball that needs the ends of both faces: the face to carry on is the one that leaves no ledge,
     // and with none nothing is built with a face carried on (solidcraft#43591).
-    let mut keep_found = solidcore_ops::carried_without_ledge(ops, order, e, reach, keep_found).map_err(measured)?;
+    let mut keep_found = solidcore_ops::carried_without_ledge(ops, order, e, reach, found).map_err(measured)?;
     // A face the ball never touches, since it ends before that along all of the edge: carried on, it
     // leaves a ledge at its end too, so the round is not taken from there. The ball rolls on that end
     // (solidcraft#41855).
     let short = solidcore_ops::past_sharp_ends_ordered(ops, order, e, reach).map_err(measured)?;
-    if let Some(b) = rolled_on_end(body, &rec, e, short.iter().filter(|s| !s.both))? {
+    if let Some(b) = rolled_on_end(body, rec, e, short.iter().filter(|s| !s.both))? {
         return Ok(Some(b));
     }
     let ledged = |c: &solidcore_ops::CarriedFace| short.iter().any(|s| !s.both && s.face == c.face);
@@ -1406,15 +1473,15 @@ fn carried_on_round(
         // Built all the same, for what stands in its way: where the round is refused for a boss or a hole
         // beside the edge, that refusal stands, and none is made on the other face instead
         // (solidcraft#38840). A body from here is not the round, or is made again below.
-        carried_on_found(body, (&keep_found, &rec, e), (reach, past_turn, beside, rolls), blend)?;
+        carried_on_found(body, (&keep_found, rec, e), (reach, past_turn, beside, true), &blend)?;
         keep_found.retain(|c| !ledged(c));
     }
     if !keep_found.is_empty()
-        && let Some(b) = carried_on_found(body, (&keep_found, &rec, e), (reach, past_turn, beside, rolls), blend)?
+        && let Some(b) = carried_on_found(body, (&keep_found, rec, e), (reach, past_turn, beside, true), &blend)?
     {
         return Ok(Some(b));
     }
-    rolled_on_end(body, &rec, e, short.iter().filter(|s| s.both))
+    rolled_on_end(body, rec, e, short.iter().filter(|s| s.both))
 }
 
 /// `body` with the round of its edge `e` whose ball rolls on the sharp edge one of the faces `short` ends
@@ -4984,8 +5051,10 @@ mod tests {
             assert!(matches!(&direct, KernelError::TooLarge(_)), "{direct:?}");
             // Exercise the recovery itself as well as the full app route. Carrying the floor
             // on leaves the low wall in place, so it cannot repair the core's refusal either.
-            let recovered =
-                concave_rolling_round(&part, foot[0], radius, |b| crate::blend_smlib::fillet(b, &foot, radius, FilletTurn::Auto)).unwrap();
+            let recovered = concave_rolling_round(&part, foot[0], radius, &std::cell::Cell::new(None), |b| {
+                crate::blend_smlib::fillet(b, &foot, radius, FilletTurn::Auto)
+            })
+            .unwrap();
             assert!(recovered.is_none(), "a planar extension is not the requested rolling ball");
             let refused = fillet_removing(&part, &foot, radius, FilletTurn::Auto).err().unwrap();
             assert_eq!(refused.to_string(), direct.to_string(), "keep the core's reason and smaller fit");

@@ -174,8 +174,8 @@ mod wall_carried_down;
 pub use band_features::{lost_beside, with_bores_unread, BandFeatureKind};
 pub use bore_cone::chamfer_size_estimate;
 pub use carry_on::{
-    blend_over_holes, carry_on, carry_on_loop, fill_past_rim, roll_on_end, Carried, CarryOnBool,
-    CarryOnOps, Lids, OverHoles, PastTurn, StepCause, StepFailure,
+    blend_over_bites, blend_over_holes, carry_on, carry_on_loop, fill_past_rim, roll_on_end,
+    Carried, CarryOnBool, CarryOnOps, Lids, OverBites, OverHoles, PastTurn, StepCause, StepFailure,
 };
 pub use flared_mouths::{chamfer_reaches, flares_run_on, may_have_cones};
 pub use past_voids::with_voids_kept;
@@ -15208,6 +15208,37 @@ pub struct Raised {
     /// When `wholly_past_ledge` holds, whether the outer boundary ends along straight, sharp,
     /// falling edge(s) inside the ledge level spanning the picked edge's band.
     pub straight_ledge_edge: bool,
+    /// The round holes that bite into the straight end of the face.
+    pub bites: Vec<Bite>,
+}
+
+/// A round hole that bites into the straight end of a carried face (the kernel's
+/// [`solidcore::blend::carried_face::Bite`]), in the frame of the face's slab.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bite {
+    /// A point in its opening, on the face's plane.
+    pub at: [f64; 3],
+    /// The outline of what closes it. `None` where there is no room for that on the face.
+    pub lid: Option<solidcore_record::Region2>,
+    /// How far along the face's normal that goes, up to the face.
+    pub lid_depth: [f64; 2],
+    /// The holes that make it, each as its circle in the plane square to its axis
+    /// ([`Raised::open_aside`]). None where a blend over it can't be opened again.
+    pub columns: Vec<(solidcore_record::Plane, solidcore_record::Region2)>,
+}
+
+/// An outline square to a hole's axis, in the plane of the two directions through `origin`.
+fn aside_record(
+    origin: solidcore::Point3,
+    ([x, y], region): &([Vec3; 2], solidcore::prism::profile::Region2),
+) -> (solidcore_record::Plane, solidcore_record::Region2) {
+    let r = |a: Vec3| solidcore_record::Vec3::new(a.x, a.y, a.z);
+    let plane = solidcore_record::Plane {
+        origin: r(origin),
+        x: r(*x),
+        y: r(*y),
+    };
+    (plane, solidcore_convert::record_region2(region))
 }
 
 /// `c` as the kernel's own, its face `face`: without the other face, which nothing read off the face
@@ -15342,15 +15373,7 @@ pub fn raised_ordered(
                 open_aside: raised
                     .open_aside
                     .iter()
-                    .map(|([x, y], region)| {
-                        let r = |a: Vec3| solidcore_record::Vec3::new(a.x, a.y, a.z);
-                        let plane = solidcore_record::Plane {
-                            origin: r(carried.origin),
-                            x: r(*x),
-                            y: r(*y),
-                        };
-                        (plane, solidcore_convert::record_region2(region))
-                    })
+                    .map(|hole| aside_record(carried.origin, hole))
                     .collect(),
                 aside_feet: raised
                     .aside_feet
@@ -15379,6 +15402,20 @@ pub fn raised_ordered(
                 ledge: raised.ledge,
                 wholly_past_ledge: raised.wholly_past_ledge,
                 straight_ledge_edge: raised.straight_ledge_edge,
+                bites: raised
+                    .bites
+                    .iter()
+                    .map(|bite| Bite {
+                        at: bite.at.to_array(),
+                        lid: bite.lid.as_ref().map(solidcore_convert::record_region2),
+                        lid_depth: bite.lid_depth,
+                        columns: bite
+                            .columns
+                            .iter()
+                            .map(|hole| aside_record(carried.origin, hole))
+                            .collect(),
+                    })
+                    .collect(),
             })
             .ok_or(Error::Exception))
     })?

@@ -2705,3 +2705,197 @@ fn a_through_hole_0_74_0_filled_with_two_rounds_says_so_when_opened() {
     let open = filled - PI * 0.25 * 4.0 - 2.0 * column_in_a_foot_round([1.5, 0.5], 4.0, 9.0);
     assert!((volume(&mut s) - open).abs() < 1e-3, "{} against {open}", volume(&mut s));
 }
+
+/// A hole drilled at an angle up through a floor and out through the face of a low wall beside it, its
+/// mouth on the floor covered by something 0.3 high.
+#[derive(Clone, Copy)]
+struct CoveredHole {
+    /// Where its axis starts, 1 under the floor: along the wall, and across from it.
+    at: [f64; 2],
+    /// How far the axis moves along the wall and towards it for each unit up.
+    lean: [f64; 2],
+    radius: f64,
+    /// Round the middle of its mouth: a block 5.28 by 4.32, or a boss of this radius.
+    boss: Option<f64>,
+}
+
+/// A hole that leaves the wall through its face and its top, near one end of the edge.
+const COVERED_HOLE: CoveredHole = CoveredHole { at: [16.85, -2.94], lean: [0.15, 0.2], radius: 1.2, boss: None };
+
+impl CoveredHole {
+    /// Its axis, not of unit length.
+    fn axis(&self) -> [f64; 3] {
+        [self.lean[0], self.lean[1], 1.0]
+    }
+
+    /// The hole through the whole part, and what covers it: from 1 under the floor to 0.3 over it.
+    fn steps(&self) -> [(&'static str, serde_json::Value); 2] {
+        let [x, y] = self.at;
+        let hole = json!({"base": [x, y, -1.0], "axis": self.axis(), "radius": self.radius, "height": 100, "operation": "cut", "targets": ["B"]});
+        let cover = match self.boss {
+            Some(r) => (
+                "solid.cylinder",
+                json!({"base": [x + 0.15, y + 0.2, -1.0], "axis": [0, 0, 1], "radius": r, "height": 1.3, "operation": "join", "targets": ["B"]}),
+            ),
+            None => (
+                "solid.box",
+                json!({"corner": [x - 2.49, -4.9, -1.0], "length": 5.28, "width": 4.32, "height": 1.3, "operation": "join", "targets": ["B"]}),
+            ),
+        };
+        [("solid.cylinder", hole), cover]
+    }
+
+    /// What a round of radius `r` at the foot of a wall `high` loses to the cover and to the hole.
+    fn taken(&self, r: f64, high: f64) -> f64 {
+        let cover = self.boss.map_or(5.28 * 4.32, |b| PI * b * b);
+        0.3 * cover + bore_in_a_low_wall_s_round(r, high, self, 0.3)
+    }
+}
+
+/// A block 100 long with a wall `high` up at its back, y = 0, and `steps` on it.
+fn low_wall_with(high: f64, steps: &[(&'static str, serde_json::Value)]) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner": [0, -60, -22], "length": 100, "width": 72, "height": 22, "operation": "new", "body_name": "B"}));
+    run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 100, "width": 12, "height": high, "operation": "join", "targets": ["B"]}));
+    for (id, params) in steps {
+        run(&mut s, id, params.clone());
+    }
+    s
+}
+
+/// The section of a round of radius `r` whose ball lies on the floor and passes the top edge of an upright
+/// wall `high` up, lower than `r`. The ball touches the floor `a` from the wall, `a² = r² - (r - high)²`,
+/// and stands `r - (r² - (a - y)²)^½` over it `y` from the wall: integrated from 0 to `a`,
+/// `r a - (a (r² - a²)^½ + r² asin(a / r)) / 2`.
+fn rolled_over_a_low_wall(r: f64, high: f64) -> f64 {
+    let a = (high * (2.0 * r - high)).sqrt();
+    r * a - 0.5 * (a * (r - high) + r * r * (a / r).det_asin())
+}
+
+/// How much of `hole` lies in that round, from `from` over the floor up. Cut into lines along its axis:
+/// each starts at `from`, inside the round, and ends at the wall or at the height of its top, whichever
+/// comes first. What of it lies in the ball's circle is no part of the round: between the two roots of
+/// `|p + s d - c|² = r²`. Summed over the hole's disc, in rings and turns.
+fn bore_in_a_low_wall_s_round(r: f64, high: f64, hole: &CoveredHole, from: f64) -> f64 {
+    let a = (high * (2.0 * r - high)).sqrt();
+    let [x, y, z] = hole.axis();
+    let long = (x * x + y * y + z * z).sqrt();
+    let d = [x / long, y / long, z / long];
+    // two directions square to the axis and to each other
+    let flat = (d[1] * d[1] + d[2] * d[2]).sqrt();
+    let u = [d[2] / flat, -d[1] / flat];
+    let w = [-d[0] * d[1] / flat, -d[0] * d[2] / flat];
+    let steps = 600_u32;
+    let mut sum = 0.0;
+    for i in 0..steps {
+        let q = hole.radius * (f64::from(i) + 0.5) / f64::from(steps);
+        for k in 0..steps {
+            let (sin, cos) = (2.0 * PI * (f64::from(k) + 0.5) / f64::from(steps)).det_sin_cos();
+            let low = -1.0 + q * (cos * u[1] + sin * w[1]);
+            let y = hole.at[1] + q * (cos * u[0] + sin * w[0]) + d[1] * (from - low) / d[2];
+            let wall = if d[1] > 0.0 { -y / d[1] } else { f64::INFINITY };
+            let end = wall.min((high - from) / d[2]);
+            let (py, pz) = (y + a, from - r);
+            let (two, one) = (d[1] * d[1] + d[2] * d[2], py * d[1] + pz * d[2]);
+            let root = one * one - two * (py * py + pz * pz - r * r);
+            let in_the_ball = if root > 0.0 {
+                let [enters, leaves] = [-root.sqrt(), root.sqrt()].map(|s| ((s - one) / two).clamp(0.0, end));
+                leaves - enters
+            } else {
+                0.0
+            };
+            sum += (end - in_the_ball) * q;
+        }
+    }
+    sum * hole.radius * 2.0 * PI / (f64::from(steps) * f64::from(steps))
+}
+
+/// What a fillet of `r` at the foot of `s`'s wall adds.
+#[track_caller]
+fn foot_round_adds(s: &mut Session, r: f64) -> f64 {
+    let before = volume(s);
+    run(s, "solid.fillet", json!({"edges": [[3, 0, 0]], "radius": r}));
+    volume(s) - before
+}
+
+/// A round larger than its wall is high rolls on over the wall's top edge, also where a slanted
+/// hole whose mouth on the floor is covered runs out through the wall's face and top. It is not
+/// cut off flat at the wall's top with a part of the hole filled, and not refused. The hole stays open along its own
+/// axis down to what covers it, and that is not drilled.
+///
+/// By hand, for the first part: the section of the round, 28.452952 mm², over the wall's 100 is
+/// 2845.295175 mm³. The block takes 5.28 · 4.32 · 0.3 = 6.842880 of it and the hole over the block 25.531131.
+#[test]
+fn a_round_rolls_over_a_low_wall_a_covered_slanted_hole_runs_out_of() {
+    let block = COVERED_HOLE;
+    let middle = CoveredHole { at: [48.5, -2.94], ..block };
+    let steep = CoveredHole { at: [30.0, -3.8], lean: [0.0, 0.45], radius: 1.0, boss: None };
+    let first = 100.0 * rolled_over_a_low_wall(12.5, 9.0) - block.taken(12.5, 9.0);
+    assert!((first - 2812.921_164).abs() < 1e-5, "{first}");
+    for (what, r, holes) in [
+        ("a block", 12.5, vec![block]),
+        ("a boss", 12.5, vec![CoveredHole { boss: Some(1.6), ..block }]),
+        ("a round only just too large", 9.5, vec![block]),
+        ("at the edge's middle", 12.5, vec![middle]),
+        ("leaning straight at the wall", 12.5, vec![steep]),
+        ("leaning the other way along it", 11.0, vec![CoveredHole { lean: [-0.15, 0.2], ..middle }]),
+        ("two of them", 12.5, vec![block, CoveredHole { at: [70.0, -2.94], ..block }]),
+    ] {
+        let steps: Vec<_> = holes.iter().flat_map(CoveredHole::steps).collect();
+        let added = foot_round_adds(&mut low_wall_with(9.0, &steps), r);
+        let want = 100.0 * rolled_over_a_low_wall(r, 9.0) - holes.iter().map(|h| h.taken(r, 9.0)).sum::<f64>();
+        assert!((added - want).abs() < 1e-3, "{what}: {added} against {want}");
+    }
+}
+
+/// The first part of the test above with an open hole of radius 1 straight down through the floor too, 6
+/// from the wall: each hole is open along its own axis.
+#[test]
+fn a_covered_slanted_hole_and_an_open_one_both_stay_open_under_a_low_wall_s_round() {
+    let upright = CoveredHole { at: [60.0, -6.0], lean: [0.0, 0.0], radius: 1.0, boss: None };
+    let [slanted, cover] = COVERED_HOLE.steps();
+    let mut s = low_wall_with(9.0, &[slanted, cover, upright.steps()[0].clone()]);
+    let added = foot_round_adds(&mut s, 12.5);
+    let want = 100.0 * rolled_over_a_low_wall(12.5, 9.0) - COVERED_HOLE.taken(12.5, 9.0) - bore_in_a_low_wall_s_round(12.5, 9.0, &upright, 0.0);
+    assert!((added - want).abs() < 1e-3, "{added} against {want}");
+}
+
+/// A hole that widens on its way up, as the first one above but a cone, can't be cut out of the round along
+/// its axis. The round is refused, names the hole and leaves the part as it is; it is not cut off flat at the
+/// wall's top.
+#[test]
+fn a_round_over_a_low_wall_a_covered_cone_runs_out_of_names_the_hole() {
+    for x in [16.85, 48.5] {
+        let hole = CoveredHole { at: [x, -2.94], ..COVERED_HOLE };
+        let [_, cover] = hole.steps();
+        let cone = json!({"base": [x, -2.94, -1.0], "axis": hole.axis(), "radius": 1.2, "top_radius": 2.0, "height": 14, "operation": "cut", "targets": ["B"]});
+        let mut s = low_wall_with(9.0, &[("solid.cone", cone), cover]);
+        let before = volume(&mut s);
+        let refused = s.execute("solid.fillet", &json!({"edges": [[3, 0, 0]], "radius": 12.5})).unwrap_err().to_string();
+        assert!(refused.contains("would remove the hole inside its band"), "{x}: {refused}");
+        assert!((volume(&mut s) - before).abs() < 1e-9, "{x}: the part is as it was");
+    }
+}
+
+/// A wall 14 high holds a round of 12.5 whole, also where a level hole of radius 3 through its top bites down
+/// to 11: the round is built with the wall carried on, as before, and is open over the bite.
+///
+/// By hand: the round stands `r - (r² - (r - z)²)^½` off the wall at `z` up it. Its section is
+/// `r² (1 - π / 4)`, and the bite takes that depth over its chord, `2 (9 - (14 - z)²)^½`, from 11 up to 12.5.
+#[test]
+fn a_round_beside_a_bite_in_a_wall_high_enough_for_it_stays_as_it_was() {
+    let r = 12.5_f64;
+    let bite = json!({"base": [50, -2, 14], "axis": [0, 1, 0], "radius": 3, "height": 30, "operation": "cut", "targets": ["B"]});
+    let added = foot_round_adds(&mut low_wall_with(14.0, &[("solid.cylinder", bite)]), r);
+    let strips = 20_000_u32;
+    let step = 1.5 / f64::from(strips);
+    let over: f64 = (0..strips)
+        .map(|i| {
+            let z = 11.0 + (f64::from(i) + 0.5) * step;
+            let chord = 2.0 * (9.0 - (14.0 - z) * (14.0 - z)).sqrt();
+            (r - (r * r - (r - z) * (r - z)).sqrt()) * chord * step
+        })
+        .sum();
+    let want = 100.0 * r * r * (1.0 - PI / 4.0) - over;
+    assert!((added - want).abs() < 1e-4, "{added} against {want}");
+}
