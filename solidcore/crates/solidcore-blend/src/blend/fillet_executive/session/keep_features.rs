@@ -512,13 +512,17 @@ fn boss_taper(
         let t = edge::interval(b, e)?.mid();
         let (_, outward) = chamfer_side::outward(k, b, eu, t)?;
         let signed = if outward.dot(up) < 0.0 { -angle } else { angle };
-        // every wall against the one draft returned, so that differences do not add up
-        let draft = *common.get_or_insert(signed);
-        if !signed.is_finite() || (draft - signed).abs() > slack {
+        if !shares_draft(&mut common, signed, slack) {
             return Ok(None);
         }
     }
     Ok(common)
+}
+
+/// Whether a wall drafted by `signed` has the one draft `common` of the walls before it, which the
+/// first wall sets. Every wall is held against that one, so that differences do not add up.
+fn shares_draft(common: &mut Option<f64>, signed: f64, slack: f64) -> bool {
+    signed.is_finite() && (*common.get_or_insert(signed) - signed).abs() <= slack
 }
 
 /// How far `sheet` reaches from `at` along the unit `onward`, measured on a copy of it in a frame
@@ -1769,7 +1773,9 @@ fn sweep_tapered_walls(
     angle: f64,
 ) -> Result<Vec<FaceId>> {
     use crate::curve::composite_curve::OffsetCornerType;
-    use crate::sweep::api_brep::{create_taper_extrude_matching, EdgeMatching, TaperExtrude};
+    use crate::sweep::api_brep::{
+        create_taper_extrude_matching, EdgeMatching, TaperCornerRefusal, TaperExtrude,
+    };
 
     let refs: Vec<_> = profile.iter().map(Some).collect();
     let mut walls = match create_taper_extrude_matching(
@@ -1783,7 +1789,14 @@ fn sweep_tapered_walls(
         EdgeMatching::Exact,
     )? {
         TaperExtrude::Solid(walls) => walls,
-        TaperExtrude::Refused(_) => return Err(not_built(KeepStop::TaperNotContinued)),
+        TaperExtrude::Refused(refusal) => {
+            return Err(not_built(match refusal.reason {
+                TaperCornerRefusal::WallCloses => KeepStop::TaperWallCloses,
+                TaperCornerRefusal::Apart | TaperCornerRefusal::NotExact => {
+                    KeepStop::TaperNotContinued
+                }
+            }))
+        }
     };
     let faces = crate::topology::brep::p1::faces(&walls, None)?;
     let editing = sheet.editing_enabled();
@@ -3168,6 +3181,19 @@ mod lean_tests {
                 .unwrap();
             assert!((draft - degrees.to_radians()).abs() < 1e-12);
         }
+    }
+
+    /// Four walls, each within the slack of the one before it and the last one 2.7 times the slack
+    /// off the first, have no one draft.
+    #[test]
+    fn drafts_that_drift_from_wall_to_wall_are_not_one_draft() {
+        let slack = 1e-6;
+        let mut common = None;
+        let shared = [0.1, 0.100_000_9, 0.100_001_8, 0.100_002_7]
+            .map(|draft| shares_draft(&mut common, draft, slack));
+        assert_eq!(shared, [true, true, false, false]);
+        assert_eq!(common, Some(0.1));
+        assert!(!shares_draft(&mut None, f64::NAN, slack));
     }
 
     #[test]

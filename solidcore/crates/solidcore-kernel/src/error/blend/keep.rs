@@ -28,9 +28,12 @@ pub enum KeepStop {
     /// A round's band reaches an opening of a sheet, whose rim bounds no material: it has no
     /// wall to carry to the round (#37539; [`ErrorKind::Unsupported`]; noted `NotExact`).
     SheetOpeningInBand,
-    /// The taper of a kept boss's walls is not built down to the round
+    /// The walls of a kept tapered boss have no exact continuation down to the round
     /// ([`ErrorKind::Unsupported`]).
     TaperNotContinued,
+    /// A wall of a kept tapered boss, continued down, closes before it reaches the round
+    /// ([`ErrorKind::Unsupported`]).
+    TaperWallCloses,
     /// A kept boss's wall continued down meets no round ([`ErrorKind::NotFound`]; noted
     /// `BadMerge`).
     WallMeetsNoRound,
@@ -57,6 +60,7 @@ impl KeepStop {
             Self::RoundNotSewn => ErrorKind::Failed,
             Self::SheetOpeningInBand => ErrorKind::Unsupported,
             Self::TaperNotContinued => ErrorKind::Unsupported,
+            Self::TaperWallCloses => ErrorKind::Unsupported,
             Self::WallMeetsNoRound => ErrorKind::NotFound,
             Self::WallsNotAllCopied => ErrorKind::Failed,
             Self::WallsNotUpright => ErrorKind::Unsupported,
@@ -77,7 +81,10 @@ impl KeepStop {
                 "a round's band reaches a hole of a sheet, which has no wall to carry to the round"
             }
             Self::TaperNotContinued => {
-                "the taper of a kept boss's walls is not continued down to the round"
+                "the walls of a kept tapered boss have no exact continuation down to the round"
+            }
+            Self::TaperWallCloses => {
+                "a wall of a kept tapered boss closes before it reaches the round"
             }
             Self::WallMeetsNoRound => "a kept boss's wall continued down meets no round",
             Self::WallsNotAllCopied => "not every face of a kept boss's walls continued is copied",
