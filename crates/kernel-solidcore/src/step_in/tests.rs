@@ -13324,6 +13324,28 @@ fn a_coil_spring_wire_bounded_by_two_closed_edges_and_no_seam_imports_closed() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+#[test]
+fn zz_sweep_two_bound_coils() {
+    for part in 0..1 {
+        let _ = part;
+        let (mut good, mut bad) = (0, Vec::new());
+        for (pitch, z_cut) in [(3.0, 4.98), (1.125, 1.62), (2.0, 3.1)] {
+            for spans in [14_usize, 16, 19, 22, 26] {
+                for k in 0..6_i32 {
+                    let scale = 0.995 + 0.002 * f64::from(k);
+                    let expected = coil_wire_volume_below(pitch, z_cut) * scale * scale;
+                    let volume = step_import(&two_bound_coil_wire_file(pitch, spans, scale, z_cut)).ok().and_then(|i| {
+                        let b = i.bodies.first()?;
+                        (i.bodies.len() == 1 && b.closed && b.refused.is_none()).then(|| measure(&b.body).ok().map(|m| m.volume))?
+                    });
+                    if volume.is_some_and(|v| rel(v, expected) < 0.01) { good += 1 } else { bad.push((pitch, spans, scale, volume, expected)) }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "SWEEP good {good} bad {bad:?}");
+    }
+}
+
 /// #20534: a bore that touches a flat face along a line, so four faces meet there. The bore's
 /// loop at the line is written either as one edge out and back (a slit) or as two coincident
 /// edges, each shared with the floor on its side. Both pairings are the same closed solid; the
