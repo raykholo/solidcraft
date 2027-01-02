@@ -22144,6 +22144,262 @@ fn bored_ball_rim_chamfer(on_ball: f64, down_bore: f64) -> (f64, f64) {
     (volume, area)
 }
 
+/// The issue's pin: r 2 from -6 to 5, intersected with the union of the r 3 cylinder
+/// from -7 to 2 and the r 3 sphere centred at 2. Built along z before its placement.
+fn ball_ended_pin_for_chamfer() -> solidcore_ops::Result<Body> {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::{make_sphere, BooleanOp};
+
+    let pin = make_cylinder([0.0, 0.0, -6.0], 2.0, 11.0)?;
+    let cap = make_cylinder([0.0, 0.0, -7.0], 3.0, 9.0)?;
+    let ball = make_sphere([0.0, 0.0, 2.0], 3.0)?;
+    let cap = boolean(cap, ball, BooleanOp::Union)?.ok_or(Error::NoEffect)?;
+    boolean(pin, cap, BooleanOp::Intersect)?.ok_or(Error::NoEffect)
+}
+
+/// Name the shoulder by its two supports at the supplied point. A periodic seam can
+/// meet the shoulder there, so a point alone need not pick a unique topological edge.
+/// Keep the original point and distance bound; neither a seam nor a different rim may
+/// stand for the cylinder/sphere intersection. Include both pieces if a seam splits it.
+fn ball_ended_pin_shoulder_at(body: &Body, point: [f64; 3]) -> Vec<usize> {
+    let (k, brep) = kernel_copy(body);
+    let point = Vec3::new(point[0], point[1], point[2]);
+    let mut shoulder = Vec::new();
+    for (index, &id) in brep.edge_list().iter().enumerate() {
+        let faces = edge::faces(&brep, id, None).unwrap();
+        let (mut cylinder, mut sphere) = (false, false);
+        for face in faces {
+            match brep.face(face).unwrap().surface.as_ref().unwrap().kind() {
+                SurfaceKind::Cone(c) if c.is_cylinder_class() => cylinder = true,
+                SurfaceKind::Sphere(_) => sphere = true,
+                _ => {}
+            }
+        }
+        if cylinder && sphere {
+            let closest = edge_closest_point(&k, &brep, id, point).unwrap();
+            if closest.closest.distance <= 1e-6 {
+                shoulder.push(index);
+            }
+        }
+    }
+    assert!(
+        !shoulder.is_empty(),
+        "no cylinder/sphere shoulder at {point:?}"
+    );
+    shoulder
+}
+
+/// In axial coordinates relative to the ball's centre, E = `(a, 2)`, a = sqrt(5).
+/// The ball-side chord d turns the foot by phi = 2 asin(d/6), to
+/// F = `(a cos(phi) + 2 sin(phi), 2 cos(phi) - a sin(phi))`.
+/// From F the chamfer reaches the cylinder along `(-sin(theta+angle), cos(theta+angle))`,
+/// theta = atan2(F.r, F.x), so its axial length L is `(2-F.r) tan(theta+angle)`.
+/// With h = F.x-a and delta = 2-F.r, integrating the cylinder and sphere minus the cone
+/// frustum gives `removed/pi = 4 (2+a-x_c) + [9z-z^3/3]_a^F.x
+/// - L (4+2F.r+F.r^2)/3`, where `x_c = 2+F.x-L`.
+/// Substitution gives pi `[L (2 delta - delta^2/3) - a h^2 - h^3/3]`.
+/// The whole pin has volume `pi (4(8+a) + [9z-z^3/3]_a^3) = pi (50-10a/3)`.
+/// This is 0.0259, 0.0298 and 0.0451 mm^3 at 5 degrees for d = 0.27, 0.3 and 0.5,
+/// and 0.822 mm^3 for d = 1 at 15 degrees. The pin-side neighbour solves the line's
+/// intersection with the sphere instead, with the positive quadratic root rationalized.
+fn ball_ended_pin_chamfer_removes(distance: f64, angle: f64, on_ball: bool) -> f64 {
+    let a = 5.0_f64.sqrt();
+    let (h, delta, length) = if on_ball {
+        let phi = 2.0 * det::asin(distance / 6.0);
+        let (sin, cos) = det::sin_cos(phi);
+        let (x, r) = (a * cos + 2.0 * sin, 2.0 * cos - a * sin);
+        let length = (2.0 - r) * det::tan(det::atan2(r, x) + angle);
+        (x - a, 2.0 - r, length)
+    } else {
+        let t = det::tan(angle);
+        let k = a - distance - 2.0 * t;
+        let q = distance * (2.0 * a - distance);
+        let length = q / ((k * k + (1.0 + t * t) * q).sqrt() + k);
+        (length - distance, t * length, length)
+    };
+    PI * (length * (2.0 * delta - delta * delta / 3.0) - a * h * h - h * h * h / 3.0)
+}
+
+/// A shallow chamfer remains a finite cone when its equivalent setbacks at the original
+/// tangent crossing put one behind the edge: on the ball from 0.272 at 5 degrees, along the
+/// pin from sqrt(5), where its foot there is level with the ball's centre. The actual feet still lie on the
+/// supports: the cylinder foot is behind E exactly while d < 6 sin(angle).
+/// Both axial directions, the larger pin-side 2.5 mm, and the already-correct 0.27 mm and pin-side neighbours keep the
+/// independently integrated volume, rather than merely producing a valid, smaller solid.
+#[test]
+fn a_ball_ended_pins_shallow_chamfer_keeps_its_distance_and_angle() {
+    all_fixes();
+    let a = 5.0_f64.sqrt();
+    let whole = PI * (50.0 - 10.0 * a / 3.0);
+    for sign in [-1.0, 1.0] {
+        for (distance, degrees, on_ball) in [
+            (0.27, 5.0_f64, true),
+            (0.3, 5.0, true),
+            (0.5, 5.0, true),
+            (1.0, 15.0, true),
+            (0.25, 5.0, false),
+            (1.0, 5.0, false),
+            (0.85, 15.0, false),
+            (1.6, 15.0, false),
+            (2.5, 5.0, false),
+        ] {
+            let case =
+                format!("axis {sign}, distance {distance}, angle {degrees}, on ball {on_ball}");
+            let body = ball_ended_pin_for_chamfer().unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            body.transform(&[
+                [0.0, 0.0, -sign, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [sign, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            let before = body
+                .volume(1e-12)
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            assert!(
+                (before - whole).abs() < 1e-6,
+                "{case}: pin volume {before}, expected {whole}"
+            );
+            let edge = ball_ended_pin_shoulder_at(&body, [sign * (2.0 + a), 0.0, 2.0]);
+            let facing = if on_ball { sign } else { -sign };
+            let angle = degrees.to_radians();
+            chamfer_sides_facing(
+                &body,
+                &edge,
+                distance,
+                ChamferSecond::Angle(angle),
+                [facing, 0.0, 0.0],
+            )
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            let want = ball_ended_pin_chamfer_removes(distance, angle, on_ball);
+            let got = whole
+                - body
+                    .volume(1e-12)
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            assert!(
+                (got - want).abs() < 1e-6,
+                "{case}: removed {got}, expected {want}"
+            );
+            let report = body
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            assert!(report.is_valid(), "{case}: {report}");
+            assert!(
+                body.is_manifold_solid()
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}")),
+                "{case}"
+            );
+        }
+    }
+}
+
+/// Reflection and a turn about an oblique axis preserve the cylinder, spherical cap and
+/// cone-frustum integrals in [`ball_ended_pin_chamfer_removes`]. Keep the original
+/// shoulder point under each map, even if a periodic seam also passes through it.
+/// Each placement includes the working 0.27 mm neighbour and the 0.5 mm case that
+/// needs the feet's reference; without that reference each placement refuses the latter
+/// instead of removing the requested 0.0451 mm^3.
+#[test]
+fn a_ball_ended_pins_shallow_chamfer_keeps_its_volume_when_mirrored_or_turned() {
+    use solidcore_ops::affine::{apply_point, reflection, rotation};
+
+    all_fixes();
+    let whole = PI * (50.0 - 10.0 * 5.0_f64.sqrt() / 3.0);
+    let placements = [
+        reflection([0.0; 3], [0.0, 0.0, 1.0]).unwrap(),
+        rotation([0.0; 3], [0.36, 0.48, 0.8], 0.7).unwrap(),
+    ];
+    for map in placements {
+        for distance in [0.27, 0.5] {
+            let body = ball_ended_pin_for_chamfer().unwrap();
+            body.transform(&map).unwrap();
+            let pick = apply_point(&map, [2.0, 0.0, 2.0 + 5.0_f64.sqrt()]);
+            let edges = ball_ended_pin_shoulder_at(&body, pick);
+            let angle = 5.0_f64.to_radians();
+            chamfer_sides_facing(
+                &body,
+                &edges,
+                distance,
+                ChamferSecond::Angle(angle),
+                apply_point(&map, [0.0, 0.0, 1.0]),
+            )
+            .unwrap_or_else(|e| panic!("distance {distance}, map {map:?}: {e:?}"));
+            let want = whole - ball_ended_pin_chamfer_removes(distance, angle, true);
+            let got = body.volume(1e-12).unwrap();
+            assert!(
+                (got - want).abs() < 1e-6,
+                "distance {distance}: {got}, expected {want}"
+            );
+            assert!(body.check(CheckLevel::All).unwrap().is_valid());
+            assert!(body.is_manifold_solid().unwrap());
+        }
+    }
+}
+
+/// At d = 6 sin(angle) the ball-side chamfer's cylinder contact returns to the shoulder.
+/// Beyond that it lies in front of the cylinder, so no such chamfer fits. The refusal names
+/// a distance below that exact bound by the existing fit margin, which must build the
+/// independently integrated shape. The old 0.261901 mm estimate missed valid larger sizes.
+#[test]
+fn a_ball_ended_pins_shallow_chamfer_names_a_distance_near_its_geometric_limit() {
+    all_fixes();
+    let a = 5.0_f64.sqrt();
+    for (distance, degrees) in [(0.55, 5.0_f64), (1.6, 15.0)] {
+        let case = format!("distance {distance}, angle {degrees}");
+        let body = ball_ended_pin_for_chamfer().unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let edges = ball_ended_pin_shoulder_at(&body, [2.0, 0.0, 2.0 + a]);
+        let before = body
+            .volume(1e-12)
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let angle = degrees.to_radians();
+        let refused = chamfer_sides_facing(
+            &body,
+            &edges,
+            distance,
+            ChamferSecond::Angle(angle),
+            [0.0, 0.0, 1.0],
+        );
+        let Err(Error::TooLarge {
+            size,
+            kind: FitKind::Distance,
+            ..
+        }) = refused
+        else {
+            panic!("{case}: expected a distance refusal, got {refused:?}");
+        };
+        let limit = 6.0 * det::sin(angle);
+        assert!(
+            size > 0.95 * limit && size < limit,
+            "{case}: named {size}, limit {limit}"
+        );
+        let after = body
+            .volume(1e-12)
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        assert_eq!(before, after, "{case}: refusal changed the body");
+        chamfer_sides_facing(
+            &body,
+            &edges,
+            size,
+            ChamferSecond::Angle(angle),
+            [0.0, 0.0, 1.0],
+        )
+        .unwrap_or_else(|e| panic!("{case}: named distance {size}: {e:?}"));
+        let removed = before
+            - body
+                .volume(1e-12)
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let want = ball_ended_pin_chamfer_removes(size, angle, true);
+        assert!(
+            (removed - want).abs() < 1e-6,
+            "{case}: named {size} removed {removed}, expected {want}"
+        );
+        let report = body
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        assert!(report.is_valid(), "{case}: {report}");
+    }
+}
+
 /// A bored ball's rim chamfered by two distances is the size asked on both faces, also where
 /// the point standing off both feet lies past one face: 1 on the ball and 2 down the bore puts
 /// it 0.188 inside the bore (its offset from the bore negative), 2 and 1 puts it 0.219 outside

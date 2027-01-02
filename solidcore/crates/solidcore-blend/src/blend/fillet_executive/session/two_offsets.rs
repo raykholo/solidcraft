@@ -157,11 +157,13 @@ fn refused_size(id: EdgeId, size: ChamferSize, wedge: f64) -> SolidError {
 /// where its faces bend in an exact section ([`exact_section`]) on their curves, or beside a cone
 /// on its section at the edge's middle ([`beside_a_cone`]), with those offsets in the order first
 /// size, second ([`crate::blend::chamfer_section`]); and, where it is solved at every station,
-/// the chamfer that holds its size there.
+/// the chamfer that holds its size there. `at_feet`: the offsets on the curves are held at the
+/// crossing of the faces' tangents at the feet ([`chamfer_section::offsets_at_feet`]).
 #[derive(Clone, Copy)]
 struct Prepared {
     straight: ChamferDefinition,
     curved: Option<(ChamferDefinition, [f64; 2])>,
+    at_feet: bool,
     section_feet: Option<[[f64; 2]; 2]>,
     asked_feet: Option<AskedFeet>,
     held: Option<ChamferDefinition>,
@@ -998,10 +1000,18 @@ fn one_exact_section(
         } else {
             bends
         };
-        members.push(match chamfer_section::offsets(wedge, bends, size)? {
-            chamfer_section::Section::Fits(r) => Some(r),
-            chamfer_section::Section::NoChamfer(_) => None,
-        });
+        members.push(
+            match (chamfer_section::offsets(wedge, bends, size)?, size) {
+                (chamfer_section::Section::Fits(r), _) => Some(r),
+                (
+                    chamfer_section::Section::NoChamfer(_),
+                    ChamferSize::DistanceAngle { distance, angle },
+                ) => {
+                    chamfer_section::offsets_at_feet(wedge, bends, distance, angle).map(|(r, _)| r)
+                }
+                (chamfer_section::Section::NoChamfer(_), _) => None,
+            },
+        );
     }
     Ok(chain_takes_curved(members, 0.5 * b.tolerance()))
 }
@@ -1939,17 +1949,18 @@ impl FilletSession<'_> {
     }
 
     /// No section at the requested angle. The fit is a scale of the first
-    /// distance alone, with the usual margin below the open limit.
+    /// distance alone, with the usual margin below the open limit. `at_feet` as
+    /// [`chamfer_section::angle_limit`] takes it.
     fn refuse_angle<T>(
         &mut self,
         edge: EdgeId,
         uses: [EdgeuseId; 2],
-        wedge: f64,
-        bends: [f64; 2],
+        (wedge, bends): (f64, [f64; 2]),
         (distance, angle): (f64, f64),
         reason: chamfer_section::SectionFailure,
+        at_feet: bool,
     ) -> Result<T> {
-        let (limit, on) = chamfer_section::angle_limit(wedge, bends, distance, angle)?;
+        let (limit, on) = chamfer_section::angle_limit(wedge, bends, distance, angle, at_feet)?;
         let target = &*self.objects.target;
         let face = match on {
             Some(i) => eu1::face(target, value(OP_ALONG, &uses, i)?)?,
@@ -3098,6 +3109,7 @@ impl FilletSession<'_> {
             };
             let mut section_feet = None;
             let mut asked_feet = None;
+            let mut at_feet = false;
             let curved = {
                 let own = wedges.get(index).copied().unwrap_or(f64::NAN);
                 let target: &mut crate::Brep = &mut *self.objects.target;
@@ -3141,7 +3153,27 @@ impl FilletSession<'_> {
                         } else {
                             bends
                         };
-                        match chamfer_section::offsets(wedge, bends, size)? {
+                        // An angle the edge's straight section does not hold, held at the
+                        // crossing of its feet's tangents: decided before anything is built, and
+                        // for one pair of offsets only.
+                        let mut section = chamfer_section::offsets(wedge, bends, size)?;
+                        let mut reference = wedge;
+                        if let (
+                            chamfer_section::Section::NoChamfer(_),
+                            ChamferSize::DistanceAngle { distance, angle },
+                            false,
+                            false,
+                        ) = (section, size, conic, stationwise)
+                        {
+                            if let Some((r, w)) =
+                                chamfer_section::offsets_at_feet(wedge, bends, distance, angle)
+                            {
+                                section = chamfer_section::Section::Fits(r);
+                                reference = w;
+                                at_feet = true;
+                            }
+                        }
+                        match section {
                             chamfer_section::Section::Fits(along_first) => {
                                 section_feet =
                                     chamfer_section::contact_coordinates(wedge, bends, size);
@@ -3156,7 +3188,7 @@ impl FilletSession<'_> {
                                 } else {
                                     along_first
                                 };
-                                let c = ChamferDefinition::of_offsets(r, wedge).map_err(|_| {
+                                let c = ChamferDefinition::of_offsets(r, reference).map_err(|_| {
                                     defect(
                                         OP_ALONG,
                                         "the section's offsets were checked to give positive setbacks at this wedge",
@@ -3180,10 +3212,10 @@ impl FilletSession<'_> {
                                     return self.refuse_angle(
                                         id,
                                         uses,
-                                        wedge,
-                                        bends,
+                                        (wedge, bends),
                                         (distance, angle),
                                         reason,
+                                        !stationwise,
                                     );
                                 }
                                 // For distances keep the straight section unless its foot
@@ -3222,6 +3254,7 @@ impl FilletSession<'_> {
             built.push(Some(Prepared {
                 straight: chamfer,
                 curved,
+                at_feet,
                 section_feet,
                 asked_feet,
                 held: match size {
@@ -3271,6 +3304,7 @@ impl FilletSession<'_> {
             let Some(Prepared {
                 straight,
                 curved,
+                at_feet,
                 section_feet,
                 asked_feet,
                 held,
@@ -3330,6 +3364,16 @@ impl FilletSession<'_> {
             );
             let (chamfer, on_curve) = match curved {
                 Some((c, _)) if whole_chain && held.is_none() => (c, true),
+                // the straight section would move the feet of an angle that is not its own
+                _ if at_feet => {
+                    return Err(self.refuse_section(
+                        id,
+                        None,
+                        chamfer_section::SectionFailure::Offsets(
+                            "the edges that run on from this one do not take the chamfer's offsets",
+                        ),
+                    ));
+                }
                 _ => (straight, false),
             };
             on_curves.push(on_curve);
