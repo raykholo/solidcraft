@@ -1563,10 +1563,13 @@ What stands on a face within the band of such a blend (a pin on the low step's t
 material under it, so that it does not come loose: its sides run on to the blend's face
 (`blend.rs` `leaving_what_stands`, in solidcore-ops). A pin whose flat and round sides all run one
 way that leans is carried on along that way (`blend::run_out::leaning_columns`), as far as the first
-place it comes out of what the blend takes. One that this leaves loose, or whose sides do not run
+place it comes out of what the blend takes. Where the pin's own starting cap crosses the face, its
+footprint there is clipped: the section is then read off its other cap, and the corner the starting
+cap left out above the face is filled. One that this leaves loose, or whose sides do not run
 one way (a tapered pin), stands on a column square to the face instead. Tests: `blend_room.rs`
 `what_stands_on_a_low_step_within_a_wide_blend_stays_joined`,
-`what_leans_on_a_low_step_within_a_wide_blend_goes_on_along_its_lean`.
+`what_leans_on_a_low_step_within_a_wide_blend_goes_on_along_its_lean`,
+`a_leaning_pins_exposed_starting_cap_does_not_clip_its_continuation`.
 
 A convex round along a straight edge between planes can end on a plane that no single face covers:
 under a slab that stands on part of a block's top, the slab's underside covers one part of the end

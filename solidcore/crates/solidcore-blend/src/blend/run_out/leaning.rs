@@ -7,7 +7,9 @@
 //! own with a kink at the foot, which is not the pin and is of another volume. Where every side
 //! of what stands there runs one way (flat sides and round ones of one direction: a pin, a rib, a
 //! slot's outline, extruded), [`leaning_columns`] gives what carries it on exactly: its section
-//! square to that way.
+//! square to that way. Where its starting cap crosses the support plane, that footprint is
+//! clipped: the complete other cap supplies the section and the starting cap bounds the gap
+//! to fill above the support.
 
 use super::{faces_in_plane, BandFace};
 use crate::blend::fill_past_rim::exact_implicit_of;
@@ -37,6 +39,9 @@ pub struct LeaningColumn {
     /// Along the frame's normal, from past the depth asked for on one side of the footprint to
     /// past it on the other.
     pub levels: [f64; 2],
+    /// Where a starting cap cuts the footprint, the column levels on its support side. Their
+    /// part above the support plane fills the corner of the foot that cap left out.
+    pub fill: Option<[f64; 2]>,
 }
 
 impl LeaningColumn {
@@ -114,6 +119,34 @@ enum Side {
     Round(Point3, Vec3, f64),
 }
 
+/// The exact plane or cylinder of a side.
+fn side(k: &Kernel, b: &Brep, f: FaceId) -> Result<Option<Side>> {
+    Ok(match exact_implicit_of(k, b, f)? {
+        Some(Implicit::Plane { normal, .. }) => Some(Side::Flat(normal)),
+        Some(Implicit::Cone {
+            origin,
+            axis,
+            radius,
+            tan_angle: 0.0,
+        }) => Some(Side::Round(origin, axis, radius)),
+        _ => None,
+    })
+}
+
+/// The distinct faces across the edges of `f`.
+fn neighbours(k: &Kernel, b: &Brep, f: FaceId) -> Result<Vec<FaceId>> {
+    let mut out = Vec::new();
+    for e in face_edges(b, f)? {
+        k.check_cancelled("run_out::leaning")?;
+        for g in edge::faces(b, e, None)? {
+            if g != f && !out.contains(&g) {
+                out.push(g);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The sides of the face `f` of the `there` in one plane; `None` where one is neither flat nor a
 /// cylinder.
 fn sides(k: &Kernel, b: &Brep, f: FaceId, there: &[FaceId]) -> Result<Option<Vec<Side>>> {
@@ -123,19 +156,107 @@ fn sides(k: &Kernel, b: &Brep, f: FaceId, there: &[FaceId]) -> Result<Option<Vec
             if there.contains(&wall) {
                 continue;
             }
-            out.push(match exact_implicit_of(k, b, wall)? {
-                Some(Implicit::Plane { normal, .. }) => Side::Flat(normal),
-                Some(Implicit::Cone {
-                    origin,
-                    axis,
-                    radius,
-                    tan_angle: 0.0,
-                }) => Side::Round(origin, axis, radius),
-                _ => return Ok(None),
-            });
+            let Some(s) = side(k, b, wall)? else {
+                return Ok(None);
+            };
+            out.push(s);
         }
     }
     Ok(Some(out))
+}
+
+/// A prism whose starting cap cuts its footprint: the complete section is its other cap's,
+/// not the clipped outline on the support plane.
+struct CappedProfile {
+    sides: Vec<Side>,
+    direction: Vec3,
+    frame: Frame,
+    region: Region2,
+    start: Point3,
+}
+
+/// Classify a transverse cap among the footprint's neighbours. All remaining neighbours must
+/// share its normal as their ruling, and bound a complete other cap. Requiring that cap's
+/// neighbours to be exactly those walls excludes a taper, a shoulder and a layer's cut face.
+fn capped_profile(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    there: &[FaceId],
+    up: Vec3,
+    depth: f64,
+    within: f64,
+) -> Result<Option<CappedProfile>> {
+    let adjacent: Vec<FaceId> = neighbours(k, b, f)?
+        .into_iter()
+        .filter(|g| !there.contains(g))
+        .collect();
+    for &cap in &adjacent {
+        k.check_cancelled("run_out::leaning")?;
+        let Some(Implicit::Plane {
+            origin: start,
+            normal,
+        }) = exact_implicit_of(k, b, cap)?
+        else {
+            continue;
+        };
+        let walls: Vec<FaceId> = adjacent.iter().copied().filter(|&g| g != cap).collect();
+        let mut supports = Vec::new();
+        for &g in &walls {
+            k.check_cancelled("run_out::leaning")?;
+            if let Some(s) = side(k, b, g)? {
+                supports.push(s);
+            }
+        }
+        if supports.len() != walls.len() {
+            continue;
+        }
+        let Some(d) = way(&supports, up, depth, within) else {
+            continue;
+        };
+        if !leans_within(normal.cross(d).length(), depth, within) {
+            continue;
+        }
+        let Some((_, x)) = up.cross(d).length_and_unit() else {
+            continue;
+        };
+        let y = d.cross(x);
+        for &other in b.face_list() {
+            k.check_cancelled("run_out::leaning")?;
+            if adjacent.contains(&other) || there.contains(&other) {
+                continue;
+            }
+            let Some(Implicit::Plane { origin, normal }) = exact_implicit_of(k, b, other)? else {
+                continue;
+            };
+            if !leans_within(normal.cross(d).length(), depth, within) {
+                continue;
+            }
+            let rim = neighbours(k, b, other)?;
+            if rim.is_empty()
+                || rim.iter().any(|g| !walls.contains(g))
+                || walls.iter().any(|g| !rim.contains(g))
+            {
+                continue;
+            }
+            let frame = Frame {
+                origin: [origin.x, origin.y, origin.z],
+                x_axis: [x.x, x.y, x.z],
+                y_axis: [y.x, y.y, y.z],
+            };
+            let regions = planar_face_regions(k, b, &frame, within, |g, _| Ok(g == other))?;
+            if let [region] = regions.regions.as_slice() {
+                return Ok(Some(CappedProfile {
+                    sides: supports,
+                    direction: d,
+                    frame,
+                    region: region.clone(),
+                    start,
+                }));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The one way all `sides` run, on the side of `up`; `None` where two differ by more than
@@ -270,7 +391,8 @@ pub fn stands_leaning(
 
 /// What carries each boss of `b` that leans on `frame`'s plane on through it, `depth` and more
 /// past the plane on both sides. One whose sides do not all run one way (a tapered boss), or are
-/// neither flat nor cylinders, is left out, and so is an upright one.
+/// neither flat nor cylinders, is left out, and so is an upright one. A transverse starting cap
+/// that clips the footprint is read separately from the longitudinal sides.
 ///
 /// # Errors
 /// The kernel's errors from the topology walk and the read of the footprints.
@@ -286,10 +408,16 @@ pub fn leaning_columns(
     let there = faces_in_plane(k, b, frame, tolerance)?;
     let mut out = Vec::new();
     for &f in &there {
+        k.check_cancelled("run_out::leaning")?;
         let Some(sides) = sides(k, b, f, &there)? else {
             continue;
         };
-        let Some(d) = way(&sides, up, depth, within) else {
+        // a cap among the sides runs across the way of the rest, so they have no one way
+        let (d, capped) = if let Some(d) = way(&sides, up, depth, within) {
+            (d, None)
+        } else if let Some(c) = capped_profile(k, b, f, &there, up, depth, within)? {
+            (c.direction, Some(c))
+        } else {
             continue;
         };
         if leans_within(d.cross(up).length(), depth, within) {
@@ -297,7 +425,26 @@ pub fn leaning_columns(
         }
         let feet = planar_face_regions(k, b, frame, tolerance, |g, _| Ok(g == f))?.regions;
         for foot in feet {
-            if let Some(column) = column(frame, foot, d, &sides, depth, within) {
+            let (profile, supports) = if let Some(c) = &capped {
+                (
+                    ColumnProfile {
+                        frame: &c.frame,
+                        region: &c.region,
+                        start: Some((c.start, axes(&c.frame).0)),
+                    },
+                    c.sides.as_slice(),
+                )
+            } else {
+                (
+                    ColumnProfile {
+                        frame,
+                        region: &foot,
+                        start: None,
+                    },
+                    sides.as_slice(),
+                )
+            };
+            if let Some(column) = column(frame, &foot, &profile, d, supports, depth, within) {
                 out.push(column);
             }
         }
@@ -305,10 +452,18 @@ pub fn leaning_columns(
     Ok(out)
 }
 
+/// The complete profile and, where the starting cap cuts the footprint, points on both caps.
+struct ColumnProfile<'a> {
+    frame: &'a Frame,
+    region: &'a Region2,
+    start: Option<(Point3, Point3)>,
+}
+
 /// The column of the footprint `foot` whose `sides` run along `d`.
 fn column(
     frame: &Frame,
-    foot: Region2,
+    foot: &Region2,
+    profile: &ColumnProfile<'_>,
     d: Vec3,
     sides: &[Side],
     depth: f64,
@@ -330,7 +485,7 @@ fn column(
             Side::Flat(_) => None,
         })
         .collect();
-    let along = |p: Point2| to_local(&square, to_world(frame, p, 0.0));
+    let along = |p: Point2| to_local(&square, to_world(profile.frame, p, 0.0));
     let turned = |l: &Loop2| -> Option<Loop2> {
         let mut segs = Vec::new();
         for s in &l.segs {
@@ -347,14 +502,37 @@ fn column(
                         on_circle([*a, s.point_at(0.5), *b].map(along), &circles, within)?;
                     (Some(on), arc)
                 }
+                Seg2::Arc {
+                    center,
+                    radius,
+                    sweep,
+                    ..
+                } if profile.start.is_some() => {
+                    let center = along(*center);
+                    let start = along(s.start()) - center;
+                    (
+                        None,
+                        Seg2::Arc {
+                            center,
+                            radius: *radius,
+                            start: det::atan2(start.y, start.x),
+                            sweep: *sweep * axes(profile.frame).3.dot(d).signum(),
+                        },
+                    )
+                }
                 _ => return None,
             });
         }
         Some(arcs_joined(segs))
     };
     let region = Region2 {
-        outer: turned(&foot.outer)?,
-        holes: foot.holes.iter().map(turned).collect::<Option<_>>()?,
+        outer: turned(&profile.region.outer)?,
+        holes: profile
+            .region
+            .holes
+            .iter()
+            .map(turned)
+            .collect::<Option<_>>()?,
     };
     let mut levels = [0.0_f64; 2];
     for s in foot.loops().flat_map(|l| &l.segs) {
@@ -365,10 +543,19 @@ fn column(
     }
     // (the middles and ends of a curved outline's pieces may fall short of its farthest point)
     let past = 2.0 * depth / d.dot(up) + (levels[1] - levels[0]);
+    let fill = profile.start.map(|(start, end)| {
+        let at = height(&square, start);
+        if height(&square, end) > at {
+            [levels[0] - past, at]
+        } else {
+            [at, levels[1] + past]
+        }
+    });
     Some(LeaningColumn {
-        foot,
+        foot: foot.clone(),
         frame: square,
         region,
         levels: [levels[0] - past, levels[1] + past],
+        fill,
     })
 }

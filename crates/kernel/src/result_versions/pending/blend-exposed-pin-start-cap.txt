@@ -1,0 +1,1 @@
+blend: a leaning pin whose starting cap crosses a low step continues its full section to the round (#43013)
