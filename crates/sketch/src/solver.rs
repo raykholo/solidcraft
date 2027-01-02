@@ -14,6 +14,7 @@
 //! analysis runs only on what remains.
 
 use cad_geom::det::DetMath;
+use cad_geom::line_pair::off_one_line;
 use cad_geom::touch::{Partner, piece_reach, turning_gap};
 use cad_values::{Seg2, Vec2};
 use serde::{Deserialize, Serialize};
@@ -1026,6 +1027,39 @@ fn line_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     d.cross(p - a) / l
 }
 
+/// A line drawn shorter than this (mm) weighs as one this long in [`collinear_rows`].
+const COLLINEAR_SHORTEST: f64 = 1e-6;
+
+/// The rows of a Collinear between lines `a` and `b`: how far the middle of the shorter one is
+/// from the endless line through the longer one, and the sine of the angle between them times a
+/// length that stays the same for the whole solve. Both are zero exactly where both ends of one
+/// line are on the other. Lines that share an end point only have their angle left to compare:
+/// the other row is always zero then, as the shared end's distance was.
+///
+/// Neither row can be brought down by changing a line's length: the first moves both ends of the
+/// shorter line alike and the longer one's across itself, the second moves every end across its
+/// own line. The distances of one line's ends from the other could be: turning a line of 1 mm by
+/// a hair moves its endless line fifty times as far at 50 mm, so measured from the short line it
+/// was cheapest to lean that one, and its length went to nothing (#45279).
+///
+/// Which line is the longer, and the length (the mean of the two, as products go), are read where
+/// the solve starts (`s.sk`, which no iteration changes), so the rows never change over within a
+/// solve. Lines of one length go by their place in the sketch: which was picked first never matters.
+fn collinear_rows(s: &State, a: usize, b: usize) -> [f64; 2] {
+    let ends = |l: usize| match s.sk.curves.get(l).map(|c| &c.kind) {
+        Some(CurveKind::Line { a, b }) => Some([*a, *b]),
+        _ => None,
+    };
+    let drawn = |l: usize| ends(l).and_then(|[p, q]| s.sk.point(p).zip(s.sk.point(q))).map_or(0.0, |(p, q)| p.dist(q));
+    let (first, second) = (a.min(b), a.max(b));
+    let (longer, shorter) = if drawn(second) > drawn(first) { (second, first) } else { (first, second) };
+    let (long, short) = (drawn(longer).max(COLLINEAR_SHORTEST), drawn(shorter).max(COLLINEAR_SHORTEST));
+    let ((a0, a1), (b0, b1)) = (s.line(longer), s.line(shorter));
+    let [beside, turned] = off_one_line([a0, a1], [b0, b1], [long, short]);
+    let joined = ends(longer).zip(ends(shorter)).is_some_and(|(p, q)| p.iter().any(|end| q.contains(end)));
+    if joined { [turned, 0.0] } else { [beside, turned] }
+}
+
 /// Residual rows of one constraint.
 fn residuals(s: &State, k: &ConstraintKind, out: &mut Vec<f64>) {
     use ConstraintKind::*;
@@ -1104,12 +1138,7 @@ fn residuals(s: &State, k: &ConstraintKind, out: &mut Vec<f64>) {
             let v = if matches!(k, Parallel { .. }) { da.cross(db) } else { da.dot(db) };
             out.push(v / scale);
         }
-        Collinear { a, b } => {
-            let (a0, a1) = s.line(a);
-            let (b0, b1) = s.line(b);
-            out.push(line_dist(b0, a0, a1));
-            out.push(line_dist(b1, a0, a1));
-        }
+        Collinear { a, b } => out.extend(collinear_rows(s, a, b)),
         Tangent { a, b } => {
             let (la, lb) = (s.is_line(a), s.is_line(b));
             if s.is_freeform(a) || s.is_freeform(b) {
@@ -2240,7 +2269,8 @@ impl SparseSystem {
 
 /// An infinite line's direction derivative must be sampled within its defining span. The
 /// usual coordinate-sized step can cross its other end and measure a half-turn instead
-/// of the local slope when the saved defining points are very close (#11001).
+/// of the local slope when the saved defining points are very close (#11001). The same goes for
+/// either line of a Collinear, which compares their directions.
 fn direction_difference_step(s: &State<'_>, block: &Block<'_>, variable: usize, value: f64) -> f64 {
     let mut step = 1e-7 * value.abs().max(1.0);
     let Block::User(_, kind) = block else { return step };
@@ -2248,10 +2278,12 @@ fn direction_difference_step(s: &State<'_>, block: &Block<'_>, variable: usize, 
         ConstraintKind::Angle { a, b, .. } => [Some(a), Some(b)],
         ConstraintKind::LineAngle { l, .. } => [Some(l), None],
         ConstraintKind::Horizontal { l } | ConstraintKind::Vertical { l } if s.sk.curves.get(l).is_some_and(|c| c.infinite) => [Some(l), None],
+        ConstraintKind::Collinear { a, b } => [Some(a), Some(b)],
         _ => return step,
     };
+    let any_line = matches!(**kind, ConstraintKind::Collinear { .. });
     for l in lines.into_iter().flatten() {
-        let Some(CurveKind::Line { a, b }) = s.sk.curves.get(l).filter(|c| c.infinite).map(|c| &c.kind) else { continue };
+        let Some(CurveKind::Line { a, b }) = s.sk.curves.get(l).filter(|c| any_line || c.infinite).map(|c| &c.kind) else { continue };
         let depends = [a, b].into_iter().any(|&p| s.lay.pvar.get(p).copied().flatten().is_some_and(|v| variable == v || variable == v + 1));
         if depends {
             let length = (s.p(*b) - s.p(*a)).len();
@@ -2524,18 +2556,7 @@ fn lm_compute(
     // cheap to move: a point held on a line made the line's far end swing round instead of
     // the point sliding along it.) A point held on a curve is cheaper still, so it slides
     // rather than the curve's ends moving.
-    let weight: Vec<f64> = vars
-        .iter()
-        .map(|&v| {
-            if lay.heavy.get(v).copied().unwrap_or(false) {
-                MIRROR_AXIS_WEIGHT
-            } else if lay.slide.get(v).copied().unwrap_or(false) {
-                SLIDE_WEIGHT
-            } else {
-                1.0
-            }
-        })
-        .collect();
+    let weight: Vec<f64> = vars.iter().map(|&v| step_weight(lay, v)).collect();
     // Scratch every attempt refills: the damping, the right-hand side, and the component's
     // values a trial step moves (put back when the step is rejected).
     let (mut shift, mut rhs, mut saved) = (Vec::new(), Vec::new(), Vec::new());
@@ -2695,6 +2716,130 @@ fn lm_compute(
     #[cfg(feature = "solver-profiling")]
     profiling::finish_run(run, StopReason::IterationLimit, max_abs(&r));
     Some((max_iters, max_abs(&r)))
+}
+
+/// What moving variable `v` costs a step, against an ordinary point's 1.
+fn step_weight(lay: &Layout, v: usize) -> f64 {
+    if lay.heavy.get(v).copied().unwrap_or(false) {
+        MIRROR_AXIS_WEIGHT
+    } else if lay.slide.get(v).copied().unwrap_or(false) {
+        SLIDE_WEIGHT
+    } else {
+        1.0
+    }
+}
+
+/// Unknowns past which [`straight_step`] is not tried: its matrix is dense.
+const STRAIGHT_MAX_VARS: usize = 256;
+/// The damping of [`shortest_step`]. Large beside the rounding of a sum of squares of rows, whose
+/// length is 1 there. Small beside the square of what tells two rows apart: where a line of 0.1 mm
+/// is collinear with two of 30 mm, each row is nearly all that line's own turning, and only the
+/// long lines' share, 1 in 300, says which of them it holds.
+const STRAIGHT_DAMPING: f64 = 1e-8;
+/// Rounds [`shortest_step`] takes at most; each leaves a tenth of the miss or less.
+const STRAIGHT_ROUNDS: usize = 8;
+/// A row that changes by less than this per mm of any move has no direction to step in: what is
+/// left of it is the noise of its differences.
+const NO_SLOPE: f64 = 1e-6;
+
+/// The shortest move of `vars` from `x` that brings every row to zero as far as the rows run
+/// straight, weighed as LM's steps are ([`step_weight`]). `None` where there is none (the rows
+/// disagree) or it cannot be told apart from rounding.
+///
+/// LM damps its first steps, so it first gives way where a row resists least and mends that in
+/// later steps, each along the lines as they lean by then: a row of lines that only had to slide
+/// came back a little longer or shorter. Here the damping only keeps what is free in place. What
+/// it holds back is asked for again from the same slopes, so the whole move stays one straight
+/// one. Rows are brought to one size first; that changes neither their zeros nor the shortest move.
+fn shortest_step(sk: &Sketch, lay: &Layout, blocks: &[(Block, Vec<usize>)], vars: &[usize], x: &mut [f64], col: &[usize]) -> Option<Vec<f64>> {
+    let n = vars.len();
+    let (r, mut j, _) = local_system(sk, lay, blocks, x, col, n);
+    let mut want = Vec::with_capacity(r.len());
+    for (row, ri) in r.iter().enumerate() {
+        let size = (0..n).map(|c| j.get(row, c)).map(|v| v * v).sum::<f64>().sqrt();
+        if !(size.is_finite() && ri.is_finite()) || (size < NO_SLOPE && ri.abs() >= ACCEPT) {
+            return None;
+        }
+        let share = if size < NO_SLOPE { 0.0 } else { 1.0 / size };
+        for c in 0..n {
+            j.set(row, c, j.get(row, c) * share);
+        }
+        want.push(-ri * share);
+    }
+    let mut g = vec![0.0; n];
+    let mut a = normal_equations(&j, &want, n, &mut g);
+    for (i, &v) in vars.iter().enumerate() {
+        a.add(i, i, STRAIGHT_DAMPING * step_weight(lay, v));
+    }
+    let mut step = vec![0.0; n];
+    let mut miss = max_abs(&want);
+    for _ in 0..STRAIGHT_ROUNDS {
+        if miss < TOL {
+            break;
+        }
+        let more = solve_unless(a.clone(), g, &mut 0.0, &cancelled)?;
+        for (s, m) in step.iter_mut().zip(&more) {
+            *s += m;
+        }
+        let left: Vec<f64> =
+            want.iter().enumerate().map(|(row, w)| w - step.iter().enumerate().map(|(c, s)| j.get(row, c) * s).sum::<f64>()).collect();
+        let now = max_abs(&left);
+        if !(now < 0.1 * miss) {
+            return None;
+        }
+        miss = now;
+        g = (0..n).map(|c| left.iter().enumerate().map(|(row, l)| j.get(row, c) * l).sum()).collect();
+    }
+    (miss < TOL).then_some(step)
+}
+
+/// A component whose values changed, moved from where it was drawn (`x0`) by [`shortest_step`]
+/// alone: `Some(residual)`, with `x` there, when that one move already meets every constraint and
+/// turns over no orientation of `edit`. That is so where the edit only has to slide things: what
+/// slides keeps its lengths and directions. Any other edit bends the rows on the way and
+/// is left to the iteration: `None`, with `x` as it was.
+fn straight_step(
+    sk: &Sketch,
+    lay: &Layout,
+    blocks: &[(Block, Vec<usize>)],
+    vars: &[usize],
+    x0: &[f64],
+    x: &mut [f64],
+    col: &[usize],
+    edit: Option<&ValueEdit>,
+    budget: &mut Budget,
+) -> Option<f64> {
+    // The members of a group left out of the solve weigh on its axis in LM's steps, not here.
+    let carries = blocks.iter().any(|(b, _)| matches!(b, Block::Carried(_)));
+    if vars.len() > STRAIGHT_MAX_VARS || carries || cancelled() || (budget.numeric_stops() && budget.numeric_exhausted()) {
+        return None;
+    }
+    let n = vars.len();
+    budget.charge_numeric(n.saturating_mul(n).saturating_mul(n.saturating_add(blocks.len())));
+    let mut was = Vec::with_capacity(n);
+    for &v in vars {
+        if let (Some(slot), Some(from)) = (x.get_mut(v), x0.get(v)) {
+            was.push((v, *slot));
+            *slot = *from;
+        }
+    }
+    if let Some(step) = shortest_step(sk, lay, blocks, vars, x, col) {
+        for (&v, s) in vars.iter().zip(&step) {
+            if let Some(slot) = x.get_mut(v) {
+                *slot += s;
+            }
+        }
+        let residual = max_abs(&system(sk, lay, blocks, x, false).0);
+        if residual < ACCEPT && edit.is_none_or(|e| e.holds(residual, &State { sk, lay, x })) {
+            return Some(residual);
+        }
+    }
+    for (v, value) in was {
+        if let Some(slot) = x.get_mut(v) {
+            *slot = value;
+        }
+    }
+    None
 }
 
 /// Whether the work this solve runs for was cancelled ([`crate::cancel`]).
@@ -5743,6 +5888,9 @@ fn solve_inner(
     let lay = layout(sk, hold);
     let mut x = initial_x(sk, &lay);
     let x0 = x.clone();
+    // Every point is where the reference has it: no drag, so what is left to solve is an edit (a
+    // value changed with some points held, which its command solves before the design does).
+    let stands = reference.is_some_and(|r| sk.points.iter().map(|p| p.pos).eq(r.iter().copied()));
     let on_curve = points_on_curves(sk);
     // The blocks, and per block whether it reads a constant point. Group members nothing else
     // reads follow their group's axis: left out of the solve (and of the seed), placed after it.
@@ -5908,19 +6056,34 @@ fn solve_inner(
         let sub = blocks_of(&mut bis.iter().copied());
         let start: Vec<f64> = vars.iter().filter_map(|v| x.get(*v).copied()).collect();
         let mut residual = max_abs(&system(sk, &lay, &sub, &mut x, false).0);
+        let edit = old_values.and_then(|old| ValueEdit::of(&State { sk, lay: &lay, x: &x0 }, &sub, old));
         // Already solved (by the seed, or before): nothing to iterate.
         if !(residual < TOL) {
             columns(&mut col, vars, vars);
+            // An edit of values that only has to slide things goes there in one move, which keeps
+            // their lengths (see `straight_step`). Tried first where the seed moved nothing.
+            let edited = match &edit {
+                Some(edit) => edit.starts_solved(&State { sk, lay: &lay, x: &x0 }, &sub),
+                None => old_values.is_none() && stands,
+            };
+            let unmoved = vars.iter().all(|v| x.get(*v) == x0.get(*v));
+            let slid = if edited && unmoved { straight_step(sk, &lay, &sub, vars, &x0, &mut x, &col, edit.as_ref(), budget) } else { None };
+            if let Some(r) = slid {
+                iterations += 1;
+                residual = r;
+            }
             // What the seed constructed and the constraints pin down stays where the seed put it
             // (see `pinned`); LM solves the rest with those values as constants.
             let (mut pinned_failed, mut solved) = (false, false);
             // An ellipse whose held major end moved keeps its centre where the rest allows it.
-            if let Some((its, r)) = solve_about_centres(sk, &lay, &sub, vars, &mut x, &mut col, &moved_axes, budget, give_up) {
+            if slid.is_none()
+                && let Some((its, r)) = solve_about_centres(sk, &lay, &sub, vars, &mut x, &mut col, &moved_axes, budget, give_up)
+            {
                 iterations += its;
                 residual = r;
                 solved = true;
             }
-            if !solved && vars.iter().any(|v| constructed.get(*v).copied().unwrap_or(false)) {
+            if !solved && slid.is_none() && vars.iter().any(|v| constructed.get(*v).copied().unwrap_or(false)) {
                 let candidate = |v: usize| constructed.get(v).copied().unwrap_or(false);
                 let pin = pinned(sk, &lay, &sub, vars, &mut x, &candidate, Pin::Verified);
                 if pin.contains(&true) {
@@ -5953,7 +6116,7 @@ fn solve_inner(
             // start (the seeded one is where the pinned solve failed), or to its own start when
             // the seed did not move it.
             let reseeded = unseeded.as_ref().filter(|plain| vars.iter().any(|v| plain.get(*v).is_some_and(Option::is_some)));
-            if !(solved || pinned_failed && reseeded.is_some()) {
+            if !(solved || slid.is_some() || pinned_failed && reseeded.is_some()) {
                 let (its, r) = lm_in(sk, &lay, &sub, vars, &mut x, &col, budget, give_up);
                 iterations += its;
                 residual = r;
@@ -5972,6 +6135,15 @@ fn solve_inner(
                 iterations += its;
                 residual = r;
             }
+            // Neither start solved it: the move the seed was tried in place of.
+            if !(residual < ACCEPT)
+                && edited
+                && !unmoved
+                && let Some(r) = straight_step(sk, &lay, &sub, vars, &x0, &mut x, &col, edit.as_ref(), budget)
+            {
+                iterations += 1;
+                residual = r;
+            }
             // A status-only solve is polished too: it places the geometry as a full one (a drag
             // keeps what it places). A pinned solve that succeeded was polished above, with its
             // pins.
@@ -5987,7 +6159,6 @@ fn solve_inner(
         // left unsolved, or turned over (an orientation of that state flipped), is solved by
         // continuation from there. Its result replaces the one-jump result only when it solves
         // and keeps every orientation; a solved result that still flips one is refused.
-        let edit = old_values.and_then(|old| ValueEdit::of(&State { sk, lay: &lay, x: &x0 }, &sub, old));
         let mut report_flips = false;
         if let Some(edit) = &edit
             && !edit.holds(residual, &State { sk, lay: &lay, x: &x })

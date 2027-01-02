@@ -3,7 +3,8 @@
 //! carried on), over the length both edges share along it. A drawing's centre line between two
 //! edges is built from it. Also the distance square to a line: a point's foot on it, and the foot
 //! of one parallel line's middle on the other, which a drawing's dimension to a centre line reads,
-//! and where two lines cross, a centre mark's centre.
+//! and where two lines cross, a centre mark's centre. And how far two lines are from being one,
+//! which a sketch's Collinear brings to zero.
 
 use crate::prelude::*;
 use cad_values::Vec2;
@@ -111,6 +112,29 @@ pub fn parallel_foot(a: [Vec2; 2], b: [Vec2; 2], tol: f64) -> Result<f64, NoFoot
         return Err(NoFoot::NotParallel);
     }
     finite((middle(a) - b[0]).dot(ub) / lb)
+}
+
+/// The share of its length below which a line's direction counts for less and less in
+/// [`off_one_line`]: a line that has to shrink to a point has none left to compare.
+const POINT_SHARE: f64 = 1e-3;
+
+/// How far the lines through `long` and `short` are from being one line, each given by its two
+/// ends: how far `short`'s middle is beside the line through `long` (signed by side), and the sine
+/// of the turn from `long` to `short` times the mean length of the two, as products go. `lengths`
+/// are the lengths of the two to weigh the turn by, which a solver keeps as they were when it
+/// started. Both gaps are zero exactly where both ends of the one are on the other.
+///
+/// Neither gap goes down by changing a line's length, so what brings them to zero leaves the
+/// lengths alone. The turn is read from the two directions, not as the difference of two
+/// distances: that rounds by the size of the long line.
+pub fn off_one_line(long: [Vec2; 2], short: [Vec2; 2], lengths: [f64; 2]) -> [f64; 2] {
+    let (along, other) = (long[1] - long[0], short[1] - short[0]);
+    let reach = along.len().max(1e-12);
+    let sine = along.cross(other) / (reach * other.len().max(POINT_SHARE * lengths[1]));
+    [
+        along.cross(middle(short) - long[0]) / reach,
+        sine * (lengths[0] * lengths[1]).sqrt(),
+    ]
 }
 
 /// Where the lines through `a` and through `b` cross, when they aren't parallel by
@@ -225,6 +249,48 @@ mod tests {
         assert!(near(got.unwrap(), [v(5.0, 5.0), v(20.0, 5.0)]), "{got:?}");
         let slot = centre_between([v(0.0, 0.0), v(0.0, 8.0)], [v(6.0, 0.0), v(6.0, 8.0)], TOL);
         assert!(near(slot.unwrap(), [v(3.0, 0.0), v(3.0, 8.0)]), "{slot:?}");
+    }
+
+    /// Two lines on one line have no gap, a shifted one is off by the shift alone, and a turned one
+    /// by the sine of the turn times the mean length alone, whatever its length is now.
+    #[test]
+    fn lines_off_one_line_by_a_shift_and_a_turn() {
+        let long = [v(-3.0, 1.0), v(17.0, 49.0)];
+        let (along, aside) = (v(5.0 / 13.0, 12.0 / 13.0), v(-12.0 / 13.0, 5.0 / 13.0));
+        let middle = long[0] + along * 61.0;
+        let gaps = |shift: f64, sine: f64, length: f64| {
+            let way = along * (1.0 - sine * sine).sqrt() + aside * sine;
+            let at = middle + aside * shift;
+            let short = [at - way * (0.5 * length), at + way * (0.5 * length)];
+            off_one_line(long, short, [52.0, 13.0])
+        };
+        for length in [13.0, 4.0, 0.07] {
+            for (shift, sine) in [
+                (0.0, 0.0),
+                (0.17, 0.0),
+                (-0.17, 0.0),
+                (0.0, 0.06),
+                (0.11, -0.06),
+            ] {
+                let [beside, turned] = gaps(shift, sine, length);
+                assert!(
+                    (beside - shift).abs() < 1e-12,
+                    "{shift} {sine} {length}: {beside}"
+                );
+                assert!(
+                    (turned - 26.0 * sine).abs() < 1e-11,
+                    "{shift} {sine} {length}: {turned}"
+                );
+            }
+        }
+    }
+
+    /// A line shrunk to a point has no direction left: its turn counts for nothing, and its place
+    /// is still measured.
+    #[test]
+    fn a_point_is_only_beside_the_line() {
+        let gaps = off_one_line([v(0.0, 0.0), v(7.0, 0.0)], [v(11.0, 0.13); 2], [7.0, 1.0]);
+        assert!((gaps[0] - 0.13).abs() < 1e-15 && gaps[1] == 0.0, "{gaps:?}");
     }
 
     /// Parallel edges side by side along their length share none of it: no centre line, and

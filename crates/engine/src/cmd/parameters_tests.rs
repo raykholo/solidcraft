@@ -2563,6 +2563,69 @@ fn a_parameter_that_shrinks_a_dimensioned_line_to_a_point_is_refused() {
     assert!((far_x(&s, feature) - 30.0).abs() < 1e-6);
 }
 
+/// #45279: three upright lines above each other on one line, a short one between two long ones,
+/// placed by one horizontal dimension. A new value slides them all and each keeps its length,
+/// whichever way round the dimension and the two Collinears were picked: measured from the origin
+/// the change is first solved with the origin held, measured to it the evaluation solves alone.
+/// The tolerance is the solver's acceptance, 1e-6 mm.
+#[test]
+fn a_parameter_slides_collinear_lines_and_the_short_one_keeps_its_length() {
+    let spans = [(-26.0, 4.0), (4.0, 5.5), (5.5, 35.5)];
+    let cases = [true, false].into_iter().flat_map(|origin| [true, false].map(|swap| (origin, swap)));
+    for (from_origin, swap) in cases {
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "x", "expression": "7 mm"}));
+        run(&mut s, "sketch.create", json!({"plane": "XY"}));
+        for (i, (low, high)) in spans.into_iter().enumerate() {
+            let id = format!("l{}", i + 1);
+            run(&mut s, "sketch.line", json!({"points": [[-7, low], [-7, high]], "ids": [id], "connect": false}));
+        }
+        run(&mut s, "sketch.constraint.vertical", json!({"line": "l1"}));
+        for (a, b) in [("l1", "l2"), ("l2", "l3")] {
+            let (a, b) = if swap { (b, a) } else { (a, b) };
+            run(&mut s, "sketch.constraint.collinear", json!({"a": a, "b": b}));
+        }
+        let entities = if from_origin { json!(["origin", "l3.end"]) } else { json!(["l3.end", "origin"]) };
+        run(&mut s, "sketch.dimension", json!({"entities": entities, "type": "horizontal", "value": "x"}));
+        run(&mut s, "sketch.finish", json!({}));
+        let feature = s.doc.find_feature("Sketch1").map(|f| f.id).unwrap_or_default();
+        for x in [7.5, 9.0, 18.0, 3.0, 7.0] {
+            run(&mut s, "parameters.change", json!({"name": "x", "expression": format!("{x} mm")}));
+            let sk = s.doc.sketch(feature).unwrap();
+            for (i, (low, high)) in spans.into_iter().enumerate() {
+                let line = sk.curve_index(&format!("l{}", i + 1)).unwrap();
+                let (a, b) = sk.curves[line].kind.ends().unwrap();
+                for (p, y) in [(a, low), (b, high)] {
+                    let (at, want) = (sk.points[p].pos, cad_values::Vec2::new(-x, y));
+                    assert!(at.dist(want) < 1e-6, "from the origin {from_origin}, swapped {swap}, {x}: l{} ends at {at:?}, not {want:?}", i + 1);
+                }
+            }
+        }
+    }
+}
+
+/// A short line on one line with a long one of a set length, both from the origin: a width equal
+/// to the long line's length leaves the short one none. That is still refused, and other widths
+/// still work (#45279).
+#[test]
+fn a_width_that_leaves_a_collinear_short_line_no_length_is_refused() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "width", "expression": "36 mm"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 0], [34, 0], [36, 0]], "ids": ["l1", "l2"]}));
+    run(&mut s, "sketch.constraint.coincident", json!({"a": "l1.start", "b": "origin"}));
+    run(&mut s, "sketch.constraint.horizontal", json!({"line": "l1"}));
+    run(&mut s, "sketch.constraint.collinear", json!({"a": "l2", "b": "l1"}));
+    run(&mut s, "sketch.dimension", json!({"entities": ["l1"], "value": 34}));
+    run(&mut s, "sketch.dimension", json!({"entities": ["origin", "l2.end"], "type": "horizontal", "value": "width"}));
+    run(&mut s, "sketch.finish", json!({}));
+    let feature = s.doc.find_feature("Sketch1").map(|f| f.id).unwrap_or_default();
+    let e = err(&mut s, "parameters.change", json!({"name": "width", "expression": "34 mm"}));
+    assert!(e.contains("shrink l2 to a point") && e.contains("the values were not changed"), "{e}");
+    assert!((far_x(&s, feature) - 36.0).abs() < 1e-6, "the sketch is where it was");
+    assert_width_follows(&mut s, feature, &[35.0, 50.0, 36.0]);
+}
+
 /// The largest x among the stored sketch's points: the line's far end.
 fn far_x(s: &Session, feature: u64) -> f64 {
     stored_points(s, feature).iter().map(|p| p.x).fold(f64::MIN, f64::max)

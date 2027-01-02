@@ -1,0 +1,1 @@
+sketch: collinear lines moved by a changed dimension keep their lengths, where a short line between two long ones shrank or the change was refused (#45279)

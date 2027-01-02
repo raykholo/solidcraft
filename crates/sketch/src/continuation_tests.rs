@@ -771,6 +771,184 @@ fn a_corner_that_has_to_turn_over_still_turns() {
     }
 }
 
+/// Three lines of 30, `short` and 30 mm, end to end along the direction `turn` (radians from
+/// upright), held on one line by two Collinear constraints and 8 mm from the origin. Upright, the
+/// first is Vertical and a horizontal dimension runs from the last end to the origin; slanted, it
+/// is Parallel to a fixed line through the origin and the dimension runs from the last end to that
+/// line. `picks`: the two lines of each Collinear (0, 1 and 2), as they were picked. `joined`: each
+/// line starts at the end point of the one before, instead of at a point of its own there. Returns
+/// the sketch, the lines, the dimension's place in the list and the way it moves the lines.
+fn three_in_a_row(short: f64, turn: f64, picks: [(usize, usize); 2], joined: bool) -> (Sketch, [usize; 3], usize, Vec2) {
+    let along = Vec2::new(-turn.det_sin(), turn.det_cos());
+    let out = Vec2::new(-along.y, along.x);
+    let mut sk = Sketch::new();
+    let foot = out * 8.0 - along * 21.0;
+    let marks = [0.0, 30.0, 30.0 + short, 60.0 + short].map(|t| foot + along * t);
+    let mut end = None;
+    let lines = [0, 1, 2].map(|i| {
+        let l = sk.add_line(marks[i], marks[i + 1], end.filter(|_| joined), None, None).unwrap();
+        end = sk.curves[l].kind.ends().map(|(_, b)| b);
+        l
+    });
+    let last = sk.curves[lines[2]].kind.ends().unwrap().1;
+    let dimension = if turn == 0.0 {
+        sk.add_constraint(ConstraintKind::Vertical { l: lines[0] }, None).unwrap();
+        ConstraintKind::DistanceX { p: last, q: 0, value: 8.0 }
+    } else {
+        let guide = sk.add_line(along * -25.0, along * 25.0, None, None, None).unwrap();
+        let (p, q) = sk.curves[guide].kind.ends().unwrap();
+        for p in [p, q] {
+            sk.add_constraint(ConstraintKind::Fix { p }, None).unwrap();
+        }
+        sk.add_constraint(ConstraintKind::Parallel { a: guide, b: lines[0] }, None).unwrap();
+        ConstraintKind::PointLineDistance { p: last, l: guide, value: 8.0 }
+    };
+    for (a, b) in picks {
+        sk.add_constraint(ConstraintKind::Collinear { a: lines[a], b: lines[b] }, None).unwrap();
+    }
+    sk.add_constraint(dimension, None).unwrap();
+    assert!(solve(&mut sk).ok());
+    let k = sk.constraints.len() - 1;
+    (sk, lines, k, out)
+}
+
+/// The ways to pick three lines onto one: each Collinear with either line first, and both measured
+/// from the first line.
+const PICKS: [[(usize, usize); 2]; 5] = [[(0, 1), (1, 2)], [(1, 0), (2, 1)], [(0, 1), (2, 1)], [(1, 0), (1, 2)], [(0, 1), (0, 2)]];
+
+/// #45279: a changed dimension slides three lines on one line, a short one between two long ones,
+/// and each keeps its length. Turning the short line by a hair moves its endless line a long way
+/// off at the far end of a long one, so the solve leaned the short line, which then shrank to
+/// nothing, or refused the value.
+///
+/// Every end is where the old one slides to. Upright, no row reads how high an end is, so only the
+/// solver's acceptance (1e-6 mm) is left. At a slant the slopes are measured by differences, good
+/// to about 1e-8 of a move, and an end that is free along its line slides by that times what the
+/// rows pull: 1e-5 mm covers it.
+#[test]
+fn a_short_line_between_two_collinear_ones_keeps_its_length_when_they_slide() {
+    for (turn, off) in [(0.0, 1e-6), (0.6, 1e-5)] {
+        for short in [0.1, 0.2, 0.5, 1.0, 3.0, 10.0] {
+            for picks in PICKS {
+                for value in [8.5, 9.0, 12.0, 20.0, 4.0] {
+                    let case = format!("turn {turn}, short {short}, {picks:?}, to {value}");
+                    let (mut sk, lines, k, out) = three_in_a_row(short, turn, picks, false);
+                    let drawn = sk.points.clone();
+                    // There, and back again from where that left it.
+                    for (to, moved) in [(value, value - 8.0), (8.0, 0.0)] {
+                        let old = sk.driving_values();
+                        sk.constraints[k].kind.set_value(to);
+                        let report = solve_after_value_edit(&mut sk, &old);
+                        assert!(report.keeps_orientation(), "{case}: {report:?}");
+                        for (i, l) in lines.into_iter().enumerate() {
+                            let (a, b) = sk.curves[l].kind.ends().unwrap();
+                            for p in [a, b] {
+                                let (at, want) = (sk.points[p].pos, drawn[p].pos + out * moved);
+                                assert!(at.dist(want) < off, "{case}: line {i} ends at {at:?}, not {want:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// #45279: which line of a Collinear was picked first makes no difference: an edit, and a drag of
+/// the last end (which goes there by the iteration), end in the same place. The drag starts with
+/// the last line leaning by 1 mm in 30. No row pulls on the short line's length, so only its turning
+/// along with that changes it: by 2 mm times half the square of the lean, 0.001 mm. 0.01 mm leaves
+/// room for turning there and back in several steps.
+#[test]
+fn the_pick_order_of_collinear_lines_makes_no_difference() {
+    let edited = |picks: [(usize, usize); 2]| {
+        let (mut sk, _, k, _) = three_in_a_row(2.0, 0.0, picks, false);
+        let old = sk.driving_values();
+        sk.constraints[k].kind.set_value(11.0);
+        assert!(solve_after_value_edit(&mut sk, &old).ok());
+        sk.points.iter().map(|p| p.pos).collect::<Vec<_>>()
+    };
+    let dragged = |picks: [(usize, usize); 2]| {
+        let (mut sk, lines, k, out) = three_in_a_row(2.0, 0.0, picks, false);
+        let id = sk.constraints[k].id.clone();
+        sk.constraints.retain(|c| c.id != id);
+        let before: Vec<Vec2> = sk.points.iter().map(|p| p.pos).collect();
+        let last = sk.curves[lines[2]].kind.ends().unwrap().1;
+        sk.points[last].pos += out;
+        let hold = crate::Hold { points: vec![last], radii: vec![] };
+        let report = crate::solve_with(&mut sk, &hold, Some(&before), crate::Analysis::StatusOnly, None);
+        assert!(report.ok(), "{picks:?}: {report:?}");
+        let (a, b) = sk.curves[lines[1]].kind.ends().unwrap();
+        let length = sk.points[a].pos.dist(sk.points[b].pos);
+        assert!((length - 2.0).abs() < 0.01, "{picks:?}: the short line is {length} long");
+        sk.points.iter().map(|p| p.pos).collect::<Vec<_>>()
+    };
+    let [first, swapped, ..] = PICKS;
+    for (a, b) in [(edited(first), edited(swapped)), (dragged(first), dragged(swapped))] {
+        assert_eq!(a.len(), b.len());
+        assert!(a.iter().zip(&b).all(|(p, q)| p.dist(*q) < 1e-9), "{a:?} against {b:?}");
+    }
+}
+
+/// #45279: the same three lines drawn as one run, each starting at the end point of the one before.
+/// Joined lines have one freedom for a Collinear to take, not two, and it is counted as one: of the
+/// eight coordinates the angle, the distance and one for each Collinear are held. Sliding keeps the
+/// lengths there too, within the 1e-5 mm of the slanted lines above.
+#[test]
+fn joined_collinear_lines_slide_as_one_and_hold_one_freedom_each() {
+    for short in [0.5, 2.0] {
+        for picks in PICKS.into_iter().take(4) {
+            let (mut sk, lines, k, out) = three_in_a_row(short, 0.6, picks, true);
+            let drawn = sk.points.clone();
+            for (to, moved) in [(14.0, 6.0), (5.0, -3.0), (8.0, 0.0)] {
+                let case = format!("short {short}, {picks:?}, to {to}");
+                let old = sk.driving_values();
+                sk.constraints[k].kind.set_value(to);
+                let report = solve_after_value_edit(&mut sk, &old);
+                assert!(report.keeps_orientation() && report.dof == 4, "{case}: {report:?}");
+                let collinear = |id: &String| sk.constraints.iter().any(|c| c.id == *id && matches!(c.kind, ConstraintKind::Collinear { .. }));
+                assert!(!report.redundant.iter().any(collinear), "{case}: {report:?}");
+                for l in lines {
+                    let (a, b) = sk.curves[l].kind.ends().unwrap();
+                    for p in [a, b] {
+                        let (at, want) = (sk.points[p].pos, drawn[p].pos + out * moved);
+                        assert!(at.dist(want) < 1e-5, "{case}: {at:?}, not {want:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A short line drawn beside a long one and leaning is still brought onto its line by Collinear,
+/// both its ends, whichever was picked first: the long one is fixed, so only the short one moves,
+/// and it turns about its middle, which leaves its length alone to within its lean (#45279).
+#[test]
+fn a_leaning_short_line_is_brought_onto_the_long_one() {
+    for swap in [false, true] {
+        let mut sk = Sketch::new();
+        let long = sk.add_line(Vec2::new(3.0, 2.0), Vec2::new(43.0, 32.0), None, None, None).unwrap();
+        let along = Vec2::new(0.8, 0.6);
+        let foot = Vec2::new(3.0, 2.0) + along * 58.0;
+        let short = sk.add_line(foot + Vec2::new(-0.6, 0.8) * 0.5, foot + along * 1.5 + Vec2::new(-0.6, 0.8) * 0.7, None, None, None).unwrap();
+        let (a, b) = sk.curves[long].kind.ends().unwrap();
+        for p in [a, b] {
+            sk.add_constraint(ConstraintKind::Fix { p }, None).unwrap();
+        }
+        let (a, b) = if swap { (short, long) } else { (long, short) };
+        sk.add_constraint(ConstraintKind::Collinear { a, b }, None).unwrap();
+        let report = solve(&mut sk);
+        assert!(report.ok() && report.dof == 2, "swapped {swap}: {report:?}");
+        let (a, b) = sk.curves[short].kind.ends().unwrap();
+        let (a, b) = (sk.points[a].pos, sk.points[b].pos);
+        for p in [a, b] {
+            let off = along.cross(p - Vec2::new(3.0, 2.0)).abs();
+            assert!(off < 1e-6, "swapped {swap}: {p:?} is {off} off the line");
+        }
+        assert!((a.dist(b) - 1.5).abs() < 0.05, "swapped {swap}: {} long", a.dist(b));
+    }
+}
+
 /// A line from `a`, whose place two dimensions set, through the fixed point (150, 40) to the fixed
 /// upright line x = 170, solved with `a` at (`x`, 120); its midpoint too. The line is upright at
 /// x = 150, where its end leaves through infinity (#29608).
