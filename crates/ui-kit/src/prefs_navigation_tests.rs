@@ -114,13 +114,13 @@ fn opened() -> (egui::Context, NoAppHost) {
 #[test]
 fn the_defaults_are_the_settings_the_page_starts_from() {
     let d = NavigationSettings::default();
-    assert_eq!(d.nav, "fusion", "the first mouse mapping is the default");
+    assert_eq!(d.nav, "inventor", "the channel starts with the Inventor mouse mapping");
     assert_eq!(d.middle_double_click, "home");
     assert_eq!(d.orbit_around, OrbitAround::ViewCentre);
     assert_eq!(d.navigator_style, NavigatorStyle::Axes);
     assert_eq!(d.trackpad_zoom_modifier, TrackpadZoomModifier::Off);
-    assert!(d.zoom_to_cursor && d.right_drag_orbits && d.browser_arrow_keys && d.look_at_anim && d.trackpad_pan);
-    assert!(!d.zoom_reverse && !d.free_orbit && !d.radial_context_menu && !d.zoom_stop_at_model);
+    assert!(d.zoom_to_cursor && d.radial_context_menu && d.browser_arrow_keys && d.look_at_anim && d.trackpad_pan);
+    assert!(!d.zoom_reverse && !d.free_orbit && !d.right_drag_orbits && !d.zoom_stop_at_model);
     assert_eq!((d.wheel_zoom_speed, d.look_at_speed, d.home_fit_size), (1.0, 1.0, 1.0));
     assert_eq!(d.mouse_gestures, MouseGestureSettings::default(), "gestures start off with no lists of their own");
 }

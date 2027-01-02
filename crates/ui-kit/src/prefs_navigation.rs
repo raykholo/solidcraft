@@ -896,7 +896,7 @@ pub struct NavigationSettings {
 impl Default for NavigationSettings {
     fn default() -> Self {
         Self {
-            nav: "fusion".into(),
+            nav: "inventor".into(),
             nav_button_map: BTreeMap::new(),
             arcball_orbit: false,
             arcball_sensitivity: 2.0,
@@ -904,7 +904,7 @@ impl Default for NavigationSettings {
             free_orbit_key: "none".into(),
             roll_key: "none".into(),
             free_orbit_upright: false,
-            right_drag_orbits: true,
+            right_drag_orbits: false,
             nav_drag_keeps_mode: true,
             orbit_cursor_wrap: true,
             mark_orbit_point: true,
@@ -914,7 +914,7 @@ impl Default for NavigationSettings {
             navigator_arrows: true,
             navigator_home: true,
             navigator_turn_around: true,
-            radial_context_menu: false,
+            radial_context_menu: true,
             quick_menu_after_selection: false,
             mouse_gestures: MouseGestureSettings::default(),
             zoom_reverse: false,

@@ -134,7 +134,7 @@ macro_rules! sketch_preferences {
             /// A sketch started on a face of a body in another component than the active one activates
             /// that component first, so the sketch belongs to it (`sketch.create` `activate_part`,
             /// #10215). Off (the default): the sketch belongs to the active component, as before.
-            sketch_face_activates_part: bool = false, PAGE_SKETCH;
+            sketch_face_activates_part: bool = true, PAGE_SKETCH;
             /// How thick sketch curves are drawn, as a multiple of their usual width, so they can be seen
             /// on any screen (#12374). 1 (the default) is the width they always had. A curve that is
             /// selected or under the pointer keeps its margin over the plain one.
