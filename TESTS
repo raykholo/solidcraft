@@ -1,0 +1,5 @@
+solidcore-blend chamfer_section
+solidcore-blend two_offsets
+solidcore-ops chamfer
+solidcraft-kernel-solidcore chamfer
+solidcraft-engine chamfer
