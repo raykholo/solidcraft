@@ -727,6 +727,9 @@ pub enum OverBites<B, E> {
     },
 }
 
+/// What [`blend_over_bites`] answers.
+pub type BitesBuilt<B, E> = Result<OverBites<B, E>, StepFailure<E>>;
+
 /// [`blend_over_holes`] for a face that ends before the blend's contact line with a round hole that
 /// runs out through that end ([`Raised::bites`]). Such a hole is no hole in the face but a part of its
 /// outer boundary, so a wall with one alone has nothing to close there, and carried on ([`carry_on`])
@@ -743,7 +746,7 @@ pub fn blend_over_bites<O: CarryOnOps>(
     found: &[CarriedFace],
     size: f64,
     blend: impl Fn(&O::Body) -> Result<O::Body, O::Error>,
-) -> Result<OverBites<O::Body, O::Error>, StepFailure<O::Error>> {
+) -> BitesBuilt<O::Body, O::Error> {
     let mut faces = Vec::new();
     let (mut bitten, mut holes) = (Vec::new(), Vec::new());
     // one that can't be closed or cut again
