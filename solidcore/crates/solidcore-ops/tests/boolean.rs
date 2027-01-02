@@ -16344,10 +16344,10 @@ fn p42800_elbow_rod_one_logged_run() {
                 // Proper +90 degree rotation about x: +z becomes -y. The base
                 // is (R,h,0), so the remote end stays at y=-30 for every h.
                 rod.transform(&[
-                    [1.0, 0.0, 0.0, major],
-                    [0.0, 0.0, -1.0, overlap],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, -1.0, 0.0, 0.0],
+                    [major, overlap, 0.0, 1.0],
                 ])?;
                 eprintln!("P42800 case={name} phase=operands-ready R={major:.17e} r={minor:.17e} h={overlap:.17e} expected={want:.17e}");
                 // Only diagnostic state is changed. Attach after construction,
