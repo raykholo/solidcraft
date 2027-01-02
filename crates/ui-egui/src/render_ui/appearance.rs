@@ -4,7 +4,12 @@ use crate::{SolveApp, dialogs_appearance, ui_kit};
 use serde_json::{Value, json};
 use solidcraft_engine::{
     Sel,
-    doc::{Document, appearance::Look, pbr_appearance::PbrParameters},
+    doc::{
+        Document,
+        appearance::Look,
+        emissive::{Emissive, MAX_STRENGTH},
+        pbr_appearance::PbrParameters,
+    },
 };
 use std::sync::{Arc, Weak};
 use ui_kit::LookStep;
@@ -19,6 +24,7 @@ pub(super) struct View {
     revision: Option<u64>,
     document: Option<Weak<Document>>,
     draft: Option<Look>,
+    glow: Option<dialogs_appearance::GlowDraft>,
     saved: Option<Vec<Option<Look>>>,
     dirty: bool,
     replace_search: String,
@@ -453,6 +459,7 @@ fn draw(app: &mut SolveApp, ui: &mut egui::Ui, view: &mut View, selected: &Targe
     }
     if view.revision != Some(app.session.revision) || view.document.as_ref().is_none_or(|d| !Weak::ptr_eq(d, &Arc::downgrade(&app.session.doc))) {
         view.draft = Some(from.clone());
+        view.glow = Some(dialogs_appearance::GlowDraft::new(from.emissive, from.color));
         view.dirty = false;
         view.revision = Some(app.session.revision);
         view.document = Some(Arc::downgrade(&app.session.doc));
@@ -609,6 +616,38 @@ fn draw(app: &mut SolveApp, ui: &mut egui::Ui, view: &mut View, selected: &Targe
                 p = parameters;
                 draft.pbr = Some(p);
                 draft.opacity = 1.0;
+            }
+            let glow = view.glow.get_or_insert_with(|| dialogs_appearance::GlowDraft::new(draft.emissive, draft.color));
+            let response =
+                ui_kit::checkbox_indeterminate(ui, tr!(app, "appearance.glow"), &mut glow.enabled, mixed(&looks, |l| l.emissive.is_some()));
+            crate::scenario::publish_target("render:appearance:glow", response.rect.intersect(ui.clip_rect()));
+            let mut glow_edit = response.changed();
+            commit |= response.changed();
+            ui.add_enabled_ui(glow.enabled, |ui| {
+                ui_kit::row(ui, tr!(app, "appearance.glow_colour"), |ui| {
+                    let response = ui_kit::mixed_color_field(
+                        ui,
+                        &mut glow.color,
+                        None,
+                        mixed(&looks, |l| l.emissive.map(Emissive::color)).then(|| tr!(app, "render.tree_mixed")),
+                    );
+                    glow_edit |= response.changed();
+                    commit |= ended(&response, ui);
+                });
+                ui_kit::row(ui, tr!(app, "appearance.glow_strength"), |ui| {
+                    let response = ui_kit::mixed_scalar_field(
+                        ui,
+                        &mut glow.strength,
+                        0.0..=MAX_STRENGTH,
+                        mixed(&looks, |l| l.emissive.map(Emissive::strength)).then(|| tr!(app, "render.tree_mixed")),
+                    );
+                    glow_edit |= response.changed();
+                    commit |= ended(&response, ui);
+                });
+            });
+            if glow_edit && let Ok(glow) = glow.emissive() {
+                draft.emissive = glow;
+                view.dirty = true;
             }
         });
     });

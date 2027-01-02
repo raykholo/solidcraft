@@ -625,8 +625,8 @@ fn hostile_ior_is_not_written_as_extension() {
     }
 }
 
-/// A look's glow is the emissive factor: the linear colour, dimmed by a strength below 1. A strength
-/// above 1 keeps the full colour and goes in KHR_materials_emissive_strength. A face can glow alone.
+/// A look's glow keeps its linear colour in the emissive factor. Every strength other than 1
+/// goes in KHR_materials_emissive_strength, so dim glows also survive import. A face can glow alone.
 #[test]
 fn a_glow_is_written_as_the_emissive_factor_and_its_strength() {
     let glowing = |strength: f64| {
@@ -634,21 +634,34 @@ fn a_glow_is_written_as_the_emissive_factor_and_its_strength() {
         look.emissive = solidcraft_doc::emissive::Emissive::new([255, 128, 0], strength).unwrap();
         look
     };
-    for (strength, dimmed) in [(0.5, 0.5), (1.0, 1.0), (4.0, 1.0)] {
+    for strength in [0.5, 1.0, 4.0] {
         let (mut doc, model) = model(1);
         doc.appearances.bodies.insert(model.state().bodies[0].name.clone(), glowing(strength));
         let (doc, _) = parse(&export(&doc, &model));
         let m = &doc["materials"][0];
-        // sRGB 128 is 0.2158605 in linear light
+        // sRGB 128 decodes to ((128/255 + .055)/1.055)^2.4 = 0.2158605.
+        // The factor holds the full colour at every strength; the extension holds dimming.
         for (at, linear) in [1.0, 0.2158605, 0.0].into_iter().enumerate() {
-            near(m["emissiveFactor"][at].as_f64().unwrap(), linear * dimmed);
+            near(m["emissiveFactor"][at].as_f64().unwrap(), linear);
         }
-        if strength > 1.0 {
-            assert_eq!(m["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"], 4.0);
+        if strength != 1.0 {
+            assert_eq!(m["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"], strength);
             assert_eq!(doc["extensionsUsed"], json!(["KHR_materials_emissive_strength"]));
         } else {
             assert!(m.get("extensions").is_none() && doc.get("extensionsUsed").is_none(), "{strength}: {m}");
         }
+    }
+    for strength in [1.0, 4.0] {
+        let (mut doc, model) = model(1);
+        let mut look = glowing(strength);
+        look.emissive = solidcraft_doc::emissive::Emissive::new([0; 3], strength).unwrap();
+        doc.appearances.bodies.insert(model.state().bodies[0].name.clone(), look);
+        let (doc, _) = parse(&export(&doc, &model));
+        let m = &doc["materials"][0];
+        // Black emits zero at every strength, but an explicit extension preserves the authored
+        // glow even at strength 1, distinguishing it from a missing/default black factor.
+        assert_eq!(m["emissiveFactor"], json!([0.0, 0.0, 0.0]));
+        assert_eq!(m["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"], strength);
     }
     let (mut doc, model) = model(1);
     let body = model.state().bodies[0].name.clone();

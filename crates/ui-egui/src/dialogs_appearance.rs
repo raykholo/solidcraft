@@ -6,7 +6,7 @@
 use crate::dialogs::tool_body::ToolBody;
 use crate::tool_form::{Accessory, Content, Field, Numeric, Swatch};
 use serde_json::{Value, json};
-use solidcraft_engine::doc::emissive::Emissive;
+use solidcraft_engine::doc::emissive::{Emissive, MAX_STRENGTH};
 use solidcraft_engine::doc::pbr_appearance::PbrParameters;
 use solidcraft_engine::doc::{Document, ModelState};
 use solidcraft_engine::{Sel, StepId};
@@ -26,7 +26,7 @@ pub struct Look {
     pub color: [u8; 3],
     pub opacity: f64,
     pub pbr: Option<PbrParameters>,
-    /// Its glow: kept through the dialog, which has no control for it yet.
+    /// Its optional glow, edited independently of the surface colour.
     pub emissive: Option<Emissive>,
 }
 
@@ -88,11 +88,35 @@ fn emissive_json(glow: Emissive) -> Value {
     json!({"color": hex(glow.color()), "strength": glow.strength()})
 }
 
-/// Adds the glow to a look's parameters; without one they stay as they are, which gives no glow.
+/// A complete look explicitly clears its glow when switched off.
 pub(crate) fn add_emissive(params: &mut Value, emissive: Option<Emissive>) {
-    if let Some(glow) = emissive {
-        params["emissive"] = emissive_json(glow);
+    if let Some(params) = params.as_object_mut() {
+        params.insert("emissive".into(), emissive.map(emissive_json).unwrap_or(Value::Null));
     }
+}
+
+/// Keep the field enabled while a fractional strength is being typed through zero.
+/// The command still receives only a validated glow or an explicit null.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GlowDraft {
+    pub enabled: bool,
+    pub color: [u8; 3],
+    pub strength: f64,
+}
+
+impl GlowDraft {
+    pub fn new(glow: Option<Emissive>, surface_color: [u8; 3]) -> Self {
+        Self { enabled: glow.is_some(), color: glow.map_or(surface_color, Emissive::color), strength: glow.map_or(1.0, Emissive::strength) }
+    }
+
+    pub fn emissive(self) -> Result<Option<Emissive>, String> {
+        Emissive::new(self.color, if self.enabled { self.strength } else { 0.0 })
+    }
+}
+
+pub(crate) fn set_emissive(k: &mut Ap, emissive: Option<Emissive>) {
+    k.emissive = emissive;
+    k.glow = GlowDraft::new(emissive, k.color);
 }
 
 fn choose_look(k: &mut Ap, look: &Look) -> Result<(), String> {
@@ -104,7 +128,7 @@ fn choose_look(k: &mut Ap, look: &Look) -> Result<(), String> {
     k.color = look.color;
     k.opacity = look.opacity;
     k.pbr = look.pbr;
-    k.emissive = look.emissive;
+    set_emissive(k, look.emissive);
     if let Some(parameters) = look.pbr {
         k.opaque_parameters = parameters;
     } else {
@@ -237,8 +261,9 @@ pub struct Ap {
     pub color: [u8; 3],
     pub opacity: f64,
     pub pbr: Option<PbrParameters>,
-    /// The look's glow, given back unchanged with its other values.
+    /// The look's optional glow.
     pub emissive: Option<Emissive>,
+    glow: GlowDraft,
     translucent_opacity: f64,
     opaque_parameters: PbrParameters,
     /// The look picked last (its name), if the colour came from one.
@@ -272,28 +297,39 @@ struct DesignList {
     looks: Vec<(Look, usize, Vec<String>)>,
 }
 
+/// The looks currently shown on the picked bodies and faces, including inherited looks.
+fn selected_looks(app: &SolveApp, items: &[Sel]) -> Vec<Option<solidcraft_engine::doc::appearance::Look>> {
+    let state = crate::open_meshing::session_world(&app.session);
+    let body_look = |body: &solidcraft_engine::doc::ModelBody| {
+        app.session.doc.model_body_look(body).or_else(|| {
+            (body.body.paint().is_some() || body.imported.is_some() || body.body.color().is_some()).then(|| {
+                let color =
+                    app.session.doc.body_color(body).map(|rgb| rgb.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)).unwrap_or([196, 199, 204]);
+                solidcraft_engine::doc::appearance::Look::custom(color, app.session.doc.model_body_opacity(body))
+            })
+        })
+    };
+    items
+        .iter()
+        .filter_map(|sel| match sel {
+            Sel::Body { name } => Some(state.body(name).and_then(body_look)),
+            Sel::Face { body, index, .. } => {
+                Some(state.body(body).and_then(|b| {
+                    app.session.doc.face_colors(b).into_iter().find(|(i, _)| i == index).map(|(_, look)| look).or_else(|| body_look(b))
+                }))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// The dialog for the Appearance command.
 pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     (id == "appearance.assign").then(|| {
         let faces = app.session.selection.iter().any(|s| matches!(s, Sel::Face { .. }))
             && !app.session.selection.iter().any(|s| matches!(s, Sel::Body { .. }));
-        let state = crate::open_meshing::session_world(&app.session);
-        let body_look = |body: &solidcraft_engine::doc::ModelBody| {
-            app.session.doc.model_body_look(body).or_else(|| {
-                (body.body.paint().is_some() || body.imported.is_some() || body.body.color().is_some()).then(|| {
-                    let color =
-                        app.session.doc.body_color(body).map(|rgb| rgb.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)).unwrap_or([196, 199, 204]);
-                    solidcraft_engine::doc::appearance::Look::custom(color, app.session.doc.model_body_opacity(body))
-                })
-            })
-        };
-        let existing = app.session.selection.iter().find_map(|sel| match sel {
-            Sel::Body { name } => state.body(name).and_then(body_look),
-            Sel::Face { body, index, .. } => state
-                .body(body)
-                .and_then(|b| app.session.doc.face_colors(b).into_iter().find(|(i, _)| i == index).map(|(_, look)| look).or_else(|| body_look(b))),
-            _ => None,
-        });
+        let looks = selected_looks(app, &app.session.selection);
+        let existing = looks.into_iter().flatten().next();
         (
             Kind::Appearance(Ap {
                 preset_id: None,
@@ -304,6 +340,7 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
                 opacity: existing.as_ref().map_or(1.0, |l| l.opacity),
                 pbr: existing.as_ref().and_then(|l| l.pbr),
                 emissive: existing.as_ref().and_then(|l| l.emissive),
+                glow: GlowDraft::new(existing.as_ref().and_then(|l| l.emissive), existing.as_ref().map_or([196, 199, 204], |l| l.color)),
                 translucent_opacity: existing.as_ref().map_or(1.0, |l| l.opacity),
                 opaque_parameters: existing.as_ref().and_then(|l| l.pbr).unwrap_or_default(),
                 look: existing.map(|l| l.name),
@@ -332,7 +369,7 @@ pub(crate) fn apply_params(targets: &[Sel], color: [u8; 3], opacity: f64, look: 
     if bodies.is_empty() && faces.is_empty() {
         return None;
     }
-    let mut p = json!({"color": hex(color), "pbr": pbr});
+    let mut p = json!({"color": hex(color), "pbr": pbr, "emissive": null});
     if !bodies.is_empty() {
         p["bodies"] = json!(bodies);
     }
@@ -714,6 +751,10 @@ pub(crate) fn look_value_rows(host: &mut impl ToolBody, v: &mut LookValues, capt
 }
 
 pub(crate) fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut Ap, inputs: &[SelInput]) -> bool {
+    let looks = selected_looks(app, inputs.first().map_or(&[], |input| input.items.as_slice()));
+    if looks.first().is_some_and(|first| looks.iter().skip(1).any(|look| look != first)) {
+        host.show([Field::hint("mixed_looks", tr!(app, "render.inspector_set_all"))]);
+    }
     let before = look_state(k);
     let caption = k.look.clone().unwrap_or_else(|| hex(k.color));
     let mut values = LookValues {
@@ -737,6 +778,26 @@ pub(crate) fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut Ap, inp
     }
     if changed.paint {
         k.look = None;
+    }
+    let glow = &mut k.glow;
+    host.show([Field::toggle("glow", tr!(app, "appearance.glow"), &mut glow.enabled).target("appearance:glow")]);
+    let glow_caption = hex(glow.color);
+    host.show([
+        Field::accessory(
+            "glow_colour",
+            Accessory::Paint { label: tr!(app, "appearance.glow_colour"), rgb: &mut glow.color, alpha: None, caption: &glow_caption },
+        )
+        .enabled(glow.enabled),
+        Field::numeric("glow_strength", Numeric::Number(tr!(app, "appearance.glow_strength"), &mut glow.strength, 0.0..=MAX_STRENGTH, 0.01, ""))
+            .enabled(glow.enabled)
+            .target("appearance:glow-strength"),
+    ]);
+    if let Ok(glow) = glow.emissive()
+        && glow != k.emissive
+    {
+        detach_preset(k);
+        k.emissive = glow;
+        k.remove_override = false;
     }
     let picked: Vec<Sel> = inputs.first().map(|i| i.items.clone()).unwrap_or_default();
     {
@@ -1597,7 +1658,7 @@ mod tests {
         assert_eq!(h.app.session.doc.features.len(), 1);
     }
 
-    /// The dialog has no control for a glow, so changing the colour of a glowing look keeps it.
+    /// Surface colour and glow are independent properties of the same look.
     #[test]
     fn a_new_colour_keeps_the_glow() {
         let mut h = crate::scenario::Harness::new();
@@ -1611,6 +1672,133 @@ mod tests {
         h.app.run("appearance.assign", params).unwrap();
         let look = &h.app.session.doc.appearances.bodies["Body1"];
         assert_eq!((look.color, look.emissive), ([20, 30, 40], Emissive::new([255, 40, 0], 3.0).unwrap()));
+    }
+
+    #[test]
+    fn glow_controls_edit_colour_strength_and_clear_with_one_undo() {
+        let mut h = crate::scenario::Harness::new();
+        h.call("ui.resize", json!({"width":1280,"height":900}));
+        h.app.run("solid.box", json!({"length":17,"width":11,"height":7})).unwrap();
+        h.app.run("appearance.assign", json!({"bodies":["Body1"],"color":"#182c40","opacity":0.37})).unwrap();
+        h.app.session.selection = vec![Sel::Body { name: "Body1".into() }];
+        let original = h.app.session.doc.appearances.bodies["Body1"].clone();
+        let undo = h.app.session.undo.len();
+        h.app.start("appearance.assign");
+        h.frames(3);
+        let Kind::Appearance(k) = &h.app.dialog.as_ref().unwrap().kind else { panic!("appearance editor") };
+        assert!(k.emissive.is_none(), "glow starts off");
+        h.step(&json!({"click":{"handle":"dialog:Glow"}})).unwrap();
+        h.step(&json!({"click":{"handle":"dialog:widget:Glow strength"}})).unwrap();
+        h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
+        // Typing a fraction passes through zero without disabling the focused field.
+        for text in ["0", ".", "5"] {
+            h.step(&json!({"text":text})).unwrap();
+        }
+        h.step(&json!({"key":"Tab"})).unwrap();
+        assert_eq!(h.app.session.doc.appearances.bodies["Body1"].emissive.unwrap().strength(), 0.5);
+        h.step(&json!({"click":{"handle":"dialog:widget:Glow strength"}})).unwrap();
+        h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
+        h.step(&json!({"text":"3.25"})).unwrap();
+        h.step(&json!({"key":"Tab"})).unwrap();
+        h.step(&json!({"click":{"handle":"dialog:color:Glow colour"}})).unwrap();
+        h.step(&json!({"click":{"handle":"color:hex"}})).unwrap();
+        h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
+        h.frame_with(vec![egui::Event::Paste("#27a54d".into())]);
+        h.step(&json!({"click":{"handle":"dialog:color:Glow colour"}})).unwrap();
+        h.step(&json!({"widget":"OK"})).unwrap();
+        // Hex 27/a5/4d is 39/165/77; the entered strength is copied without scaling
+        // the surface colour or opacity. All live edits form one undo step.
+        let glow = Emissive::new([39, 165, 77], 3.25).unwrap();
+        let mut expected = original.clone();
+        expected.emissive = glow;
+        assert_eq!(h.app.session.doc.appearances.bodies["Body1"], expected);
+        assert_eq!(h.app.session.undo.len(), undo + 1);
+        for cancel in [true, false] {
+            h.app.session.selection = vec![Sel::Body { name: "Body1".into() }];
+            h.app.start("appearance.assign");
+            h.frames(3);
+            let Kind::Appearance(k) = &h.app.dialog.as_ref().unwrap().kind else { panic!("appearance editor") };
+            assert_eq!(k.emissive, glow, "reopening preserves both glow values");
+            h.step(&json!({"click":{"handle":"dialog:Glow"}})).unwrap();
+            let dialog = h.app.dialog.as_ref().unwrap();
+            let Kind::Appearance(k) = &dialog.kind else { panic!("appearance editor") };
+            let params = selected_params(k, &dialog.inputs[0].items).unwrap();
+            assert_eq!(params.get("emissive"), Some(&Value::Null), "off explicitly clears glow");
+            assert_eq!(h.app.session.doc.appearances.bodies["Body1"], original);
+            h.step(&json!({"widget":if cancel {"Cancel"} else {"OK"}})).unwrap();
+            assert_eq!(h.app.session.undo.len(), undo + if cancel { 1 } else { 2 });
+            if cancel {
+                assert_eq!(h.app.session.doc.appearances.bodies["Body1"], expected);
+            }
+        }
+        h.app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(h.app.session.doc.appearances.bodies["Body1"], expected);
+    }
+
+    #[test]
+    fn mixed_dialog_looks_explain_that_edits_set_all_selected_targets() {
+        let mut h = crate::scenario::Harness::new();
+        h.call("ui.resize", json!({"width":960,"height":640}));
+        for (body, x, strength) in [("One", 0, 2.0), ("Two", 30, 4.0)] {
+            h.app.run("solid.box", json!({"body_name":body,"length":7,"width":11,"height":17,"corner":[x,0,0]})).unwrap();
+            h.app.run("appearance.assign", json!({"bodies":[body],"color":"#182c40","emissive":{"color":[39,165,77],"strength":strength}})).unwrap();
+        }
+        h.app.session.selection = vec![Sel::Body { name: "One".into() }, Sel::Body { name: "Two".into() }];
+        let before = h.app.session.doc.to_json();
+        let undo = h.app.session.undo.len();
+        h.app.start("appearance.assign");
+        h.frames(3);
+        assert!(h.widget(h.app.tr_by_id("render.inspector_set_all")).is_some());
+        h.step(&json!({"widget":"Cancel"})).unwrap();
+        assert_eq!(h.app.session.doc.to_json(), before);
+        assert_eq!(h.app.session.undo.len(), undo);
+    }
+
+    #[test]
+    fn a_configuration_restores_a_glow_authored_in_the_dialog() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("solid.box", json!({"length":13,"width":17,"height":19})).unwrap();
+        h.app.run("appearance.assign", json!({"bodies":["Body1"],"color":"#182c40"})).unwrap();
+        h.app.session.selection = vec![Sel::Body { name: "Body1".into() }];
+        h.app.start("appearance.assign");
+        h.frames(3);
+        h.step(&json!({"click":{"handle":"dialog:Glow"}})).unwrap();
+        h.step(&json!({"widget":"OK"})).unwrap();
+        // A new glow copies the existing surface's sRGB bytes and starts at unit strength.
+        // This assertion requires the control to author a glow, rather than merely round-tripping None.
+        let glow = h.app.session.doc.appearances.bodies["Body1"].emissive.unwrap();
+        assert_eq!((glow.color(), glow.strength()), ([24, 44, 64], 1.0));
+        h.app.run("config.configure", json!({"appearances":["Body1"]})).unwrap();
+        h.app.start("appearance.assign");
+        h.frames(3);
+        h.step(&json!({"click":{"handle":"dialog:Glow"}})).unwrap();
+        h.step(&json!({"widget":"OK"})).unwrap();
+        assert!(h.app.session.doc.appearances.bodies["Body1"].emissive.is_none());
+        assert!(!h.app.session.doc.configuration_matches());
+        let mut reopened = solidcraft_engine::doc::format::read(&h.app.session.doc.to_json()).unwrap();
+        reopened.apply_configuration("Default").unwrap();
+        assert_eq!(reopened.appearances.bodies["Body1"].emissive, Some(glow));
+        assert!(reopened.configuration_matches());
+    }
+
+    #[test]
+    fn opening_a_components_glowing_look_keeps_its_control_draft() {
+        let mut h = crate::scenario::Harness::new();
+        let id = h.app.run("component.create", json!({"name":"Lamp"})).unwrap()["component"].as_u64().unwrap();
+        h.app.run("solid.box", json!({"length":7,"width":11,"height":17})).unwrap();
+        let glow = json!({"color":[39,165,77],"strength":3.25});
+        h.app.run("appearance.assign", json!({"components":["Lamp"],"color":"#182c40","emissive":glow})).unwrap();
+        let before = h.app.session.doc.to_json();
+        let undo = h.app.session.undo.len();
+        h.call("ui.menu", json!({"x":300,"y":300,"target":{"type":"component","id":id}}));
+        h.call("ui.menuPick", json!({"item":"Appearance"}));
+        h.frames(3);
+        let Kind::Appearance(k) = &h.app.dialog.as_ref().unwrap().kind else { panic!("appearance editor") };
+        assert_eq!(k.component.as_deref(), Some("Lamp"));
+        assert_eq!(k.glow.emissive().unwrap(), Emissive::new([39, 165, 77], 3.25).unwrap());
+        assert_eq!(h.app.session.doc.to_json(), before, "opening must not replace the component's glow");
+        assert_eq!(h.app.session.undo.len(), undo);
+        h.step(&json!({"widget":"Cancel"})).unwrap();
     }
 
     #[test]

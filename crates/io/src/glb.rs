@@ -131,7 +131,7 @@ impl GlbMaterial {
     }
 
     /// The glTF material: linear base colour, metallic and roughness, alpha blending when the
-    /// look is not opaque, its glow, and the extensions IOR, glass and a glow above 1 need.
+    /// look is not opaque, its glow, and the extensions IOR, glass and a separate glow strength need.
     fn json(&self) -> Value {
         let [r, g, b] = match &self.glass {
             Some(glass) => glass.tint.map(unit),
@@ -153,11 +153,14 @@ impl GlbMaterial {
             extensions.insert("KHR_materials_ior".into(), json!({"ior": self.ior}));
         }
         if let Some(glow) = self.emissive {
-            // glTF's factor ends at 1: a stronger glow has the full colour, and its strength in the
-            // extension.
+            // Keep colour and strength separate even below 1, so import can recover the authored
+            // sRGB colour without quantising a dimmed factor to a different colour.
             let strength = glow.strength();
-            m["emissiveFactor"] = json!(glow.color().map(|c| unit(solidcraft_color::srgb::decode8(c) * strength.min(1.0))));
-            if strength > 1.0 {
+            let color = glow.color();
+            m["emissiveFactor"] = json!(color.map(solidcraft_color::srgb::decode8));
+            // Black with explicit strength also keeps an authored glow distinct from glTF's
+            // default black factor, which means no glow.
+            if strength != 1.0 || color == [0; 3] {
                 extensions.insert("KHR_materials_emissive_strength".into(), json!({"emissiveStrength": strength}));
             }
         }

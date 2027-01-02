@@ -3603,6 +3603,77 @@ mod tests {
     }
 
     #[test]
+    fn configuration_glow_is_captured_switched_and_saved_with_the_look() {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 13, "width": 17, "height": 19}));
+        let body = s.model.state().bodies.first().unwrap().name.clone();
+        let appearance = format!("appearance:{body}");
+        // These authored values are the expectations: configuration changes copy the
+        // sRGB bytes and scalar unchanged; they do not derive glow from the base colour.
+        let glow = json!({"color": [91, 173, 29], "strength": 2.75});
+        let brighter = json!({"color": [7, 101, 233], "strength": 6.25});
+        run(&mut s, "appearance.assign", json!({"bodies": [body], "name": "Signal", "color": [28, 46, 74], "emissive": glow}));
+        run(&mut s, "config.configure", json!({"appearances": [body]}));
+        run(
+            &mut s,
+            "config.row",
+            json!({"name": "Off", "from": "Default", "values": {
+                appearance.clone(): {"name": "Signal", "color": [28, 46, 74], "emissive": null}
+            }}),
+        );
+        run(
+            &mut s,
+            "config.row",
+            json!({"name": "Bright", "from": "Default", "values": {
+                appearance: {"name": "Signal", "color": [28, 46, 74], "emissive": brighter}
+            }}),
+        );
+        let current_glow = |s: &Session| serde_json::to_value(s.doc.appearances.bodies.get(&body).unwrap().emissive).unwrap();
+        assert_eq!(current_glow(&s), glow);
+        assert!(s.doc.configuration_matches());
+        run(&mut s, "config.activate", json!({"row": "Bright"}));
+        assert_eq!(current_glow(&s), brighter);
+        assert_eq!(s.doc.appearances.bodies.get(&body).unwrap().color, [28, 46, 74]);
+        assert!(s.doc.configuration_matches());
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(current_glow(&s), glow);
+        assert!(s.doc.configuration_matches());
+        run(&mut s, "config.activate", json!({"row": "Off"}));
+        assert_eq!(current_glow(&s), Value::Null);
+        assert!(s.doc.configuration_matches());
+        run(&mut s, "config.activate", json!({"row": "Default"}));
+        assert_eq!(current_glow(&s), glow);
+
+        let mut reopened = solidcraft_doc::format::read(&s.doc.to_json()).unwrap();
+        for (row, expected) in [("Bright", brighter), ("Off", Value::Null), ("Default", glow)] {
+            reopened.apply_configuration(row).unwrap();
+            assert_eq!(serde_json::to_value(reopened.appearances.bodies.get(&body).unwrap().emissive).unwrap(), expected);
+            assert!(reopened.configuration_matches());
+        }
+    }
+
+    #[test]
+    fn configuration_update_from_design_captures_a_glow_change() {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 11, "width": 23, "height": 7}));
+        let body = s.model.state().bodies.first().unwrap().name.clone();
+        run(&mut s, "appearance.assign", json!({"bodies": [body], "name": "Signal", "color": [37, 71, 109]}));
+        run(&mut s, "config.configure", json!({"appearances": [body]}));
+        // The base colour and name stay fixed: glow alone changes the row's match.
+        // Capturing the design copies exactly these authored colour bytes and strength.
+        let glow = json!({"color": [149, 61, 203], "strength": 4.5});
+        run(&mut s, "appearance.assign", json!({"bodies": [body], "name": "Signal", "color": [37, 71, 109], "emissive": glow}));
+        assert!(!s.doc.configuration_matches());
+        run(&mut s, "config.update_from_design", json!({"row": "Default"}));
+        assert!(s.doc.configuration_matches());
+        run(&mut s, "appearance.assign", json!({"bodies": [body], "name": "Signal", "color": [37, 71, 109], "emissive": null}));
+        assert!(!s.doc.configuration_matches());
+        run(&mut s, "config.activate", json!({"row": "Default"}));
+        assert_eq!(serde_json::to_value(s.doc.appearances.bodies.get(&body).unwrap().emissive).unwrap(), glow);
+        assert!(s.doc.configuration_matches());
+    }
+
+    #[test]
     fn configuration_styles_reject_hostile_values_without_changes() {
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10}));
@@ -3614,9 +3685,24 @@ mod tests {
             json!({"name": "Bad", "values": {material: "Unobtainium"}}),
             json!({"name": "Bad", "values": {appearance.clone(): "#oops"}}),
             json!({"name": "Bad", "values": {appearance.clone(): {"name": "Invalid", "color": [1, 2, 300], "opacity": 1}}}),
-            json!({"name": "Bad", "values": {appearance: {"name": "Invalid", "color": [1, 2, 3], "opacity": -1}}}),
+            json!({"name": "Bad", "values": {appearance.clone(): {"name": "Invalid", "color": [1, 2, 3], "opacity": -1}}}),
             json!({"name": "Default", "rename": ""}),
         ] {
+            let before = s.doc.clone();
+            assert!(s.execute("config.row", &params).is_err(), "{params}");
+            assert_eq!(s.doc, before);
+        }
+        // A saved glow needs three byte channels and a strength above 0 and at most 10000.
+        for emissive in [
+            json!({"color": [256, 0, 0], "strength": 1}),
+            json!({"color": [1, 2, 3], "strength": 0}),
+            json!({"color": [1, 2, 3], "strength": -1}),
+            json!({"color": [1, 2, 3], "strength": 10001}),
+            json!({"color": [1, 2, 3], "strength": "strong"}),
+        ] {
+            let params = json!({"name": "Bad", "values": {
+                appearance.clone(): {"name": "Invalid", "color": [1, 2, 3], "emissive": emissive}
+            }});
             let before = s.doc.clone();
             assert!(s.execute("config.row", &params).is_err(), "{params}");
             assert_eq!(s.doc, before);

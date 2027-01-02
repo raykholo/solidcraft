@@ -376,7 +376,7 @@ pub fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut Ap, inputs: &[
                     k.color = look.color;
                     k.opacity = look.opacity;
                     k.pbr = look.pbr;
-                    k.emissive = None;
+                    crate::dialogs_appearance::set_emissive(k, None);
                     k.look = Some(look.name.clone());
                     k.preset_id = None;
                     k.remove_override = false;

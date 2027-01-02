@@ -1,0 +1,42 @@
+{
+  "en": {
+    "appearance.glow": "Glow",
+    "appearance.glow_colour": "Glow colour",
+    "appearance.glow_strength": "Glow strength"
+  },
+  "ar": {
+    "appearance.glow": "توهج",
+    "appearance.glow_colour": "لون التوهج",
+    "appearance.glow_strength": "شدة التوهج"
+  },
+  "de": {
+    "appearance.glow": "Leuchten",
+    "appearance.glow_colour": "Leuchtfarbe",
+    "appearance.glow_strength": "Leuchtstärke"
+  },
+  "he": {
+    "appearance.glow": "זוהר",
+    "appearance.glow_colour": "צבע הזוהר",
+    "appearance.glow_strength": "עוצמת הזוהר"
+  },
+  "ja": {
+    "appearance.glow": "発光",
+    "appearance.glow_colour": "発光色",
+    "appearance.glow_strength": "発光の強さ"
+  },
+  "ko": {
+    "appearance.glow": "발광",
+    "appearance.glow_colour": "발광 색상",
+    "appearance.glow_strength": "발광 강도"
+  },
+  "vi": {
+    "appearance.glow": "Phát sáng",
+    "appearance.glow_colour": "Màu phát sáng",
+    "appearance.glow_strength": "Cường độ phát sáng"
+  },
+  "zh": {
+    "appearance.glow": "发光",
+    "appearance.glow_colour": "发光颜色",
+    "appearance.glow_strength": "发光强度"
+  }
+}

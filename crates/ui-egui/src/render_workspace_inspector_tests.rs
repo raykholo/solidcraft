@@ -2536,6 +2536,117 @@ fn appearance_inspector_optical_colour_and_opacity_edits_commit_once_with_shared
 }
 
 #[test]
+fn appearance_inspector_glow_edits_preserve_the_surface_and_undo() {
+    use solidcraft_engine::Sel;
+    use solidcraft_engine::doc::emissive::Emissive;
+    let mut h = fixture();
+    h.app.run("appearance.assign", json!({"bodies":["Subject"],"color":"#182c40","opacity":0.37})).unwrap();
+    let original = h.app.session.doc.appearances.bodies["Subject"].clone();
+    h.app.session.selection = vec![Sel::Body { name: "Subject".into() }];
+    {
+        let selection = super::super::object_selection(&h.app);
+        super::super::selection_editor(&mut h.app, &selection);
+    }
+    h.app.run("view.render_stage", json!({"stage":"look"})).unwrap();
+    h.frames(3);
+    let undo = h.app.session.undo.len();
+    reveal_inspector_target(&mut h, "render:appearance:glow");
+    h.step(&json!({"click":{"handle":"render:appearance:glow"}})).unwrap();
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+    let strength = format!("dialog:scalar:{}", h.app.tr_by_id("appearance.glow_strength"));
+    reveal_inspector_target(&mut h, &strength);
+    h.step(&json!({"click":{"handle":strength}})).unwrap();
+    h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
+    for text in ["0", ".", "5"] {
+        h.step(&json!({"text":text})).unwrap();
+    }
+    h.step(&json!({"key":"Enter"})).unwrap();
+    assert_eq!(h.app.session.doc.appearances.bodies["Subject"].emissive.unwrap().strength(), 0.5);
+    for (text, expected) in [("NaN", 0.5), ("10001", 10_000.0), ("3.75", 3.75)] {
+        reveal_inspector_target(&mut h, &strength);
+        h.step(&json!({"click":{"handle":strength}})).unwrap();
+        h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
+        h.step(&json!({"text":text})).unwrap();
+        h.step(&json!({"key":"Enter"})).unwrap();
+        assert_eq!(h.app.session.doc.appearances.bodies["Subject"].emissive.unwrap().strength(), expected);
+    }
+    let at = reveal_inspector_target(&mut h, &strength).center();
+    let before_drag = h.app.session.doc.appearances.bodies["Subject"].clone();
+    let undo = h.app.session.undo.len();
+    h.step(&json!({"drag":[[at.x,at.y],[at.x+20.0,at.y]],"steps":12})).unwrap();
+    assert_eq!(h.app.session.undo.len(), undo + 1, "one strength drag is one undo step");
+    assert_ne!(h.app.session.doc.appearances.bodies["Subject"].emissive, before_drag.emissive);
+    h.app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(h.app.session.doc.appearances.bodies["Subject"], before_drag);
+    h.frames(3);
+    let colour = format!("dialog:color:{}", h.app.tr_by_id("appearance.glow_colour"));
+    reveal_inspector_target(&mut h, &colour);
+    h.step(&json!({"click":{"handle":colour}})).unwrap();
+    appearance_picker_paste(&mut h, "#27a54d");
+    h.step(&json!({"key":"Enter"})).unwrap();
+    h.step(&json!({"click":{"handle":colour}})).unwrap();
+    // Hex 27/a5/4d is 39/165/77. Glow stores those bytes and the typed scalar;
+    // the surface colour, opacity and all other look properties remain authored.
+    let mut expected = original.clone();
+    expected.emissive = Emissive::new([39, 165, 77], 3.75).unwrap();
+    assert_eq!(h.app.session.doc.appearances.bodies["Subject"], expected);
+    let undo = h.app.session.undo.len();
+    reveal_inspector_target(&mut h, "render:appearance:glow");
+    h.step(&json!({"click":{"handle":"render:appearance:glow"}})).unwrap();
+    assert_eq!(h.app.session.doc.appearances.bodies["Subject"], original);
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+    h.app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(h.app.session.doc.appearances.bodies["Subject"], expected);
+}
+
+#[test]
+fn mixed_glows_are_inert_until_edited_in_a_small_inspector() {
+    use solidcraft_engine::Sel;
+    let mut h = fixture();
+    h.call("ui.resize", json!({"width":960,"height":640}));
+    h.app.run("solid.box", json!({"body_name":"Other","length":5,"width":5,"height":5,"corner":[30,0,0]})).unwrap();
+    for (body, strength) in [("Subject", 2.0), ("Other", 4.0)] {
+        h.app.run("appearance.assign", json!({"bodies":[body],"color":"#182c40","emissive":{"color":[39,165,77],"strength":strength}})).unwrap();
+    }
+    h.app.session.selection = vec![Sel::Body { name: "Subject".into() }, Sel::Body { name: "Other".into() }];
+    {
+        let selection = super::super::object_selection(&h.app);
+        super::super::selection_editor(&mut h.app, &selection);
+    }
+    h.app.run("view.render_stage", json!({"stage":"look"})).unwrap();
+    h.frames(3);
+    let before = h.app.session.doc.to_json();
+    let undo = h.app.session.undo.len();
+    let strength = format!("dialog:scalar:{}", h.app.tr_by_id("appearance.glow_strength"));
+    reveal_inspector_target(&mut h, &strength);
+    h.step(&json!({"click":{"handle":strength}})).unwrap();
+    h.step(&json!({"key":"Tab"})).unwrap();
+    assert_eq!(h.app.session.doc.to_json(), before, "leaving the mixed strength untouched is inert");
+    assert_eq!(h.app.session.undo.len(), undo);
+    reveal_inspector_target(&mut h, &strength);
+    h.step(&json!({"click":{"handle":strength}})).unwrap();
+    h.step(&json!({"text":"2"})).unwrap();
+    h.step(&json!({"key":"Enter"})).unwrap();
+    // Typing the first body's existing strength still replaces the other body's mixed value.
+    for body in ["Subject", "Other"] {
+        assert_eq!(h.app.session.doc.appearances.bodies[body].emissive.unwrap().strength(), 2.0);
+    }
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+    h.app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(h.app.session.doc.to_json(), before);
+    h.app.run("appearance.assign", json!({"bodies":["Other"],"color":"#182c40","emissive":null})).unwrap();
+    h.frames(3);
+    let before = h.app.session.doc.to_json();
+    let undo = h.app.session.undo.len();
+    reveal_inspector_target(&mut h, "render:appearance:glow");
+    h.step(&json!({"click":{"handle":"render:appearance:glow"}})).unwrap();
+    assert!(h.app.session.doc.appearances.bodies["Other"].emissive.is_some(), "a mixed checkbox sets every target on");
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+    h.app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(h.app.session.doc.to_json(), before);
+}
+
+#[test]
 fn appearance_inspector_hex_edits_validate_and_commit_once() {
     use solidcraft_engine::Sel;
     let mut h = fixture();

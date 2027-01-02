@@ -15,7 +15,7 @@
 //!
 //! Materials: one body per mesh and material; the material's base colour (linear in glTF,
 //! sRGB here), alpha (blended materials only) and metallic/roughness factors give the body's
-//! look. Textures are not read.
+//! look. Emissive colour and strength give its glow. Textures are not read.
 
 use solidcraft_geom::prelude::*;
 use std::collections::HashMap;
@@ -221,6 +221,9 @@ pub fn read_gltf(bytes: &[u8], file: &str, load: Loader<'_>) -> Result<GltfImpor
     }
     if doc.textures().len() > 0 {
         warnings.push("textures are not imported: bodies take their materials' base colours".into());
+    }
+    if doc.materials().any(|m| m.emissive_texture().is_some()) {
+        warnings.push("emissive textures are not imported: glow uses only the material's emissive colour and strength".into());
     }
     if doc.skins().len() > 0 || doc.animations().len() > 0 {
         warnings.push("skins and animations are not imported: meshes are placed in their rest pose".into());
@@ -1409,7 +1412,7 @@ fn srgb(c: f32) -> u8 {
     solidcraft_color::srgb::encode8(if c.is_finite() { f64::from(c) } else { 0.8 })
 }
 
-/// A material's look: base colour, alpha when blended, metallic/roughness when opaque.
+/// A material's look: base colour, alpha when blended, metallic/roughness when opaque, and glow.
 fn look_of(m: &gltf::Material<'_>) -> Look {
     let pbr = m.pbr_metallic_roughness();
     let [r, g, b, a] = pbr.base_color_factor();
@@ -1425,7 +1428,27 @@ fn look_of(m: &gltf::Material<'_>) -> Look {
             solidcraft_doc::pbr_appearance::PbrParameters::new(finite(pbr.metallic_factor(), 1.0), finite(pbr.roughness_factor(), 1.0), 1.5).ok()
         })
         .flatten();
-    Look { name, color, opacity, pbr, emissive: None, origin: None }
+    Look { name, color, opacity, pbr, emissive: emissive_of(m), origin: None }
+}
+
+/// glTF's emissive factor is linear light. Black without an explicit strength is off; an
+/// authored black glow keeps its explicit strength. A missing strength is 1. Ignore hostile
+/// factors or strengths rather than storing an invalid look.
+fn emissive_of(m: &gltf::Material<'_>) -> Option<solidcraft_doc::emissive::Emissive> {
+    let factor = m.emissive_factor();
+    if factor.iter().any(|c| !c.is_finite() || !(0.0..=1.0).contains(c)) {
+        return None;
+    }
+    // The generic extension preserves f64 strengths, including those a float32 would round.
+    let strength = match m.extension_value("KHR_materials_emissive_strength") {
+        None if factor == [0.0; 3] => return None,
+        None => 1.0,
+        Some(extension) => match extension.as_object()?.get("emissiveStrength") {
+            None => 1.0,
+            Some(value) => value.as_f64()?,
+        },
+    };
+    solidcraft_doc::emissive::Emissive::new(factor.map(srgb), strength).ok().flatten()
 }
 
 /// A GLB container of `json` and an optional binary chunk (each padded to four bytes).
