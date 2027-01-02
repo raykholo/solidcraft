@@ -13,6 +13,7 @@
 //! - in the overhang: `[7.5 + t, 22.5 − t] × [17.5 − t, 17.5 + o − t] × [35 + t, 42.5 − t]`
 //!
 //! The shell's volume is the solid's volume less those three boxes.
+use cad_geom::vec_geom::Vec3Geom;
 use serde_json::json;
 use solidcraft_engine::Session;
 
@@ -99,6 +100,135 @@ fn a_shell_thicker_than_half_a_rib_in_the_middle_of_a_face_keeps_the_rib_solid()
 
 fn volume(s: &Session) -> f64 {
     s.model.state().bodies.iter().map(|b| solidcraft_kernel::measure(&b.body).map(|m| m.volume).unwrap_or(f64::NAN)).sum()
+}
+
+/// The reported drafted hexagon, with every decimal pick retained. Reflecting X also
+/// reverses the sketch winding and exchanges the two uses of each upright seam.
+fn rounded_chamfer_hexagon(mirror: bool) -> Session {
+    let mut s = crate::session();
+    let mut points = [
+        [12.967287045998997, -22.459999999999997],
+        [25.934574091997987, 0.0],
+        [12.967287045998997, 22.459999999999997],
+        [-12.967287045998988, 22.46],
+        [-25.934574091997987, 3.176069314901521e-15],
+        [-12.967287045999004, -22.45999999999999],
+        [12.967287045998997, -22.459999999999997],
+    ];
+    let mut upright = [
+        [12.948891929342226, -22.428138723339313, 6.085],
+        [25.897783858684445, 0.0, 6.085],
+        [12.948891929342226, 22.428138723339313, 6.085],
+        [-12.948891929342217, 22.428138723339316, 6.085],
+        [-25.897783858684445, 3.1715638107547895e-15, 6.085],
+        [-12.948891929342233, -22.428138723339305, 6.085],
+    ];
+    if mirror {
+        for p in &mut points {
+            p[0] = -p[0];
+        }
+        for p in &mut upright {
+            p[0] = -p[0];
+        }
+    }
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+    run(&mut s, "sketch.line", json!({"points": points}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 12.17, "operation": "new", "body_name": "T", "taper": "-0.3 deg"}));
+    run(&mut s, "solid.fillet", json!({"edges": upright, "radius": 4.3}));
+    run(&mut s, "solid.chamfer", json!({"edges": [[0.0, -22.46, 0.0]], "distance": 0.85}));
+    run(&mut s, "solid.fillet", json!({"edges": [[0.0, -22.455549430743293, 0.8499883484103127]], "radius": 0.281}));
+    sound(&s);
+    s
+}
+
+/// Hand derivation, in mm: s = tan(0.3 degrees), N = sqrt(1+s²), c = cos(30 degrees).
+/// The side and chamfer insets obey q+s z = a-w N and q+(s-N)z = a-d-w M,
+/// where a=22.46, d=0.85 and M=sqrt(1+(s-N)²). Thus their common height is
+/// z=(d+w(M-N))/N. The tilted upright cylinder has L=sqrt(1+(s/c)²),
+/// beta=atan(1/(2cL)), centre x=(a-4.3N-s z)/c, and inset radius 4.3-w.
+/// Its tangent seam therefore meets the chamfer at
+/// (x+(4.3-w)L cos(beta), +/-(4.3-w)sin(beta), z), rotated six ways.
+/// Both incident edge ends must be there: the tangent plane and cylinder share
+/// exactly this generator, so no short connecting edge belongs between them.
+///
+/// Volume enclosure, independently of the reported volume: above z=2 the chamfer
+/// is inactive, since its rise is at most d+w(sqrt(2)/(1-s/c)-1) < 2.
+/// The small convex round collapses (0.281 < w). The cavity section there is
+/// A(z)=2 sqrt(3)(a-wN-s z)² - 6L(4.3-w)²(tan(beta)-beta).
+/// The last term is the six elliptical corner losses: a circular corner loses
+/// r²(tan(beta)-beta), and the ellipse's affine map has determinant L.
+/// Integrating A gives F below. Below z=2, the cavity is contained in the same
+/// unchamfered section. It contains a cylinder of radius
+/// rho=a-sH-d-0.281-w: the original contains the concentric cylinder of radius
+/// a-sH-d-0.281, and erosion by w retains its concentric inset. The upright
+/// rounds lie outside that cylinder; allowing the whole small-round radius is
+/// conservative. Hence F(H-w)-F(2)+2 pi rho² <= cavity <= F(H-w).
+/// These are bounds on volume removed, not a claim that 5678.337 is exact.
+fn check_rounded_chamfer_hexagon_shell(wall: f64, mirror: bool) {
+    let mut s = rounded_chamfer_hexagon(mirror);
+    let before = volume(&s);
+    run(&mut s, "solid.shell", json!({"body": "T", "faces": [[0.0, 0.0, 0.0]], "thickness": wall}));
+    sound(&s);
+    let slope = 0.3_f64.to_radians().tan();
+    let n = (1.0 + slope * slope).sqrt();
+    let c = 30.0_f64.to_radians().cos();
+    let l = (1.0 + (slope / c).powi(2)).sqrt();
+    let beta = (1.0 / (2.0 * c * l)).atan();
+    let k = slope - n;
+    let m = (1.0 + k * k).sqrt();
+    let z = (0.85 + wall * (m - n)) / n;
+    let radius = 4.3 - wall;
+    let x = (22.46 - 4.3 * n - slope * z) / c + radius * l * beta.cos();
+    let y = radius * beta.sin();
+    let state = s.model.state();
+    let body = &state.bodies[0].body;
+    let query = solidcraft_kernel::query::Query::of(body);
+    let mut ends = Vec::new();
+    for edge in 0..query.record().edges.len() {
+        let interval = query.edge_interval(edge).unwrap();
+        for t in interval {
+            if let Some((p, _)) = query.edge_at(edge, t) {
+                ends.push(p);
+            }
+        }
+    }
+    for sector in 0..6 {
+        let angle = f64::from(sector) * std::f64::consts::PI / 3.0;
+        for sign in [-1.0, 1.0] {
+            let corner = cad_values::Vec3::new(x * angle.cos() - sign * y * angle.sin(), x * angle.sin() + sign * y * angle.cos(), z);
+            let near: Vec<_> = ends.iter().filter(|p| (**p - corner).length() < 0.01).collect();
+            assert!(near.len() >= 2, "wall {wall}, mirror {mirror}: missing incident ends at {corner:?}");
+            for p in near {
+                assert!((*p - corner).length() < 4e-5, "wall {wall}, mirror {mirror}: {p:?} off {corner:?}");
+            }
+        }
+    }
+    let loss = 6.0 * l * radius * radius * (beta.tan() - beta);
+    let a = 22.46 - wall * n;
+    let f = |h: f64| 2.0 * 3.0_f64.sqrt() * (a * a * h - a * slope * h * h + slope * slope * h.powi(3) / 3.0) - loss * h;
+    let rho = 22.46 - slope * 12.17 - 0.85 - 0.281 - wall;
+    let upper = f(12.17 - wall);
+    let lower = upper - f(2.0) + 2.0 * std::f64::consts::PI * rho * rho;
+    let removed = before - volume(&s);
+    assert!(removed >= lower && removed <= upper, "wall {wall}, mirror {mirror}: removed {removed}, enclosure [{lower}, {upper}]");
+}
+
+#[test]
+fn drafted_hexagon_with_rounded_chamfer_shell_has_one_corner() {
+    check_rounded_chamfer_hexagon_shell(1.7, false);
+}
+
+#[test]
+fn mirrored_drafted_hexagon_with_rounded_chamfer_shell_has_one_corner() {
+    check_rounded_chamfer_hexagon_shell(1.7, true);
+}
+
+/// The reported 1.6 mm neighbour already builds; its seam ends must satisfy the
+/// same equations, rather than accepting micrometre gaps because a merge fits.
+#[test]
+fn thinner_drafted_hexagon_with_rounded_chamfer_keeps_its_shell_and_corners() {
+    check_rounded_chamfer_hexagon_shell(1.6, false);
 }
 
 fn sound(s: &Session) {
