@@ -1535,6 +1535,22 @@ fn bites(
     let tol = b.tolerance().max(MIN_SECTION_TOL);
     let sides = rim_sides(k, b, c, rim)?;
     let found = bitten(&sides, tol);
+    eprintln!(
+        "T42802 B face={:?} contact={:?} tol={tol:e} sides={} found={}",
+        c.face,
+        c.contact,
+        sides.len(),
+        found.len()
+    );
+    for ((side, line), &(e, _)) in with_lines(&sides, tol).iter().zip(rim) {
+        eprintln!(
+            "T42802 B  edge {e:?} n={} straight={} first={:?} mid={:?}",
+            side.len(),
+            line.is_some(),
+            side.first(),
+            side.get(side.len() / 2)
+        );
+    }
     if found.is_empty() {
         return Ok(Vec::new());
     }
@@ -1544,11 +1560,13 @@ fn bites(
         let rim_points = edges.iter().filter_map(|&i| sides.get(i));
         let rim_points = rim_points.flatten().copied();
         let Some(opening) = Opening::of(c, line, turns == Some(true), tol, rim_points) else {
+            eprintln!("T42802 B  no opening, turns={turns:?} line={line:?}");
             continue;
         };
         let edges: Vec<(EdgeId, OrientType)> =
             edges.iter().filter_map(|&i| rim.get(i)).copied().collect();
         let Some(columns) = round_hole(k, b, c, faces, &edges, tol)? else {
+            eprintln!("T42802 B  no round hole");
             continue;
         };
         let [u, v] = opening.middle();
@@ -1579,7 +1597,12 @@ fn round_hole(
     let mut cone = false;
     for &(e, _) in edges {
         // (an edge the face rises at is the foot of what stands beside it)
-        if is_concave_edge(k, b, e)? {
+        let concave = is_concave_edge(k, b, e);
+        eprintln!(
+            "T42802 B  edge {e:?} concave={concave:?} faces={:?}",
+            edge::faces(b, e, None)
+        );
+        if concave? {
             return Ok(None);
         }
         let beyond = edge::faces(b, e, None)?;
@@ -1592,7 +1615,10 @@ fn round_hole(
                 cone = true;
                 continue;
             }
-            _ => return Ok(None),
+            other => {
+                eprintln!("T42802 B  wall {wall:?} support={other:?}");
+                return Ok(None);
+            }
         };
         let axis = placement.z_axis();
         let axis = if axis.dot(up) < 0.0 { -axis } else { axis };
@@ -1766,7 +1792,11 @@ pub fn raised(k: &Kernel, b: &mut Brep, c: &CarriedFace, picked: EdgeId) -> Resu
             let rim: Vec<(EdgeId, OrientType)> = uses.by_ref().take(count).collect();
             if i == 0 {
                 if faces.len() == 1 {
-                    out.bites = ignored(bites(k, b, c, &faces, &rim))?.unwrap_or_default();
+                    out.bites = ignored(
+                        bites(k, b, c, &faces, &rim)
+                            .inspect_err(|e| eprintln!("T42802 B bites ERR {e:?}")),
+                    )?
+                    .unwrap_or_default();
                     let (short, ledge, wholly_past_ledge, straight_ledge_edge) =
                         outer_short_and_ledge(k, b, c, &rim, picked, &out.bites)?;
                     out.short = short;
@@ -1830,7 +1860,11 @@ pub fn raised(k: &Kernel, b: &mut Brep, c: &CarriedFace, picked: EdgeId) -> Resu
             // positive signed area (`Some(true)`), whereas straddling interior loops (holes or
             // boss feet) have negative signed area (`Some(false)`).
             if outline.signed_area()?.sign() == Some(true) {
-                out.bites = ignored(bites(k, b, c, &faces, &rim))?.unwrap_or_default();
+                out.bites = ignored(
+                    bites(k, b, c, &faces, &rim)
+                        .inspect_err(|e| eprintln!("T42802 B bites ERR {e:?}")),
+                )?
+                .unwrap_or_default();
                 let (short, ledge, wholly_past_ledge, straight_ledge_edge) =
                     outer_short_and_ledge(k, b, c, &rim, picked, &out.bites)?;
                 out.short = short;
