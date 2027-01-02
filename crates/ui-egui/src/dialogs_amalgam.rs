@@ -181,6 +181,11 @@ impl Place {
             self.tag = info.tag.clone();
         }
         for p in &info.parameters {
+            // A dimension nobody named is part of how the tool is drawn, not a size to fill in.
+            // One the placement already changes stays listed.
+            if crate::params_dialog::auto_name(&p.name) && !self.original_parameters.contains_key(&p.name) {
+                continue;
+            }
             if !self.baseline.contains_key(&p.name) {
                 let value = self.original_parameters.get(&p.name).unwrap_or(&p.value).clone();
                 self.parameters.insert(p.name.clone(), value.clone());
@@ -426,10 +431,14 @@ pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
         }
         let mut browse = false;
         let old_path = f.path.clone();
-        host.show([
-            Field::text("amalgam_file", tr!("amalgam.file"), &mut f.path, "").enabled(!editing).target("dialog:amalgam:file"),
-            Field::action("amalgam_browse", tr!("amalgam.browse"), !editing && selected == 0 && !app.file_picker_busy(), &mut browse),
-        ]);
+        // A built-in tool has no file to choose, and its tag is the tool's own name.
+        let from_file = selected == 0;
+        if from_file {
+            host.show([
+                Field::text("amalgam_file", tr!("amalgam.file"), &mut f.path, "").enabled(!editing).target("dialog:amalgam:file"),
+                Field::action("amalgam_browse", tr!("amalgam.browse"), !editing && !app.file_picker_busy(), &mut browse),
+            ]);
+        }
         if f.path != old_path {
             **f = Place { path: f.path.clone(), ..Default::default() };
         }
@@ -461,7 +470,7 @@ pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
                 if let Some(name) = names.get(selected) {
                     f.tag = name.to_string();
                 }
-            } else {
+            } else if from_file {
                 host.show([Field::value("amalgam_tag", tr!("amalgam.tag"), &f.tag)]);
             }
             let mut names = vec![tr!("amalgam.saved_configuration").to_string()];
@@ -481,15 +490,14 @@ pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
                 }
                 f.automatic_thickness = None;
             }
-            parameter_rows(host, &mut f.parameters, Some(&info.parameters));
-        } else {
+        } else if editing || !f.path.is_empty() || !f.parameters.is_empty() {
             host.show([Field::value("amalgam_tag", tr!("amalgam.tag"), &f.tag)]);
             let row = f.configuration.map(|id| id.to_string()).unwrap_or_else(|| tr!("amalgam.saved_configuration").into());
             host.show([Field::value("amalgam_configuration", tr!("amalgam.configuration"), &row)]);
-            let text = f.error.as_deref().unwrap_or(tr!("amalgam.reading"));
-            host.show([Field::hint("amalgam_reading", text)]);
-            // A missing tool file does not prevent editing the embedded placement.
-            parameter_rows(host, &mut f.parameters, None);
+            // A new placement says this once, as the reason OK is not ready.
+            if editing {
+                host.show([Field::hint("amalgam_reading", f.error.as_deref().unwrap_or(tr!("amalgam.reading")))]);
+            }
         }
         let mut remove = None;
         for (i, label) in saved_place_labels(&app.session, &f.saved_places).iter().enumerate() {
@@ -521,6 +529,9 @@ pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
                 Field::choice("amalgam_turns", tr!("amalgam.turns"), &mut f.turns, &["0", "1", "2", "3"]),
                 Field::toggle("amalgam_flip", tr!("amalgam.flip"), &mut f.flip),
             ]);
+            // After the picks: a tool can have more sizes than the dialog has room for. A missing
+            // tool file does not prevent editing the embedded placement.
+            parameter_rows(host, &mut f.parameters, f.inspection.as_ref().map(|info| info.parameters.as_slice()));
         }
     }
     if let Err(reason) = commands(app, d) {

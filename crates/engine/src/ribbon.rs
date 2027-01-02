@@ -196,7 +196,7 @@ pub const SECTIONS: &[Section] = &[
         tab: "ASSEMBLE",
         panel: "COMPONENTS",
         promoted: 5,
-        ids: &["component.create", "component.from_bodies", "component.insert_design", "solid.amalgam_tag", "solid.amalgamate", "parts.library"],
+        ids: &["component.create", "component.from_bodies", "component.insert_design", "solid.amalgamate", "solid.amalgam_tag", "parts.library"],
     },
     Section {
         tab: "ASSEMBLE",
@@ -884,7 +884,7 @@ mod tests {
         let specs = crate::command_specs();
         let (commands, promoted) = layout("ASSEMBLE", "COMPONENTS", &specs).unwrap();
         let buttons: Vec<_> = commands.iter().take(promoted).map(|command| command.id).collect();
-        assert_eq!(buttons, ["component.create", "component.from_bodies", "component.insert_design", "solid.amalgam_tag", "solid.amalgamate"]);
+        assert_eq!(buttons, ["component.create", "component.from_bodies", "component.insert_design", "solid.amalgamate", "solid.amalgam_tag"]);
         assert_eq!(commands.get(promoted).map(|command| command.id), Some("parts.library"));
         for (id, icon) in [("solid.amalgam_tag", "amalgam_tag"), ("solid.amalgamate", "amalgamate")] {
             let command = specs.iter().find(|command| command.id == id).unwrap();

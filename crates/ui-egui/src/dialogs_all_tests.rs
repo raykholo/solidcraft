@@ -8869,6 +8869,36 @@ fn amalgamate_requires_each_present_role_and_new_is_optional() {
     }
 }
 
+/// A new dialog asks for a tool without claiming to read one. A built-in tool shows no file,
+/// keeps the picks above its sizes, and lists only the sizes that have a name.
+#[test]
+fn amalgamate_shows_the_picks_before_the_sizes_and_no_file_for_a_builtin_tool() {
+    use crate::scenario::rect_of;
+    let mut h = Harness::new();
+    h.app.start("solid.amalgamate");
+    h.frames(3);
+    assert!(rect_of("dialog:amalgam:file").is_some());
+    assert!(rect_of(&format!("dialog:row:{}", tr!("amalgam.tag"))).is_none());
+    assert_eq!(apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap_err(), tr!("amalgam.need_file"));
+    let d = h.app.dialog.as_mut().unwrap();
+    let Kind::Amalgamate(f) = &mut d.kind else { panic!("not the Amalgamate dialog") };
+    f.choose_tool(1);
+    let info = json!({
+        "tags":[{"name":f.tag,"remove":["Bore"],"add":[],"new":["Nut"]}],"tag":f.tag,"configurations":[],
+        "parameters":[{"name":"HeadDiameter","value":"6.35 mm","limits":""},{"name":"d1","value":"3 mm","limits":""}]
+    });
+    f.receive(serde_json::from_value(info).unwrap());
+    assert_eq!(f.parameters.keys().collect::<Vec<_>>(), ["HeadDiameter"]);
+    assert!(f.overrides().is_empty());
+    h.frames(3);
+    assert!(rect_of("dialog:amalgam:file").is_none());
+    assert!(rect_of(&format!("dialog:row:{}", tr!("amalgam.tag"))).is_none());
+    let places = rect_of("dialog:row:amalgam.places").unwrap();
+    let targets = rect_of("dialog:row:amalgam.remove_from").unwrap();
+    let size = rect_of("dialog:row:HeadDiameter").unwrap();
+    assert!(places.top() < targets.top() && targets.top() < size.top(), "{places:?} {targets:?} {size:?}");
+}
+
 #[test]
 fn amalgam_tag_moves_a_body_to_the_second_role_and_ok_runs_only_the_tag() {
     let (h, _) = amalgam_dialog_fixture(false, false, true);

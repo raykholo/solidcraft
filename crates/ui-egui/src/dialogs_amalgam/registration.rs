@@ -94,10 +94,11 @@ impl Recorder {
             inputs.push(Input { parameter: Some(parameter), route: Route::System { reason: "The feature records its own participating bodies" } });
         }
         if !tag {
-            for parameter in ["name", "remove_from", "add_to", "new", "parameters"] {
+            for parameter in ["name", "path", "tag", "remove_from", "add_to", "new", "parameters"] {
                 if !bound.contains(&parameter) {
                     let reason = match parameter {
                         "name" => "The feature gets its command name and can be renamed in the timeline",
+                        "path" | "tag" => "The chosen built-in tool names its own design and tag",
                         "parameters" => "This tool has no authored parameter strings",
                         _ => "This role is absent from the inspected tool",
                     };
@@ -198,6 +199,19 @@ pub(crate) fn place() -> Result<Registration, String> {
             }
         }
     }
+    // A built-in tool shows neither a file nor a tag. One visit asks for no file read: the
+    // reader waits for a quiet input first.
+    let mut dialog = start(false);
+    if let Kind::Amalgamate(form) = &mut dialog.kind {
+        form.choose_tool(1);
+        form.inspection = Some(Inspection {
+            tags: vec![ToolTag { name: form.tag.clone(), remove: vec!["Cut".into()], add: Vec::new(), new: vec!["Nut".into()] }],
+            tag: form.tag.clone(),
+            configurations: Vec::new(),
+            parameters: Vec::new(),
+        });
+    }
+    modes.push(mode(&mut app, &mut dialog, "builtin", false)?);
     // Both a file still being inspected and an unavailable file during editing retain
     // the same string drafts. Empty paths keep definition visits free of file reads.
     for editing in [false, true] {
