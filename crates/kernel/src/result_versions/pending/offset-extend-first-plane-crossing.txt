@@ -1,0 +1,1 @@
+offset: a cylindrical surface extended to a parallel plane ends at its first crossing before a full turn, without a second piece past the plane (#41885)
