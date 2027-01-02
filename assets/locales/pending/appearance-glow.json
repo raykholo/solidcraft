@@ -1,8 +1,11 @@
 {
   "en": {
     "appearance.glow": "Glow",
-    "appearance.glow_colour": "Glow colour",
+    "appearance.glow_colour": "Glow color",
     "appearance.glow_strength": "Glow strength"
+  },
+  "en-GB": {
+    "appearance.glow_colour": "Glow colour"
   },
   "ar": {
     "appearance.glow": "توهج",

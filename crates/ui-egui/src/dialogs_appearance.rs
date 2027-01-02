@@ -1700,11 +1700,11 @@ mod tests {
         h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
         h.step(&json!({"text":"3.25"})).unwrap();
         h.step(&json!({"key":"Tab"})).unwrap();
-        h.step(&json!({"click":{"handle":"dialog:color:Glow colour"}})).unwrap();
+        h.step(&json!({"click":{"handle":"dialog:color:Glow color"}})).unwrap();
         h.step(&json!({"click":{"handle":"color:hex"}})).unwrap();
         h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
         h.frame_with(vec![egui::Event::Paste("#27a54d".into())]);
-        h.step(&json!({"click":{"handle":"dialog:color:Glow colour"}})).unwrap();
+        h.step(&json!({"click":{"handle":"dialog:color:Glow color"}})).unwrap();
         h.step(&json!({"widget":"OK"})).unwrap();
         // Hex 27/a5/4d is 39/165/77; the entered strength is copied without scaling
         // the surface colour or opacity. All live edits form one undo step.

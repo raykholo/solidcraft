@@ -223,7 +223,7 @@ pub fn read_gltf(bytes: &[u8], file: &str, load: Loader<'_>) -> Result<GltfImpor
         warnings.push("textures are not imported: bodies take their materials' base colours".into());
     }
     if doc.materials().any(|m| m.emissive_texture().is_some()) {
-        warnings.push("emissive textures are not imported: glow uses only the material's emissive colour and strength".into());
+        warnings.push("emissive textures are not imported: glow uses only the material's emissive color and strength".into());
     }
     if doc.skins().len() > 0 || doc.animations().len() > 0 {
         warnings.push("skins and animations are not imported: meshes are placed in their rest pose".into());
