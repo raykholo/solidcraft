@@ -706,6 +706,88 @@ pub fn blend_over_holes<O: CarryOnOps>(
     }
 }
 
+/// What became of a blend made with the round holes that bite into a low wall closed too
+/// ([`blend_over_bites`]).
+#[derive(Debug)]
+pub enum OverBites<B, E> {
+    /// No wall lower than its round has such a hole.
+    No,
+    /// The body with the blend and its holes.
+    Built(Carried<B>),
+    /// It can't be built so.
+    Not {
+        /// The faces that end before the round does and have such a hole. One carried on
+        /// ([`carry_on`]) has the round only where that isn't cut off at the face's end.
+        faces: Vec<usize>,
+        /// Where the hole opens that is in the way: one that can't be closed, or cut out of the blend
+        /// again. `None` where the blend is refused with the holes closed too: something else is.
+        hole: Option<[f64; 3]>,
+        /// The step that failed there, where one did.
+        why: Option<StepFailure<E>>,
+    },
+}
+
+/// [`blend_over_holes`] for a face that ends before the blend's contact line with a round hole that
+/// runs out through that end ([`Raised::bites`]). Such a hole is no hole in the face but a part of its
+/// outer boundary, so a wall with one alone has nothing to close there, and carried on ([`carry_on`])
+/// the blend runs on past the wall's top and is cut off square at it. So the bite is closed by a lid
+/// like the other holes, up to the wall's straight top edge, `blend` rolls on over that, and the hole
+/// is cut out of what it adds along its own axis. Only out of that: what covers the hole's other end
+/// belongs to `body` and stays whole.
+///
+/// # Errors
+/// The step that failed before the holes were closed.
+pub fn blend_over_bites<O: CarryOnOps>(
+    ops: &O,
+    body: &O::Body,
+    found: &[CarriedFace],
+    size: f64,
+    blend: impl Fn(&O::Body) -> Result<O::Body, O::Error>,
+) -> Result<OverBites<O::Body, O::Error>, StepFailure<O::Error>> {
+    let mut faces = Vec::new();
+    let (mut bitten, mut holes) = (Vec::new(), Vec::new());
+    // one that can't be closed or cut again
+    let mut fixed = None;
+    for c in found.iter().filter(|c| !c.on_planes && !c.squared) {
+        let mut raised = ops
+            .raised(c)
+            .map_err(failed("reading the holes in the flat faces"))?;
+        if raised.short && !raised.bites.is_empty() {
+            bitten.push(c.face);
+            for bite in std::mem::take(&mut raised.bites) {
+                holes.push(bite.at);
+                match bite.lid {
+                    Some(lid) if !bite.columns.is_empty() => {
+                        raised.lids.push(lid);
+                        raised.lid_depth = bite.lid_depth;
+                        raised.open_aside.extend(bite.columns);
+                    }
+                    _ => fixed = fixed.or(Some(bite.at)),
+                }
+            }
+        }
+        faces.push((c, raised));
+    }
+    let Some(&first) = holes.first() else {
+        return Ok(OverBites::No);
+    };
+    let (hole, why) = if let Some(at) = fixed {
+        (Some(at), None)
+    } else {
+        match over_holes(ops, body, &faces, size, blend) {
+            Ok(OverHoles::Built(built)) => return Ok(OverBites::Built(built)),
+            Ok(OverHoles::Refused) => (Some(first), None),
+            Ok(OverHoles::No) => (None, None),
+            Err(why) => (Some(first), Some(why)),
+        }
+    };
+    Ok(OverBites::Not {
+        faces: bitten,
+        hole,
+        why,
+    })
+}
+
 /// The steps of [`blend_over_holes`] on `faces`, each with what [`CarryOnOps::raised`] says of it.
 fn over_holes<O: CarryOnOps>(
     ops: &O,

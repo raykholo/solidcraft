@@ -1,0 +1,1 @@
+blend: a round larger than its wall is high rolls over the wall's top edge where a round hole runs out through the wall's face and top, and the hole stays open along its own axis down to what covers its other end, where the round was cut off flat at the wall's top or refused (#42802)
