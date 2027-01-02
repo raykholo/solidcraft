@@ -726,7 +726,7 @@ fn tiny_internal_intervals_are_collected_in_reverse_order_and_end_connects_keep_
         false,
     );
     let mut ops = Connect { calls: vec![] };
-    let small = squeeze_rail(&k, &mut fb, r, 1e-5, &mut ops).unwrap();
+    let small = squeeze_rail(&k, &mut Brep::new(), &mut fb, r, 1e-5, 1e-3, &mut ops).unwrap();
     assert_eq!(small, [4, 2]);
     assert_eq!(ops.calls, [(6, true), (0, false)]);
 }
@@ -759,7 +759,7 @@ fn failed_end_connection_retains_completed_mutations_and_stops_the_walk() {
     let mut fb = FilletBrep::new();
     let r = rail(&k, &mut fb, &[0.1, 0.9999, 1.0], false);
     assert_eq!(
-        squeeze_rail(&k, &mut fb, r, 1e-5, &mut Connect),
+        squeeze_rail(&k, &mut Brep::new(), &mut fb, r, 1e-5, 1e-3, &mut Connect),
         Err(SolidError::sm_err("connect"))
     );
     assert_eq!(fb.fillet_edge(r).unwrap().curve_class().unwrap().size(), 2);
@@ -1062,12 +1062,170 @@ fn end_squeezing_uses_the_real_connect_intervals_port() {
     use super::super::{squeeze_rail, MissingClassification};
     let mut f = Fixture::new([&[0.01, 0.99, 1.0], &[1.0]], false);
     let rail = f.fb.geom(f.geom).unwrap().rail(0).unwrap();
-    let small = squeeze_rail(&f.k, &mut f.fb, rail, 0.001, &mut MissingClassification).unwrap();
+    let small = squeeze_rail(
+        &f.k,
+        &mut f.target,
+        &mut f.fb,
+        rail,
+        0.001,
+        1e-3,
+        &mut MissingClassification,
+    )
+    .unwrap();
     assert!(small.is_empty());
     let cc = f.fb.fillet_edge(rail).unwrap().curve_class().unwrap();
     assert_eq!(cc.size(), 1);
     assert_eq!(cc.sub_interval(0).unwrap().min(), 0.01);
     assert_eq!(cc.sub_interval(0).unwrap().max(), 0.99);
+}
+
+/// A real planar seam at x=5 and a sharp wall at x=10. The ball can continue
+/// over the seam's equal normals; the wall remains an ordinary end to squeeze.
+fn short_crossing_body(k: &mut Kernel, mirrored: bool, turned: bool) -> Brep {
+    use crate::boolean::{api_brep::boolean_with_options, merge::MergeOptions};
+    use crate::geom::a_object::BooleanOperation;
+    use crate::primitive::api_primitives::create_box;
+
+    let at = |p: Point3| {
+        if turned {
+            Point3::new(p.z, p.x, p.y)
+        } else {
+            p
+        }
+    };
+    let block = create_box(
+        k,
+        at(Point3::new(if mirrored { -10.0 } else { 0.0 }, 0.0, 0.0)),
+        10.0,
+        10.0,
+        10.0,
+    )
+    .unwrap();
+    let size = at(Point3::new(6.0, 12.0, 12.0));
+    let tool = create_box(
+        k,
+        at(Point3::new(if mirrored { -11.0 } else { 5.0 }, -1.0, -1.0)),
+        size.x,
+        size.y,
+        size.z,
+    )
+    .unwrap();
+    boolean_with_options(
+        k,
+        block,
+        tool,
+        BooleanOperation::Imprint,
+        MergeOptions::new(false, true, false, false, true),
+    )
+    .unwrap()
+    .result
+}
+
+/// A unit-length rail with an off-face end of length 1e-4. Its boundary is
+/// classified on the actual side edge, rather than a dangling test handle.
+fn short_crossing_rail(
+    k: &Kernel,
+    fb: &mut FilletBrep,
+    side: EdgeId,
+    side_param: f64,
+    reversed: bool,
+    ends: [Point3; 2],
+) -> EdgeId {
+    let split = if reversed { 0.0001 } else { 0.9999 };
+    let r = rail(k, fb, &[split, 1.0], false);
+    fb.brep_mut().edge_mut(r).unwrap().curve = Some(Line::from_points(ends[0], ends[1], 3).into());
+    let vertices = fb.brep().edge(r).unwrap().vertices;
+    for (v, point) in vertices.into_iter().zip(ends) {
+        fb.brep_mut().vertex_mut(v).unwrap().point = point;
+    }
+    let cc = fb.fillet_edge_mut(r).unwrap().curve_class.as_mut().unwrap();
+    let object = Some(FilletClassObject::Legacy(EntityRef::Edge(side)));
+    let first = cc.at_mut(0).unwrap();
+    first.end.set_class_object(PointClassType::Edge, object);
+    first.end.set_t_param(side_param, false);
+    let second = cc.at_mut(1).unwrap();
+    second.start.set_class_object(PointClassType::Edge, object);
+    second.start.set_t_param(side_param, false);
+    cc.at_mut(usize::from(!reversed))
+        .unwrap()
+        .mid
+        .set_class_object(PointClassType::Unknown, None);
+    r
+}
+
+/// Equal support normals establish a continuation independently of rail length.
+/// A 1e-4 end lies below 50*1e-5, so without the fix both tangent ends are deleted
+/// before the side search. The right-angle wall beside them must still be deleted.
+/// Reflection, an axis turn and exchanging the two face uses preserve these facts.
+#[test]
+fn end_squeezing_preserves_tangent_crossings_and_keeps_sharp_wall_ends() {
+    for (mirrored, turned) in [(false, false), (true, true)] {
+        let mut k = Kernel::default();
+        let mut target = short_crossing_body(&mut k, mirrored, turned);
+        let at = |mut p: Point3| {
+            if mirrored {
+                p.x = -p.x;
+            }
+            if turned {
+                Point3::new(p.z, p.x, p.y)
+            } else {
+                p
+            }
+        };
+        // Pick the seam and wall in the same frame as the complete body and rails.
+        let sides = [5.0_f64, 10.0].map(|x| {
+            target
+                .edge_list()
+                .iter()
+                .copied()
+                .find(|&e| {
+                    let t = edge::interval(&target, e).unwrap().evaluate(0.5);
+                    let p = edge::curve(&target, e)
+                        .unwrap()
+                        .unwrap()
+                        .evaluate_point(&k, t)
+                        .unwrap();
+                    p.distance(at(Point3::new(x, 0.0, 5.0))) < 1e-8
+                })
+                .unwrap()
+        });
+        for swapped in [false, true] {
+            if swapped {
+                for side in sides {
+                    target.edge_mut(side).unwrap().edgeuses.reverse();
+                }
+            }
+            for (side, x, tangent) in [(sides[0], 5.0, true), (sides[1], 10.0, false)] {
+                let t = edge::interval(&target, side).unwrap().evaluate(0.5);
+                for reversed in [false, true] {
+                    let mut ends = [
+                        at(Point3::new(x - 0.9999, 0.0, 5.0)),
+                        at(Point3::new(x + 0.0001, 0.0, 5.0)),
+                    ];
+                    if reversed {
+                        ends.reverse();
+                    }
+                    let mut fb = FilletBrep::new();
+                    let r = short_crossing_rail(&k, &mut fb, side, t, reversed, ends);
+                    let small = super::super::squeeze_rail(
+                        &k,
+                        &mut target,
+                        &mut fb,
+                        r,
+                        1e-5,
+                        1e-3,
+                        &mut super::super::MissingClassification,
+                    )
+                    .unwrap();
+                    assert!(small.is_empty());
+                    assert_eq!(
+                        fb.fillet_edge(r).unwrap().curve_class().unwrap().size(),
+                        if tangent { 2 } else { 1 }
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

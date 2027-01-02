@@ -36,6 +36,12 @@
 //!   #2506, not upstream).
 //! - `DoStitching`'s edge gluing glues the pairs the caller asks for first
 //!   ([`Stitch::join_first`], #38412, not upstream): none by default.
+//! - A squeeze of an edge as long as the stitch's own tolerance or longer must keep the
+//!   edge's ends inside the surviving vertex's own zone. The sum of two vertex zones finds
+//!   such a pair; it does not certify that either vertex alone represents the edge. A
+//!   rejected pair stays available for matching its other copies, independently of
+//!   projection order. A shorter edge is squeezed as asked ([`Stitch::state_squeezed`]
+//!   states its gap where the caller wants that).
 //! - `DoStitching`'s region nesting sets the void flags by nesting
 //!   (`SM_VS_NESTEDSOLID`) where the faces came in loose (no region but the infinite
 //!   one), no lamina edge is left, every shell is closed and there are more than two
@@ -1201,10 +1207,18 @@ impl Stitch<'_> {
                             continue;
                         }
 
+                        let kept = if choice.keep_first { v } else { cv };
+                        if do_squeeze
+                            && dist_to_v >= tol_3d
+                            && !squeeze_ends_fit(k, b, squeeze_edge, kept)?
+                        {
+                            restore_candidate(&mut vertices, &near, cv);
+                            continue;
+                        }
+
                         // (not upstream, #2975) capture the closure record's operands
                         // before nothing else deflects them, and read the surviving
                         // entity's tolerance after.
-                        let kept = if choice.keep_first { v } else { cv };
                         let deleted = if choice.keep_first { cv } else { v };
                         let pair_report = if self.report_gaps.is_some() && (do_glue || do_squeeze) {
                             Some((
@@ -1948,6 +1962,13 @@ impl Stitch<'_> {
                     continue;
                 }
 
+                let kept = if choice.keep_first { v } else { cv };
+                if do_squeeze && dist_to_v >= tol_3d && !squeeze_ends_fit(k, b, squeeze_edge, kept)?
+                {
+                    restore_candidate(list, &near, cv);
+                    continue;
+                }
+
                 // squeeze or glue vertices together (make pV the retained vertex)
                 if choice.keep_first {
                     if do_squeeze {
@@ -2143,6 +2164,43 @@ impl Stitch<'_> {
         }
         Ok(out)
     }
+}
+
+/// Put an unsqueezed candidate back so its later exact copies can still be sewn.
+fn restore_candidate(
+    list: &mut [Option<VertexId>],
+    near: &[(usize, VertexId, f64)],
+    vertex: VertexId,
+) {
+    let Some(&(slot, _, _)) = near.iter().find(|&&(_, v, _)| v == vertex) else {
+        return;
+    };
+    let Some(entry) = list.get_mut(slot) else {
+        return;
+    };
+    *entry = Some(vertex);
+}
+
+/// A necessary condition for representing a removed edge by `kept`: both ends of
+/// its actual curve interval fit that vertex's existing ball. Asked only of a pair
+/// not within the stitch's own tolerance: pair search uses the sum of two balls
+/// there, but the squeeze neither moves nor enlarges the survivor.
+/// In particular a straight edge between one and two zones long must survive;
+/// choosing its other end after a reflection cannot change this decision.
+fn squeeze_ends_fit(k: &Kernel, b: &Brep, edge: Option<EdgeId>, kept: VertexId) -> Result<bool> {
+    let Some(edge) = edge else {
+        return Ok(false);
+    };
+    let at = vertex::point(b, kept)?;
+    let tolerance = vertex::tolerance(b, kept)?;
+    let curve = curve_of(b, edge)?;
+    let interval = edge::interval(b, edge)?;
+    for parameter in [interval.min(), interval.max()] {
+        if curve.evaluate_point(k, parameter)?.distance(at) > tolerance {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The squeeze/glue decision of `DoStitching` and `StitchVertexPairs` for two
@@ -2608,6 +2666,91 @@ mod tests {
             .split_edges_with_vertices(&mut k, &mut b, &mut [], &mut Vec::new())
             .unwrap();
         assert!(r.processed.is_empty() && r.max_vertex_gap == 0.0);
+    }
+
+    /// A triangular cap has Q=(1.5 tau,0,0), T=(0,0,0), P=(0,100 tau,0).
+    /// Q-T is inside the pair search's 2 tau reach, but neither endpoint's tau
+    /// ball contains the other. Squeezing it to either endpoint loses an edge
+    /// the fillet mapper must find. Reflection changes the projection order;
+    /// reversing the loop changes the edge sense. Neither changes that proof.
+    /// The neighbour Q=(4 tau,0,0) is already outside the pair search and must
+    /// retain the same three edges. No expected geometry comes from a run.
+    fn assert_cap_edge_survives_pairing(whole_stitch: bool) {
+        use crate::math::Point3;
+
+        for turned in [false, true] {
+            for reflected in [false, true] {
+                for reversed in [false, true] {
+                    for separation in [1.5, 4.0] {
+                        let mut k = Kernel::default();
+                        let mut b = crate::topology::brep::p3::new_brep(
+                            &mut k,
+                            crate::geom::tol::USE_DEFAULT,
+                            crate::geom::tol::USE_DEFAULT,
+                        )
+                        .unwrap();
+                        let tau = 0.01_f64;
+                        crate::topology::brep::p2::set_tolerance(&k, &mut b, tau, true, true)
+                            .unwrap();
+                        let at = |x: f64, y: f64| {
+                            let x = if reflected { -x } else { x };
+                            if turned {
+                                Point3::new(0.0, x, y)
+                            } else {
+                                Point3::new(x, y, 0.0)
+                            }
+                        };
+                        let (p, q, t) = (
+                            at(0.0, 100.0 * tau),
+                            at(separation * tau, 0.0),
+                            at(0.0, 0.0),
+                        );
+                        let points = if reversed { [p, t, q] } else { [p, q, t] };
+                        add_planar_face(&mut k, &mut b, &polygon(&points));
+                        assert_eq!(b.edge_list().len(), 3);
+                        assert_eq!(b.vertex_list().len(), 3);
+                        let vertices = b.vertex_list().to_vec();
+                        for &v in &vertices {
+                            b.vertex_mut(v).unwrap().tolerance = tau;
+                        }
+                        let mut cb = DefaultStitchCallback::new();
+                        let mut stitch = Stitch::new(&mut cb, tau, true, true);
+                        stitch.squeeze_small_edges = true;
+                        stitch.split_edges_with_vertices = false;
+                        stitch.do_region_nesting = false;
+                        if whole_stitch {
+                            stitch
+                                .do_stitching(&mut k, &mut b, None, None, MinGapRequest::default())
+                                .unwrap();
+                        } else {
+                            let mut list = vertices.into_iter().map(Some).collect::<Vec<_>>();
+                            stitch
+                                .stitch_vertex_list(&mut k, &mut b, &mut list)
+                                .unwrap();
+                            assert!(list.iter().flatten().all(|&v| b.vertex(v).is_ok()));
+                        }
+                        let case = format!(
+                            "turn={turned} reflection={reflected} reverse={reversed} separation={separation}"
+                        );
+                        assert_eq!(b.edge_list().len(), 3, "{case}");
+                        assert_eq!(b.vertex_list().len(), 3, "{case}");
+                        for v in b.vertex_list() {
+                            assert_eq!(b.vertex(*v).unwrap().tolerance, tau, "{case}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cap_edge_beyond_one_vertex_zone_survives_vertex_pairing() {
+        assert_cap_edge_survives_pairing(false);
+    }
+
+    #[test]
+    fn a_cap_edge_beyond_one_vertex_zone_survives_stitching() {
+        assert_cap_edge_survives_pairing(true);
     }
 
     /// A loose planar face of `b` bounded by `curves` (one loop, in order).

@@ -13,7 +13,6 @@
 //! | `is_tangent_seam_at_vertex` | `sm_IsTangentSeamAtVertex` (fork 856b54e) |
 //! | [`FilletCorner::make_closed_turn_topology`] ([`closed_turn`]) | the blend corner's closed Turn, in place of `SmFilletNx1ClosedCorner::MakeCornerTopology` (#2349) |
 //! | [`FilletCorner::make_3x2_mixed_corner_topology`] ([`mixed_3x2`]) | `SmFillet3x2MixedConvexityCorner::MakeCornerTopology` |
-//! | `make_4x2_concave_corner_topology` (crate, `concave_4x2`) | `SmFilletNx2Corner::Make4x2ConcaveCornerTopology` |
 //! | `FilletCorner::make_end_face_mitre_topology` (crate, `end_face_mitre`) | none: the Mitre turn of two blended edges next to each other round a vertex of four, which `SmFilletNx2Corner::MakeCornerTopology` refuses |
 //! | 4x3, open and degenerate corners ([`end_corners`]) | `SmFillet4x3Corner`, `SmFilletOpenCorner`, `SmFilletDegenerateCorner` `::MakeCornerTopology` |
 //!
@@ -21,9 +20,8 @@
 //! Not the fork's (#2843): a tangent seam whose across face does not reach the other side
 //! edge is no tangent end; the rail ends on it as on an edge of opposite convexity.
 //! Missing topology that native dereferences is an input error. The Nx1 end rib,
-//! surface extension and cap topology are in [`nx1_end`]; the mixed-convexity 4x2
-//! corner's `Make4x2ConcaveCornerTopology` is in `concave_4x2`. The Nx2 corner's two solvers are resolved by the
-//! caller (upstream looks them up after the 4x2 checks; the lookup has no effects).
+//! surface extension and cap topology are in [`nx1_end`]. The Nx2 corner's two solvers are
+//! resolved by the caller (upstream looks them up after the 4x2 checks; the lookup has no effects).
 //! An unset `sm_TestG1Continuity` angle (upstream reads it uninitialised) is an input
 //! error where the mixed-convexity tests read it. The convex `NxN` corner's solvers are
 //! resolved by the caller before any allocation (upstream resolves each inside its
@@ -39,7 +37,6 @@
 
 mod ball;
 pub mod closed_turn;
-mod concave_4x2;
 pub mod concave_nxn;
 pub mod end_corners;
 mod end_face_mitre;
@@ -1197,35 +1194,10 @@ impl FilletCorner {
                     solvers: [fil_solver1, fil_solver2],
                 });
             }
-            // Check the non-filleted (side) edges for mixed convexity
-            for &side in &all {
-                if side == base_eu1 || side == base_eu2 {
-                    continue;
-                }
-                if check_face_complimentary_corner_concavity(
-                    k,
-                    target,
-                    vertex,
-                    base_eu1,
-                    base_eu2,
-                    Some(side),
-                )? {
-                    return self.make_4x2_concave_corner_topology(concave_4x2::Concave4x2 {
-                        k,
-                        target,
-                        pseudo,
-                        corner,
-                        solvers: [fil_solver1, fil_solver2],
-                        geoms: [
-                            fil_solver1.first_fillet_geom()?,
-                            fil_solver2.first_fillet_geom()?,
-                        ],
-                        vertex,
-                        base_eus: [base_eu1, base_eu2],
-                        all_eus: &all,
-                    });
-                }
-            }
+            // Opposite blended edges are mitred, including at a concave face corner
+            // across a smooth seam. Filling a triangle between their end sections changes
+            // the requested round. Their rails, carried onto the faces beyond the seam by
+            // rollover, bound their intersection as at a three-edge Turn.
             self.bevel = true;
         }
 

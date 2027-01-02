@@ -4092,6 +4092,9 @@ const fn rolls_over_tangent_edge(io: &RolloverSideEdge) -> bool {
 /// second edge as over the first. Upstream takes the vertex for a corner of the rollover, which
 /// gives the crossing no point to be sought from, and can find another one of the same edge, on
 /// the far side of a tank.
+///
+/// A tangent support transition is still a rollover at an unprocessed end: the
+/// corner can cut an overrun, but cannot replace the surface beyond that transition.
 pub fn find_rollover_side_edge<O: ClassObject>(
     k: &Kernel,
     pseudo: &FilletBrep,
@@ -4134,9 +4137,26 @@ pub fn find_rollover_side_edge<O: ClassObject>(
             && !is_processed(start_v)?
             && ivl.start.point_class() == PointClassType::Unknown
         {
-            io.curr_index += 1; // Skip this interval, move on to next.
-            skipped_start = true;
-            continue;
+            let tangent_transition = if ivl.end.point_class() == PointClassType::Edge {
+                let side = edge_object(&ivl.end, edge_of)?;
+                // Keep the original skip when this additional geometric query is
+                // unavailable; only a proved support transition changes it.
+                crate::error::ignored(super::p1::test_manifold_tangent_rollover_at(
+                    k,
+                    b,
+                    side,
+                    ivl.end.t_param(),
+                    tangency_tol_rad,
+                ))?
+                .is_some_and(|(tangent, opposite)| tangent && !opposite)
+            } else {
+                false
+            };
+            if !tangent_transition {
+                io.curr_index += 1; // Skip this interval, move on to next.
+                skipped_start = true;
+                continue;
+            }
         }
 
         let start_pc = &ivl.start;
@@ -4302,7 +4322,10 @@ pub fn find_rollover_side_edge<O: ClassObject>(
             // If this is the one before the very last segment, do the following check
             if io.curr_index + 2 == total_intervals {
                 let next_ivl = interval_at(cc, io.curr_index + 1)?;
-                if next_ivl.end.point_class() == PointClassType::Unknown && !is_processed(end_v)? {
+                if next_ivl.end.point_class() == PointClassType::Unknown
+                    && !is_processed(end_v)?
+                    && !rolls_over_tangent_edge(io)
+                {
                     io.curr_index += 1;
                     return Ok(());
                 }
@@ -4322,9 +4345,6 @@ pub fn find_rollover_side_edge<O: ClassObject>(
                 },
             ));
         }
-        if ivl.end.point_class() == PointClassType::Unknown && !is_processed(end_v)? {
-            return Ok(());
-        }
         // not upstream (#30375): the rail comes back onto its face here from the skipped
         // first interval, which the corner at the start cuts off (see above)
         if skipped_start && ivl.mid.point_class() != PointClassType::Unknown {
@@ -4333,15 +4353,29 @@ pub fn find_rollover_side_edge<O: ClassObject>(
         let side_edge = edge_object(&ivl.start, edge_of)?;
 
         // Check whether the side edge we hit is tangent, or concave/convex.
-        let (tangent, opposite) = super::p1::test_manifold_tangent_rollover_at(
+        let unfinished = ivl.end.point_class() == PointClassType::Unknown && !is_processed(end_v)?;
+        let tangency = super::p1::test_manifold_tangent_rollover_at(
             k,
             b,
             side_edge,
             start_pc.t_param(),
             tangency_tol_rad,
-        )?;
+        );
+        let (tangent, opposite) = if unfinished {
+            // The original end skips this query altogether. Do not turn an
+            // unavailable proof into a new refusal of an existing construction.
+            let Some(proof) = crate::error::ignored(tangency)? else {
+                return Ok(());
+            };
+            proof
+        } else {
+            tangency?
+        };
         io.is_tangential_side_edge = tangent;
         io.opposite_normals = opposite;
+        if unfinished && !rolls_over_tangent_edge(io) {
+            return Ok(());
+        }
         // the rail leaves its face here and is off it at the blend's end (an end vertex no
         // corner has processed returned above)
         let off_at_end = end_pc.point_class() == PointClassType::Unknown;
@@ -4922,6 +4956,124 @@ mod tests {
         )
     }
 
+    /// Imprinting a box at x=5 splits a planar face into two faces with identical
+    /// normals. Their common edge is a real tangent support transition. The outer
+    /// box edges remain right-angle end walls; reflection preserves both facts.
+    fn rollover_side_fixture(k: &mut Kernel, mirrored: bool, tangent: bool) -> (Brep, EdgeId) {
+        use crate::boolean::{api_brep::boolean_with_options, merge::MergeOptions};
+        use crate::geom::a_object::BooleanOperation;
+        use crate::primitive::api_primitives::create_box;
+
+        let block_x = if mirrored { -10.0 } else { 0.0 };
+        let tool_x = if mirrored { -11.0 } else { 5.0 };
+        let block = create_box(k, Point3::new(block_x, 0.0, 0.0), 10.0, 10.0, 10.0).unwrap();
+        let tool = create_box(k, Point3::new(tool_x, -1.0, -1.0), 6.0, 12.0, 12.0).unwrap();
+        let body = boolean_with_options(
+            k,
+            block,
+            tool,
+            BooleanOperation::Imprint,
+            MergeOptions::new(false, true, false, false, true),
+        )
+        .unwrap()
+        .result;
+        let side = body
+            .edge_list()
+            .iter()
+            .copied()
+            .find(|&e| {
+                let t = edge::interval(&body, e).unwrap().evaluate(0.5);
+                let p = edge::curve(&body, e)
+                    .unwrap()
+                    .unwrap()
+                    .evaluate_point(k, t)
+                    .unwrap();
+                ((p.x.abs() - 5.0).abs() < 1e-8) == tangent
+            })
+            .unwrap();
+        (body, side)
+    }
+
+    fn run_on_side(
+        k: &Kernel,
+        pseudo: &FilletBrep,
+        rail: EdgeId,
+        cc: &CurveClassification<H>,
+        target: &mut Brep,
+        side: EdgeId,
+        io: &mut RolloverSideEdge,
+    ) -> Result<()> {
+        let uv = Curve::from(
+            BSplineCurve::create_line_segment(3, Point3::ZERO, Point3::new(1.0, 0.0, 0.0)).unwrap(),
+        );
+        let surface = Surface::from(Plane::from_normal(Point3::ZERO, Vec3::Z));
+        find_rollover_side_edge(
+            k,
+            pseudo,
+            target,
+            cc,
+            rail,
+            &uv,
+            &surface,
+            true,
+            1e-3,
+            &|_| Some(side),
+            io,
+        )
+    }
+
+    /// Equal face normals mean a ball continues across the imprinted seam even
+    /// beside a corner that has not yet cut the rail. Check both rail directions
+    /// and the last-interval entry point, on the part and its reflection. Without
+    /// the fix each unprocessed-end skip discards the tangent crossing.
+    #[test]
+    fn a_tangent_support_transition_is_kept_at_both_unprocessed_rail_ends() {
+        for mirrored in [false, true] {
+            let mut k = Kernel::default();
+            let (mut target, side) = rollover_side_fixture(&mut k, mirrored, true);
+            let t = edge::interval(&target, side).unwrap().evaluate(0.5);
+            for (start, end, classes) in [
+                (
+                    false,
+                    true,
+                    vec![
+                        (PointClassType::Unknown, PointClassType::Edge),
+                        (PointClassType::Edge, PointClassType::Face),
+                    ],
+                ),
+                (
+                    true,
+                    false,
+                    vec![
+                        (PointClassType::Face, PointClassType::Edge),
+                        (PointClassType::Edge, PointClassType::Unknown),
+                    ],
+                ),
+                (
+                    true,
+                    false,
+                    vec![(PointClassType::Edge, PointClassType::Unknown)],
+                ),
+            ] {
+                let (pseudo, rail) = pseudo_with_rail(&k, start, end, true);
+                let mut cc = classification(&k, &classes);
+                for i in 0..cc.size() {
+                    let ivl = cc.at_mut(i).unwrap();
+                    ivl.start.set_t_param(t, false);
+                    ivl.end.set_t_param(t, false);
+                    if ivl.end.point_class() == PointClassType::Face {
+                        ivl.mid.set_class_object(PointClassType::Face, None);
+                    }
+                }
+                let mut io = RolloverSideEdge::default();
+                run_on_side(&k, &pseudo, rail, &cc, &mut target, side, &mut io).unwrap();
+                assert_eq!(io.side_edge, Some(side));
+                assert!(io.is_tangential_side_edge && !io.opposite_normals);
+                assert!(!io.trim_side_faces);
+            }
+        }
+    }
+
     #[test]
     fn rollover_needs_the_rails_original_face() {
         let k = Kernel::default();
@@ -4965,18 +5117,23 @@ mod tests {
 
     #[test]
     fn rollover_ending_on_an_unprocessed_end_vertex_returns_without_a_side_edge() {
-        let k = Kernel::default();
+        let mut k = Kernel::default();
+        let (mut target, side) = rollover_side_fixture(&mut k, false, false);
         let (pseudo, rail) = pseudo_with_rail(&k, true, false, true);
-        let cc = classification(&k, &[(PointClassType::Edge, PointClassType::Unknown)]);
+        let mut cc = classification(&k, &[(PointClassType::Edge, PointClassType::Unknown)]);
+        let t = edge::interval(&target, side).unwrap().evaluate(0.5);
+        cc.at_mut(0).unwrap().start.set_t_param(t, false);
         let mut io = RolloverSideEdge::default();
-        run(&k, &pseudo, rail, &cc, &mut io).unwrap();
+        run_on_side(&k, &pseudo, rail, &cc, &mut target, side, &mut io).unwrap();
         assert!(io.side_edge.is_none() && !io.trim_side_faces);
 
-        // a processed end vertex goes on to the side edge's tangency test, which needs
-        // the side edge in the target B-rep (here: a dangling id)
+        // A processed end reports this real wall as a cliff. A dangling edge cannot
+        // establish that the unprocessed end has a sharp wall to skip.
         let (pseudo, rail) = pseudo_with_rail(&k, true, true, true);
-        let r = run(&k, &pseudo, rail, &cc, &mut RolloverSideEdge::default());
-        assert!(r.is_err() && !r.unwrap_err().is_unported());
+        let mut io = RolloverSideEdge::default();
+        run_on_side(&k, &pseudo, rail, &cc, &mut target, side, &mut io).unwrap();
+        assert_eq!(io.side_edge, Some(side));
+        assert!(!io.trim_side_faces);
     }
 
     #[test]

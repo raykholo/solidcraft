@@ -53,6 +53,10 @@
 //!   crossing cylinders, whose offsets continued as themselves are whole circles, hold the
 //!   round of each crossing) let a guess away from the corner solve onto the other ball. The
 //!   rest of upstream's guesses follow unchanged.
+//! - **A bevel's independent side crossings.** When two distinct rounds meet at
+//!   a bevel, a miss by the first rail does not suppress the second rail's search.
+//!   The topology needs the measured crossing even when its partner has no side-edge
+//!   crossing and must end on the continuing round instead.
 //! - **Two rails' crossing on an edge shorter than twice the radius (#17511, not upstream).**
 //!   `CalcRailIntRail`'s guess is the midpoint of the points twice the radius along each edge.
 //!   Where that length runs past an edge's far end, the point is not on the edge (a quarter
@@ -5737,100 +5741,108 @@ impl FilletBrep {
                     .at(EntityRef::Edge(curr_edge1))
                     .into_error());
                 }
-                return Ok(());
+                // A bevel's two rails are independent: a rail on the face beyond
+                // a smooth seam can miss the side edge while the other crosses it.
+                // Record that crossing too, so the topology keeps the measured rail
+                // on the side edge and hands the missing one to the other round.
+                if !two_distinct || !corners.corner(corner)?.is_bevel_corner() {
+                    return Ok(());
+                }
             }
 
-            // force solution to lie on SideEdge->Curve: the rail/base surface point
-            let pnt = rail_surface_point(self, k, solvers, g1, rail_index, &tsect1)?;
-            // Not upstream (tangency-labs/solidcraft#41907): the end is taken as it is, and one on
-            // another edge's ball is noted ([`lies_between`]): for the attempt that takes only the
-            // edge's own (`own_end` above), and for the caller, who keeps no such chamfer before
-            // that attempt was made
-            let traces_watched = crate::blend::fillet_executive::session::traces_watched();
-            let ends_watched = crate::blend::fillet_executive::session::ends_watched()
-                && solvers.solver(si)?.station_size().is_some();
-            if (traces_watched || ends_watched)
-                && corners.corner(corner)?.ends_one_blend()
-                && own_section_is_told(solvers.solver(si)?)?
-            {
-                let other = rail_surface_point(self, k, solvers, g1, 1 - rail_index, &tsect1);
-                if let (Some(vertex), Ok(other)) = (section_vertex, other) {
-                    if !lies_between(target.vertex(vertex)?.point, pnt, other) {
-                        crate::blend::fillet_executive::session::note_trace_past_the_edge();
-                        if ends_watched {
-                            crate::blend::fillet_executive::session::note_ends_elsewhere(true);
+            if found {
+                // force solution to lie on SideEdge->Curve: the rail/base surface point
+                let pnt = rail_surface_point(self, k, solvers, g1, rail_index, &tsect1)?;
+                // Not upstream (tangency-labs/solidcraft#41907): the end is taken as it is, and one on
+                // another edge's ball is noted ([`lies_between`]): for the attempt that takes only the
+                // edge's own (`own_end` above), and for the caller, who keeps no such chamfer before
+                // that attempt was made
+                let traces_watched = crate::blend::fillet_executive::session::traces_watched();
+                let ends_watched = crate::blend::fillet_executive::session::ends_watched()
+                    && solvers.solver(si)?.station_size().is_some();
+                if (traces_watched || ends_watched)
+                    && corners.corner(corner)?.ends_one_blend()
+                    && own_section_is_told(solvers.solver(si)?)?
+                {
+                    let other = rail_surface_point(self, k, solvers, g1, 1 - rail_index, &tsect1);
+                    if let (Some(vertex), Ok(other)) = (section_vertex, other) {
+                        if !lies_between(target.vertex(vertex)?.point, pnt, other) {
+                            crate::blend::fillet_executive::session::note_trace_past_the_edge();
+                            if ends_watched {
+                                crate::blend::fillet_executive::session::note_ends_elsewhere(true);
+                            }
                         }
                     }
                 }
-            }
 
-            // project it onto the side edge's curve
-            let side_e =
-                eu1::edge(target, curr_eu1)?.ok_or_else(|| edge_use_without_edge(OP, curr_eu1))?;
-            let curve =
-                edge::curve(target, side_e)?.ok_or_else(|| edge_without_curve(OP, side_e))?;
-            let (_found, solution) = curve.local_point_solve::<()>(
-                k,
-                &curve.natural_interval(),
-                SolverOperation::Minimize,
-                pnt,
-                &PointSolveOptions::default(),
-                edgeuse_parameter,
-            )?;
-            edgeuse_parameter = solution.start.param(0)?;
-            first_end = Some((side_e, edgeuse_parameter));
-
-            // set outputs: the point and the classification's curve parameter
-            set_vertex_point(self.brep_mut(), v, pnt)?;
-            self.fillet_vertex_mut(v)?
-                .set_original_t_param(edgeuse_parameter);
-            if two_distinct {
-                self.fillet_vertexuse_mut(vu1)?
-                    .set_side_edgeuse(Some((curr_eu1, depth + step1)));
-                g1_found = Some((curr_eu1, step1));
-            }
-
-            if fillet_geom1 == fillet_geom2 {
-                // Seam cases: the uv on the other side may need adjusting
-                let bin = evaluate_binormal(
+                // project it onto the side edge's curve
+                let side_e = eu1::edge(target, curr_eu1)?
+                    .ok_or_else(|| edge_use_without_edge(OP, curr_eu1))?;
+                let curve =
+                    edge::curve(target, side_e)?.ok_or_else(|| edge_without_curve(OP, side_e))?;
+                let (_found, solution) = curve.local_point_solve::<()>(
                     k,
-                    target,
-                    curr_eu1,
+                    &curve.natural_interval(),
+                    SolverOperation::Minimize,
+                    pnt,
+                    &PointSolveOptions::default(),
                     edgeuse_parameter,
-                    false,
-                    &BinormalOptions::default(),
                 )?;
-                let other_index = other_srf(rail_index, OP)?.index();
-                let other_surf = solvers
-                    .offset_surface(self, g1, other_index)?
-                    .ok_or_else(|| missing_set_up(OP, FilletSetUp::RailOffsetSurface))?
-                    .base_surface();
-                let mut other_uv = tsect1.uv_pos(srf(other_index, OP)?);
-                adjust_uv_on_seam(k, other_surf, bin.binormal, &mut other_uv)?;
-                *tsect1.uv_pos_mut(srf(other_index, OP)?) = other_uv;
-                self.fillet_vertexuse_mut(vu1)?.set_tsect_pnt(&tsect1);
-            }
+                edgeuse_parameter = solution.start.param(0)?;
+                first_end = Some((side_e, edgeuse_parameter));
 
-            // Calculate FilletVertex->Mates if needed (at most two)
-            for j in 0..2 {
-                let Some(mate) = self.fillet_vertex(v)?.mate(j) else {
-                    continue;
-                };
-                if self.vu_at_rail_end(mate, Some(g1), None, None)?.is_none() {
-                    continue;
+                // set outputs: the point and the classification's curve parameter
+                set_vertex_point(self.brep_mut(), v, pnt)?;
+                self.fillet_vertex_mut(v)?
+                    .set_original_t_param(edgeuse_parameter);
+                if two_distinct {
+                    self.fillet_vertexuse_mut(vu1)?
+                        .set_side_edgeuse(Some((curr_eu1, depth + step1)));
+                    g1_found = Some((curr_eu1, step1));
                 }
-                let face = as_face(self.fillet_vertex(mate)?.point_class_object(), OP)?
-                    .ok_or_else(|| missing_set_up(OP, FilletSetUp::PointClassFace))?;
-                let other_index = other_srf(rail_index, OP)?;
-                let uv1 = tsect1.uv_pos(other_index);
-                let pnt1 =
-                    mate_point(self, k, solvers, target, g1, other_index.index(), face, uv1)?;
-                self.set_processed(mate, uv1, pnt1)?;
-                break;
-            }
 
-            // done with this FilletVertex
-            self.fillet_vertex_mut(v)?.set_status(FilStatus::Processed);
+                if fillet_geom1 == fillet_geom2 {
+                    // Seam cases: the uv on the other side may need adjusting
+                    let bin = evaluate_binormal(
+                        k,
+                        target,
+                        curr_eu1,
+                        edgeuse_parameter,
+                        false,
+                        &BinormalOptions::default(),
+                    )?;
+                    let other_index = other_srf(rail_index, OP)?.index();
+                    let other_surf = solvers
+                        .offset_surface(self, g1, other_index)?
+                        .ok_or_else(|| missing_set_up(OP, FilletSetUp::RailOffsetSurface))?
+                        .base_surface();
+                    let mut other_uv = tsect1.uv_pos(srf(other_index, OP)?);
+                    adjust_uv_on_seam(k, other_surf, bin.binormal, &mut other_uv)?;
+                    *tsect1.uv_pos_mut(srf(other_index, OP)?) = other_uv;
+                    self.fillet_vertexuse_mut(vu1)?.set_tsect_pnt(&tsect1);
+                }
+
+                // Calculate FilletVertex->Mates if needed (at most two)
+                for j in 0..2 {
+                    let Some(mate) = self.fillet_vertex(v)?.mate(j) else {
+                        continue;
+                    };
+                    if self.vu_at_rail_end(mate, Some(g1), None, None)?.is_none() {
+                        continue;
+                    }
+                    let face = as_face(self.fillet_vertex(mate)?.point_class_object(), OP)?
+                        .ok_or_else(|| missing_set_up(OP, FilletSetUp::PointClassFace))?;
+                    let other_index = other_srf(rail_index, OP)?;
+                    let uv1 = tsect1.uv_pos(other_index);
+                    let pnt1 =
+                        mate_point(self, k, solvers, target, g1, other_index.index(), face, uv1)?;
+                    self.set_processed(mate, uv1, pnt1)?;
+                    break;
+                }
+
+                // done with this FilletVertex
+                self.fillet_vertex_mut(v)?.set_status(FilStatus::Processed);
+            }
         }
 
         // Process intersection for adjacent solver if presented

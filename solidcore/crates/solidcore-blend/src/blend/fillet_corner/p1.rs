@@ -51,6 +51,8 @@
 //! | `p3::FilletCorner::adjust_topology` (`_` arm), the executive's tangent step | `SmFilletCorner::AdjustTopology`, `SmFillet4x3Corner::AdjustTopology`, `SmFilletNxNCorner::AdjustTopology`, `SmFilletCorner::AdjustTangentCorner` (all `return SM_SUCCESS`) |
 //!
 //! Deviations:
+//! - **Mitre side caps.** A side rib past a trimmed plane is closed by that rail's
+//!   crossing of the original side edge and a cap on the same plane's continuation.
 //! - **Exact arcs.** `MakeConstantRadiusFillet`'s circular generator takes the exact
 //!   circle (`bApproximateArcs` FALSE), as the fork's tangency-labs/smlib@523bc25 does;
 //!   upstream takes approximated arcs (WR-708).
@@ -167,6 +169,7 @@ use crate::blend::fillet_standard_solver::p1::{
     constant_radius_is_kind_of, ConstantRadiusFs, VariableRadiusFs, CONSTANT_RADIUS_FS_TYPE,
 };
 use crate::curve::curve::p1::GlobalPointSolveOptions;
+use crate::curve::curve::p8::CurveIntersectOptions;
 use crate::curve::curve::{p2 as curve2, Curve, CurveKind};
 use crate::curve::line::Line;
 use crate::error::blend::{
@@ -1545,6 +1548,122 @@ fn edge_curves(pseudo: &Brep, edges: &[EdgeId]) -> Result<Vec<Curve>> {
         boundary.push(curve.clone());
     }
     Ok(boundary)
+}
+
+/// The missing loop beside a mitre: its side rib P-Q, the rail Q-T and the
+/// original side edge T-P. T is a curve/curve intersection, not a clamped Q.
+struct SidePlaneGap {
+    surface: Surface,
+    crossing: Point3,
+    boundary: [Curve; 3],
+}
+
+fn past_side_plane_domain(support: &Surface, point: Point3) -> bool {
+    let SurfaceKind::Plane(plane) = support.kind() else {
+        return false;
+    };
+    let uv = plane.project_point_to_uv_domain(point);
+    let own = plane.step_uv_domain();
+    uv.x < own.min().x || uv.x > own.max().x || uv.y < own.min().y || uv.y > own.max().y
+}
+
+/// Trim a boundary's own curve between its endpoint drops, keeping its direction.
+fn gap_boundary_piece(k: &Kernel, curve: &Curve, ends: [Point3; 2], tol: f64) -> Result<Curve> {
+    let whole = curve.natural_interval();
+    let mut params = [0.0_f64; 2];
+    for (t, point) in params.iter_mut().zip(ends) {
+        let dropped =
+            curve.drop_point(k, &whole, point, None, tol, None, SolverOperation::Minimize)?;
+        if !dropped.success || dropped.distance > tol {
+            return Err(SolidError::blend(
+                OP_END_PATCH,
+                BlendFailure::Defect {
+                    why: "a side cap end is off its boundary",
+                },
+            ));
+        }
+        *t = dropped.parameter;
+    }
+    let [from, to] = params;
+    let mut interval = Extent1d::from_min_max(from.min(to), from.max(to));
+    let mut piece = curve.copy(k)?;
+    // These are solved endpoints of a closing loop, not short spans to snap away.
+    piece.trim_with_zone_tol(k, &mut interval, TrimMode::Notify, 0.0)?;
+    if from > to {
+        piece.reverse_parameterization(k, &interval)?;
+    }
+    Ok(piece)
+}
+
+/// A cap is needed only past the original plane's rectangle. Face classification
+/// alone cannot decide this. The closing edges must also exceed their local zones,
+/// floored at the face builder's zone. Curved supports keep their construction.
+fn side_plane_gap(
+    k: &Kernel,
+    support: &Surface,
+    rib: &Curve,
+    rail: &Curve,
+    side: &Curve,
+    tol: f64,
+    edge_zones: [f64; 3],
+) -> Result<Option<SidePlaneGap>> {
+    let span = rib.natural_interval();
+    let p = rib.evaluate_point(k, span.min())?;
+    let q = rib.evaluate_point(k, span.max())?;
+    if !past_side_plane_domain(support, q) {
+        return Ok(None);
+    }
+    let hits = rail.global_curve_intersect(
+        k,
+        &rail.natural_interval(),
+        side,
+        &side.natural_interval(),
+        tol,
+        &CurveIntersectOptions::<NoObject>::default(),
+    )?;
+    let mut crossing: Option<Point3> = None;
+    for hit in hits.as_slice() {
+        let t = rail.evaluate_point(k, hit.start.param(0)?)?;
+        if crossing.is_none_or(|old| t.distance(q) < old.distance(q)) {
+            crossing = Some(t);
+        }
+    }
+    let Some(t) = crossing else {
+        return Ok(None);
+    };
+    // A projected endpoint can be outside by one rounding unit. Such a point
+    // does not enclose a gap. This is the existing point-rounding bound, not
+    // the model's approximation tolerance (which can exceed the real gap).
+    let rounding = EFF_ZERO
+        * (1.0
+            + p.max_dimension()
+                .max(q.max_dimension())
+                .max(t.max_dimension()));
+    let base = p.distance(t);
+    if base <= rounding || (q - t).cross(p - t).length() <= rounding * base {
+        return Ok(None);
+    }
+    // The face builder preserves an open edge longer than its zone even when
+    // the initial endpoint search (two zones) finds the start vertex. That search
+    // reach is not a degeneracy bound: dropping a cap inside it opens the trim.
+    // Use each boundary edge's zone, not a fit tolerance or a doubled body zone.
+    let [rib_zone, rail_zone, side_zone] = edge_zones;
+    if base <= side_zone || q.distance(t) <= rail_zone || p.distance(q) <= rib_zone {
+        return Ok(None);
+    }
+    let boundary = [
+        rib.copy(k)?,
+        gap_boundary_piece(k, rail, [q, t], tol)?,
+        gap_boundary_piece(k, side, [t, p], tol)?,
+    ];
+    let mut surface = support.clone_for_evaluation()?;
+    crate::blend::fillet_geom::p5::continue_side_plane(&mut surface, [p, q]);
+    crate::blend::fillet_geom::p5::continue_side_plane(&mut surface, [t; 2]);
+    Ok(Some(SidePlaneGap {
+        surface,
+        crossing: t,
+        boundary,
+    }))
 }
 
 /// [`keep_end_definition`] of a patch bounded by `curves` (not upstream, #10876: a part of a
@@ -3028,6 +3147,185 @@ impl FilletCorner {
         Ok(())
     }
 
+    /// Close a mitre's side cuts that leave their original planar faces. The
+    /// crease between the two rounds remains their intersection; only the side
+    /// gap is capped, using the original side edge and the actual rail.
+    ///
+    /// # Errors
+    /// Cancellation, missing topology and failures of the cap's face builder.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn create_mitre_side_patches(
+        &mut self,
+        env: &mut CornerPatchEnv<'_, '_>,
+    ) -> Result<()> {
+        let Some(fillet) = env.fillet.as_ref() else {
+            return Ok(());
+        };
+        let face_zone = fillet.brep.tolerance();
+        for rib in self.edges.clone() {
+            let record = env.pseudo.fillet_edge(rib)?;
+            if record.fillet_edge_type() != FilletEdgeType::FilletXSideFace {
+                continue;
+            }
+            let (Some(face), corner) = (record.original_face(), record.fillet_corner()) else {
+                continue;
+            };
+            let Some(support) = env.target.face(face)?.surface.as_ref() else {
+                continue;
+            };
+            let (Some(a), Some(b)) = (
+                edge::start_vertex(env.pseudo.brep(), rib)?,
+                edge::end_vertex(env.pseudo.brep(), rib)?,
+            ) else {
+                continue;
+            };
+            let classified =
+                |v| -> Result<_> { Ok(env.pseudo.fillet_vertex(v)?.point_class_object()) };
+            let (p, q, side_use, reverse) = match (classified(a)?, classified(b)?) {
+                (Some(EntityRef::Edgeuse(side)), Some(EntityRef::Face(on))) if on == face => {
+                    (a, b, side, false)
+                }
+                (Some(EntityRef::Face(on)), Some(EntityRef::Edgeuse(side))) if on == face => {
+                    (b, a, side, true)
+                }
+                _ => continue,
+            };
+            if !past_side_plane_domain(support, env.pseudo.vertex_point(q)?) {
+                continue;
+            }
+            let Some(side_edge) = eu1::edge(env.target, side_use)? else {
+                continue;
+            };
+            let Some(side) = edge::curve(env.target, side_edge)? else {
+                continue;
+            };
+            let mut side = side.copy(env.k)?;
+            let mut side_span = edge::interval(env.target, side_edge)?;
+            side.trim_with_zone_tol(env.k, &mut side_span, TrimMode::Notify, 0.0)?;
+            let mut rail = None;
+            for incident in vertex::edges(env.pseudo.brep(), q, None)? {
+                let record = env.pseudo.fillet_edge(incident)?;
+                if record.fillet_edge_type() == FilletEdgeType::Rail
+                    && record.original_face() == Some(face)
+                {
+                    rail = edge::curve(env.pseudo.brep(), incident)?
+                        .cloned()
+                        .map(|curve| (incident, curve));
+                    break;
+                }
+            }
+            let Some((rail_edge, rail)) = rail else {
+                continue;
+            };
+            let edge_zones = [
+                edge::tolerance(env.pseudo.brep(), rib)?.max(face_zone),
+                edge::tolerance(env.pseudo.brep(), rail_edge)?.max(face_zone),
+                edge::tolerance(env.target, side_edge)?.max(face_zone),
+            ];
+            let Some(mut rib_curve) = edge::curve(env.pseudo.brep(), rib)?.cloned() else {
+                continue;
+            };
+            if reverse {
+                let span = rib_curve.natural_interval();
+                rib_curve.reverse_parameterization(env.k, &span)?;
+            }
+            let mut gap = match side_plane_gap(
+                env.k,
+                support,
+                &rib_curve,
+                &rail,
+                &side,
+                self.approx_tol_3d,
+                edge_zones,
+            ) {
+                Ok(Some(gap)) => gap,
+                Err(e) if e.is_unported_or_cancelled() => return Err(e),
+                // No new refusal where the existing mitre has no such continuation.
+                Ok(None) | Err(_) => continue,
+            };
+            // Only a resolved cap needs this boundary. Sub-zone and in-domain
+            // neighbours keep their original construction. The cap must share
+            // the rib that the round itself will use: dropping an off-side end
+            // onto the original side silently leaves a fourth boundary.
+            let [rib_zone, _, side_zone] = edge_zones;
+            if env.pseudo.complete_side_cap_rib(
+                env.k,
+                rib,
+                (support, &side, p),
+                [
+                    self.approx_tol_3d,
+                    self.tangency_tol_radians,
+                    rib_zone.min(side_zone),
+                ],
+            )? {
+                let Some(mut corrected) = edge::curve(env.pseudo.brep(), rib)?.cloned() else {
+                    continue;
+                };
+                if reverse {
+                    let span = corrected.natural_interval();
+                    corrected.reverse_parameterization(env.k, &span)?;
+                }
+                gap = match side_plane_gap(
+                    env.k,
+                    support,
+                    &corrected,
+                    &rail,
+                    &side,
+                    self.approx_tol_3d,
+                    edge_zones,
+                ) {
+                    Ok(Some(gap)) => gap,
+                    Err(e) if e.is_unported_or_cancelled() => return Err(e),
+                    Ok(None) | Err(_) => continue,
+                };
+            }
+            let support = gap.surface;
+            let mut surface = support.clone();
+            keep_end_definition_of(env.k, &gap.boundary, &support, &mut surface)?;
+            let t = env.pseudo.brep_mut().add_vertex(gap.crossing)?;
+            let mut vertex = crate::blend::fillet_geom::p1::FilletVertex::new(env.k, corner);
+            vertex.set_fillet_vertex_type(FilletVertexType::Precomputed);
+            vertex.set_status(FilStatus::Processed);
+            vertex.set_point_class(PointClassType::Edgeuse, Some(EntityRef::Edgeuse(side_use)));
+            env.pseudo.insert_fillet_vertex(t, vertex);
+            self.vertices.push(t);
+            let [_, along_rail, along_side] = gap.boundary.clone();
+            for (from, to, curve, kind, original) in [
+                (q, t, along_rail, FilletEdgeType::RailExtension, None),
+                (t, p, along_side, FilletEdgeType::OnEdge, Some(side_edge)),
+            ] {
+                let edge = env.pseudo.make_fillet_edge(Some(from), Some(to), corner)?;
+                let span = curve.natural_interval();
+                set_edge_curve(env.pseudo.brep_mut(), edge, Some(curve))?;
+                edge::set_interval(env.pseudo.brep_mut(), edge, &span)?;
+                let record = env.pseudo.fillet_edge_mut(edge)?;
+                record.set_original_face(Some(face));
+                record.set_original_edge(original);
+                record.set_fillet_edge_type(kind);
+                record.set_status(FilStatus::Processed);
+                self.edges.push(edge);
+            }
+            let input = FaceCurvesInput {
+                loops: vec![3],
+                curves_3d: Some(gap.boundary.iter().cloned().map(Some).collect()),
+                uv_curves: None,
+                orientations: vec![OrientType::Same; 3],
+                loop_points: Vec::new(),
+            };
+            let pnt = env.pseudo.vertex_point(p)?;
+            let qnt = env.pseudo.vertex_point(q)?;
+            let normal = (qnt - pnt).cross(gap.crossing - qnt);
+            let orientation = loop_orientation(env.k, &surface, pnt, normal, OP_END_PATCH)?;
+            let made = make_face(env, input, surface.clone(), orientation, OP_END_PATCH)?;
+            if made.is_none() {
+                return Err(patch_miss(OP_END_PATCH, CornerPatchMiss::FaceNotMade));
+            }
+            self.surfaces.push(surface);
+            self.surface_faces.extend(made);
+        }
+        Ok(())
+    }
+
     /// `MakeFaceBrep`: builds the corner's face(s) in the fillet B-rep
     /// ([`CornerEnv::fillet`], in its infinite region). One surface: a face on it bounded
     /// by copies of the corner edges' curves (all `SM_OT_SAME`), its orientation from
@@ -4437,6 +4735,116 @@ mod tests {
             assert!(drop.success && drop.gap < 1e-9, "{share}: {}", drop.gap);
         }
         assert!(!segment_lies_on(&k, &waved, a, b, 1e-6).unwrap());
+    }
+
+    /// P=(0,1,0), Q=(.2,.4,0), T=(0,.4,0) bound a triangle of area
+    /// .6*.2/2=.06 on the side plane x<=0 continued past its rim. The cap
+    /// must contain the original edge T-P and the rail Q-T, not a chord
+    /// obtained by clamping Q. The neighbour Q=(-.2,.4,0) needs no cap.
+    /// Without the gap construction the two closing boundary pieces are absent.
+    fn assert_mitre_side_cap(turned: bool) {
+        use crate::math::Vec2;
+
+        let k = Kernel::default();
+        let at = |p: Point3| {
+            if turned {
+                Point3::new(p.z, p.x, p.y)
+            } else {
+                p
+            }
+        };
+        let line = |a, b| {
+            let mut line = Line::from_points(at(a), at(b), 3);
+            line.make_nurb().unwrap();
+            Curve::from(line)
+        };
+        let own = Extent2d::from_bounds(-2.0, -2.0, 0.0, 2.0);
+        let support = Surface::from(Plane::new(
+            at(Point3::ZERO),
+            at(Vec3::X),
+            at(Vec3::Y),
+            Vec2::new(1.0, 1.0),
+            &own,
+        ));
+        let p = Point3::new(0.0, 1.0, 0.0);
+        let q = Point3::new(0.2, 0.4, 0.0);
+        let t = Point3::new(0.0, 0.4, 0.0);
+        let rib = line(p, q);
+        for reversed in [false, true] {
+            let (from, to) = if reversed { (-1.0, 1.0) } else { (1.0, -1.0) };
+            let rail = line(Point3::new(from, 0.4, 0.0), Point3::new(to, 0.4, 0.0));
+            let side = line(Point3::new(0.0, -2.0, 0.0), Point3::new(0.0, 2.0, 0.0));
+            let gap = side_plane_gap(&k, &support, &rib, &rail, &side, 1e-9, [1e-9; 3])
+                .unwrap()
+                .unwrap();
+            assert!(gap.crossing.distance(at(t)) < 1e-12);
+            let mut starts = Vec::new();
+            for (curve, [a, b]) in gap.boundary.iter().zip([[p, q], [q, t], [t, p]]) {
+                let span = curve.natural_interval();
+                let start = curve.evaluate_point(&k, span.min()).unwrap();
+                let end = curve.evaluate_point(&k, span.max()).unwrap();
+                assert!(start.distance(at(a)) < 1e-12);
+                assert!(end.distance(at(b)) < 1e-12);
+                starts.push(start);
+            }
+            let area = 0.5
+                * (starts[1] - starts[0])
+                    .cross(starts[2] - starts[0])
+                    .length();
+            assert!((area - 0.06).abs() < 1e-12);
+            assert_eq!(support.natural_uv_domain_with_nurb(&k).unwrap(), own);
+            let neighbour = line(p, Point3::new(-0.2, 0.4, 0.0));
+            assert!(
+                side_plane_gap(&k, &support, &neighbour, &rail, &side, 1e-9, [1e-9; 3])
+                    .unwrap()
+                    .is_none()
+            );
+            // A 1.5-zone open edge has distinct endpoints in the face builder;
+            // its initial two-zone search is not a reason to omit a real cap.
+            // Scale both the geometry and its local zones. The three-zone cap
+            // and the sub-zone neighbour keep their previous decisions.
+            for scale in [0.5, 1.0, 2.0] {
+                let zone = 1e-5 * scale;
+                for (zones, needs_cap) in [(0.75, false), (1.5, true), (3.0, true)] {
+                    let narrow = line(p * scale, Point3::new(zones * zone, 0.4 * scale, 0.0));
+                    let rail = line(
+                        Point3::new(from * scale, 0.4 * scale, 0.0),
+                        Point3::new(to * scale, 0.4 * scale, 0.0),
+                    );
+                    let side = line(
+                        Point3::new(0.0, -2.0 * scale, 0.0),
+                        Point3::new(0.0, 2.0 * scale, 0.0),
+                    );
+                    let gap = side_plane_gap(
+                        &k,
+                        &support,
+                        &narrow,
+                        &rail,
+                        &side,
+                        1e-9 * scale,
+                        [zone; 3],
+                    )
+                    .unwrap();
+                    assert_eq!(gap.is_some(), needs_cap);
+                }
+            }
+            let roundoff = line(p, Point3::new(0.25 * EFF_ZERO, 0.4, 0.0));
+            assert!(
+                side_plane_gap(&k, &support, &roundoff, &rail, &side, 1e-9, [1e-9; 3])
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn a_mitre_side_cap_closes_on_the_rail_and_original_edge() {
+        assert_mitre_side_cap(false);
+    }
+
+    #[test]
+    fn a_turned_mitre_side_cap_closes_on_the_rail_and_original_edge() {
+        assert_mitre_side_cap(true);
     }
 
     /// tangency-labs/scx#79, krev: an End's patch is built on its face's analytic only where

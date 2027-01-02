@@ -8507,14 +8507,22 @@ impl FaceConstructionAccess<FilletObject> for SessionObjects<'_> {
             let Some(corner) = self.corners.get(id.0 as usize) else {
                 continue;
             };
-            if !corner.bevel_gap_patch {
+            let side_caps = corner.bevel
+                && !corner.bevel_gap_patch
+                && corner.kind == FilletCornerKind::NByTwo
+                && !corner.surface_faces.is_empty();
+            if !corner.bevel_gap_patch && !side_caps {
                 continue;
             }
             for &edge in &corner.edges {
                 let Ok(fe) = self.pseudo.fillet_edge(edge) else {
                     continue;
                 };
-                if fe.fillet_edge_type() != crate::blend::fillet_geom::p1::FilletEdgeType::OnEdge {
+                let kind = fe.fillet_edge_type();
+                if kind != crate::blend::fillet_geom::p1::FilletEdgeType::OnEdge
+                    && !(side_caps
+                        && kind == crate::blend::fillet_geom::p1::FilletEdgeType::RailExtension)
+                {
                     continue;
                 }
                 let edge_rec = self.pseudo.brep().edge(edge)?;

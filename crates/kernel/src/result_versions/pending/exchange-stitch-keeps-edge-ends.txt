@@ -1,0 +1,1 @@
+exchange: stitching keeps a short edge at least as long as its own tolerance when neither end's vertex covers the other end, instead of squeezing it away (#42229)
