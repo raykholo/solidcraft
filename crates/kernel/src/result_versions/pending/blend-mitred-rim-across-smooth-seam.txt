@@ -1,0 +1,1 @@
+blend: two rounds that meet where a smooth seam runs into their corner are mitred on their own intersection, with narrow caps on the side faces' planes, instead of joined by a small filler face that took off too little (#42229)

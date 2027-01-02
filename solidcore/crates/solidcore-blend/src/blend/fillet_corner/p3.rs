@@ -60,6 +60,10 @@
 //!   `CreateCornerPatch` marks the ordered edges that have an original face and builds
 //!   its patch with [`BSplineSurface::create_corner_blend_on_faces`], so the patch meets
 //!   the body's faces along those edges (upstream's `CreateCornerBlend` has no marks).
+//! - **Missing side crossings.** A rail without a measured side-edge crossing is
+//!   handed to the other round, while the measured rail stays on the side edge.
+//!   Its default parameter is never evaluated or ordered as a crossing. With two
+//!   measured crossings the distance and seam-chain ordering are unchanged.
 //! - **Nx2 adjustments.** The replaced corner edge of the Nx2 topology adjustment is
 //!   deleted from the pseudo B-rep (`FilletBrep::delete_fillet_edge`, upstream's
 //!   `delete`).
@@ -104,6 +108,7 @@ use crate::curve::curve::{Curve, CurveKind};
 use crate::error::blend::{BlendFailure, CornerInput, CornerPatchMiss, CornerShape, FilletSetUp};
 use crate::error::{ignored, EntityRef, Failure, Result, SolidError, SM_ERR, SM_ERR_NULL_POINTER};
 use crate::intersect::point_class::PointClassType;
+use crate::intersect::surface_intersector::p1::{IntersectionPointType, TsectPnt};
 use crate::kernel::Kernel;
 use crate::math::{rad_to_deg, Point3, Vec3, BIG_DOUBLE};
 use crate::nurbs::b_spline_curve::BSplineCurve;
@@ -126,6 +131,44 @@ const OP_JOIN: &str = "blend::fillet_corner::p3::join_with";
 /// `SM_BIG_DOUBLE`.
 const SM_BIG_DOUBLE: f64 = BIG_DOUBLE;
 
+/// A rail's measured crossing of the side edge. An unsolved intersection has no
+/// parameter: its default zero is not a point on that edge.
+fn side_rail_crossing(k: &Kernel, curve: &Curve, crossing: &TsectPnt) -> Result<Option<Point3>> {
+    if matches!(
+        crossing.point_type(),
+        IntersectionPointType::Unknown | IntersectionPointType::Undefined
+    ) {
+        return Ok(None);
+    }
+    curve.evaluate_point(k, crossing.curve_parameter).map(Some)
+}
+
+/// Which rail leaves the side edge to meet the other round. With two crossings,
+/// the nearer one leaves; with one, keep that measured crossing on the edge and
+/// hand the rail without a crossing to the other round. The repeated point is
+/// only that intersection's seed, never a claimed second side-edge crossing.
+fn split_side_rails(
+    crossings: [Option<Point3>; 2],
+    steps: [usize; 2],
+    vertex: Point3,
+    tol: f64,
+) -> Option<(bool, [Point3; 2])> {
+    match crossings {
+        [Some(a), Some(b)] if a.distance(b) >= tol => {
+            let [first, second] = steps;
+            let near_first = if first == second {
+                a.distance(vertex) < b.distance(vertex)
+            } else {
+                first < second
+            };
+            Some((near_first, [a, b]))
+        }
+        [None, Some(b)] => Some((true, [b, b])),
+        [Some(a), None] => Some((false, [a, a])),
+        _ => None,
+    }
+}
+
 // ---- co-ported records --------------------------------------------------------------
 
 /// An object identity recorded in [`FilletExecutiveData::error`].
@@ -137,12 +180,13 @@ pub enum ExecutiveErrorObject {
     FilletVertex(VertexId),
     /// The fillet surface of a [`FilletGeomId`] (`pFilletGeom->GetFilletSurface()`).
     FilletGeomSurface(FilletGeomId),
-    /// A target face's surface (`extended = false`) or registered extended surface
-    /// (`extended = true`, `m_vExtendedSurfacesMap`).
+    /// A target face's surface (`extended = false`) or its continuation
+    /// (`extended = true`: registered in `m_vExtendedSurfacesMap`, or a side plane
+    /// continued to the rib ends).
     TargetFaceSurface {
         /// Target face id.
         face: FaceId,
-        /// Whether the surface came from `extended_surfaces_map`.
+        /// Whether this is a continuation rather than the original face's patch.
         extended: bool,
     },
     /// The temporary planar end-face surface constructed by `CalcFilletIntSideFace`
@@ -1718,7 +1762,10 @@ impl FilletCorner {
         // a face
         let mixed_chamfers = self.kind == FilletCornerKind::ThreeByTwoMixed && self.chamfer;
         let mitred = self.bevel && fillet_edges > 1 && !self.bevel_gap_patch && !mixed_chamfers;
-        if mitred || total_edges < 3 {
+        // A mitre has no filler between its rounds. Its side cuts can, however,
+        // leave a trimmed side face: those cuts need caps on that face's continuation.
+        let side_caps = mitred && self.kind == FilletCornerKind::NByTwo && total_edges >= 3;
+        if (mitred && !side_caps) || total_edges < 3 {
             return Ok(());
         }
 
@@ -2391,6 +2438,9 @@ impl FilletCorner {
     /// Those of the patch builders; [`SolidError::InvalidInput`] for more than three
     /// edges and no vertex (module docs).
     pub fn create_corner_patch_nx2(&mut self, env: &mut CornerEnv<'_>) -> Result<()> {
+        if self.bevel && !self.bevel_gap_patch {
+            return env.with_patch_env(|env| self.create_mitre_side_patches(env));
+        }
         let total_edges = self.edges.len();
 
         // The fork's (WR-644, tangency-labs/smlib@2223108): a mitre whose rails meet the
@@ -2475,6 +2525,9 @@ impl FilletCorner {
         extended_surface: impl Fn(FaceId) -> Option<Surface>,
         note_end_face_error: &mut dyn FnMut(&FilletCorner),
     ) -> Result<()> {
+        if self.bevel && !self.bevel_gap_patch {
+            return self.create_mitre_side_patches(env);
+        }
         let total_edges = self.edges.len();
 
         // The fork's (WR-644): the gap's patch only, as in
@@ -2623,7 +2676,7 @@ impl FilletCorner {
     }
 
     /// `SmFilletNx2Corner::AdjustTopology`: where the rails of the two fillets meet the
-    /// side edge at different points of a bevel corner, splits the
+    /// side edge at different points of a bevel corner, or just one rail crosses it, splits the
     /// `SM_FV_RAIL_X_EDGEUSE` vertex in two (the farther point stays on the side edge,
     /// a new `SM_FV_FILLET_X_FILLET` vertex goes on the side face) joined by new fillet
     /// edges.
@@ -2724,11 +2777,18 @@ impl FilletCorner {
                 .as_ref()
                 .ok_or_else(|| invalid(OP_TOPO, "side edge without curve"))?;
 
-            // fork 66b02de passes these on (SER)
-            let pnt1 = side_edge_curve1.evaluate_point(k, edge_param1)?;
-            let pnt2 = side_edge_curve2.evaluate_point(k, edge_param2)?;
-
-            let dist = pnt1.distance(pnt2);
+            let crossings = [
+                side_rail_crossing(
+                    k,
+                    side_edge_curve1,
+                    pseudo.fillet_vertexuse(vu1)?.tsect_pnt(),
+                )?,
+                side_rail_crossing(
+                    k,
+                    side_edge_curve2,
+                    pseudo.fillet_vertexuse(vu2)?.tsect_pnt(),
+                )?,
+            ];
 
             // A blending corner has no bevel to adjust: upstream checked it for the
             // big-radius case here and went on. The check went with the Join that replaced
@@ -2743,11 +2803,20 @@ impl FilletCorner {
             // SM_ASSERT(m_bBevel == TRUE); Bevel cases
             let (k, target, pseudo, this_id) = env.parts();
 
-            // If rails hit side edge at same point, no adjustment is needed.
-            if dist < self.approx_tol_3d {
+            let vert_pnt = target
+                .vertex(
+                    self.vertex
+                        .ok_or_else(|| invalid(OP_TOPO, "m_cpVertex is NULL"))?,
+                )?
+                .point;
+            let Some((near1, [pnt1, pnt2])) =
+                split_side_rails(crossings, [step1, step2], vert_pnt, self.approx_tol_3d)
+            else {
+                // Equal measured crossings need no split. Without either crossing,
+                // leave the unsolved vertex for its calculator; invent no side point.
                 ii += 1;
                 continue;
-            }
+            };
 
             // The fork's (WR-644, tangency-labs/smlib@2223108): two rounds mitred at the
             // common face's concave corner whose rails meet the side edge at two places.
@@ -2780,12 +2849,6 @@ impl FilletCorner {
 
             self.topology_adjusted = true;
 
-            let vert_pnt = target
-                .vertex(
-                    self.vertex
-                        .ok_or_else(|| invalid(OP_TOPO, "m_cpVertex is NULL"))?,
-                )?
-                .point;
             let (
                 side_face,
                 vu_on_side_face,
@@ -2794,13 +2857,8 @@ impl FilletCorner {
                 pnt_on_side_face,
                 kept_eu,
             );
-            let near1 = if step1 == step2 {
-                pnt1.distance(vert_pnt) < pnt2.distance(vert_pnt)
-            } else {
-                step1 < step2
-            };
-
-            // We'll split this vertex and keep the farther point (along the edge)
+            // Keep the farther measured crossing, or the sole measured crossing.
+            // The rail moved onto the face is solved against the other round later.
             if near1 {
                 set_vertex_point(pseudo, adjust_vert, pnt2)?;
                 let rec = pseudo.fillet_vertex_mut(adjust_vert)?;
@@ -3655,6 +3713,67 @@ fn check_nx1_degeneracy(k: &Kernel, b: &mut Brep, vertex: VertexId, eu: EdgeuseI
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The upright round's rail on the old cylinder misses its smooth seam.
+    /// Only the horizontal round meets that seam, at z = d + r. Even though the
+    /// missing record's default parameter would evaluate to z = 0, the horizontal
+    /// rail stays on the seam and the upright rail goes to the fillet intersection.
+    /// Swapping the geometries and turning the frame must exchange the roles only.
+    #[test]
+    fn a_missing_side_crossing_never_displaces_the_rail_that_meets_the_seam() {
+        let k = Kernel::default();
+        let curve = Curve::from(crate::curve::line::Line::create_canonical(
+            Point3::ZERO,
+            Vec3::Z,
+        ));
+        let mut crossing = TsectPnt::new();
+        assert_eq!(side_rail_crossing(&k, &curve, &crossing).unwrap(), None);
+        crossing.point_type = IntersectionPointType::Undefined;
+        crossing.curve_parameter = 0.5;
+        assert_eq!(side_rail_crossing(&k, &curve, &crossing).unwrap(), None);
+        crossing.point_type = IntersectionPointType::Crossing;
+        crossing.curve_parameter = 0.75;
+        assert_eq!(
+            side_rail_crossing(&k, &curve, &crossing).unwrap(),
+            Some(Point3::new(0.0, 0.0, 0.75))
+        );
+        for point in [
+            Point3::new(-0.25, 0.0, 0.94237),
+            Point3::new(0.25, 0.0, 0.94237),
+            Point3::new(0.94237, 0.25, 0.0),
+        ] {
+            for steps in [[0, 0], [0, 1], [1, 0]] {
+                assert_eq!(
+                    split_side_rails([Some(point), None], steps, Point3::ZERO, 4e-5),
+                    Some((false, [point, point]))
+                );
+                assert_eq!(
+                    split_side_rails([None, Some(point)], steps, Point3::ZERO, 4e-5),
+                    Some((true, [point, point]))
+                );
+            }
+        }
+        assert_eq!(
+            split_side_rails([None, None], [0, 0], Point3::ZERO, 4e-5),
+            None
+        );
+        // A neighbour with two measured crossings keeps the original ordering,
+        // including a crossing on a later piece of a split seam chain.
+        let a = Point3::new(0.0, 0.04, 0.0);
+        let b = Point3::new(0.0, 0.05, 0.0);
+        assert_eq!(
+            split_side_rails([Some(a), Some(b)], [0, 0], Point3::ZERO, 4e-5),
+            Some((true, [a, b]))
+        );
+        assert_eq!(
+            split_side_rails([Some(a), Some(b)], [1, 0], Point3::ZERO, 4e-5),
+            Some((false, [a, b]))
+        );
+        assert_eq!(
+            split_side_rails([Some(a), Some(a)], [0, 0], Point3::ZERO, 4e-5),
+            None
+        );
+    }
 
     #[test]
     fn face_closing_tangents_propagate_cancellation_only() {

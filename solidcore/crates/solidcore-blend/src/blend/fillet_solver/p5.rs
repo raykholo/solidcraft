@@ -15,6 +15,8 @@
 //! The four-argument classification constructor calls the real `reset`
 //! (`intersect.curve_class_p2`), preserving its defaults and source tolerance.
 //! Internal short intervals are retained in descending order for refinement.
+//! End squeezing retains a tangent support crossing: a short run off the face is
+//! still a change of support for the ball, not an approximation of its old rail.
 //! See `p5/recovery.rs` for the bounded segment-walk deviation. No recursion.
 
 use super::p1::{FilletSolver, FilletSolverOps};
@@ -645,7 +647,18 @@ fn finish_classification(
     rail: EdgeId,
     ops: &mut impl ClassificationOps,
 ) -> Result<()> {
-    let small = squeeze_rail(k, fillets, rail, solver.solver().approx_tol_3d, ops)?;
+    let tangency = solver
+        .rollover_tolerance(k, target)?
+        .min(solver.solver().tangency_tolerance);
+    let small = squeeze_rail(
+        k,
+        target,
+        fillets,
+        rail,
+        solver.solver().approx_tol_3d,
+        tangency,
+        ops,
+    )?;
     // Refinement is warning-only upstream, but retain its completed mutations
     // and propagate an unavailable implementation rather than faking success.
     ignored(ops.refine(solver, k, target, fillets, geom, which, rail, &small))?;
@@ -654,9 +667,11 @@ fn finish_classification(
 
 fn squeeze_rail(
     k: &Kernel,
+    target: &mut Brep,
     fillets: &mut FilletBrep,
     rail: EdgeId,
     tolerance: f64,
+    tangency: f64,
     ops: &mut impl ClassificationOps,
 ) -> Result<Vec<usize>> {
     let count = fillets
@@ -684,6 +699,9 @@ fn squeeze_rail(
             if start.distance(end) > 50.0 * tolerance {
                 continue;
             }
+            if end_crosses_tangent_support(k, target, fillets, rail, index, tangency)? {
+                continue;
+            }
             if index == 0 {
                 ops.connect(k, fillets, rail, 0, false, true)?;
             } else if index == count - 1 {
@@ -694,6 +712,53 @@ fn squeeze_rail(
         }
     }
     Ok(small)
+}
+
+/// An end interval off its face, bounded by a same-normal tangent edge. Its
+/// length does not bound the error of continuing the old support beyond that
+/// edge: even an arbitrarily short run must roll onto the adjoining surface.
+/// Sharp ends and internal intervals keep their existing squeeze/refine path.
+fn end_crosses_tangent_support(
+    k: &Kernel,
+    target: &mut Brep,
+    fillets: &FilletBrep,
+    rail: EdgeId,
+    index: usize,
+    tangency: f64,
+) -> Result<bool> {
+    let cc = fillets
+        .fillet_edge(rail)?
+        .curve_class()
+        .ok_or_else(|| SolidError::blend_null_defect(OP, SQUEEZE_CLASSIFIED))?;
+    let ivl = cc.at(index)?;
+    if ivl.mid.point_class() != PointClassType::Unknown {
+        return Ok(false);
+    }
+    let crossing = if index == 0 && ivl.start.point_class() == PointClassType::Unknown {
+        ivl.end
+    } else if cc.size().checked_sub(1) == Some(index)
+        && ivl.end.point_class() == PointClassType::Unknown
+    {
+        ivl.start
+    } else {
+        return Ok(false);
+    };
+    if crossing.point_class() != PointClassType::Edge {
+        return Ok(false);
+    }
+    let Some(EntityRef::Edge(side)) = crossing.object().and_then(|o| o.target_entity().ok()) else {
+        return Ok(false);
+    };
+    // This extra query only changes the squeeze for a proved support crossing;
+    // unavailable geometry keeps the original path, as in the side search.
+    Ok(ignored(super::p1::test_manifold_tangent_rollover_at(
+        k,
+        target,
+        side,
+        crossing.t_param(),
+        tangency,
+    ))?
+    .is_some_and(|(tangent, opposite)| tangent && !opposite))
 }
 
 #[cfg(test)]
