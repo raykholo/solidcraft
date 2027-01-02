@@ -2678,11 +2678,12 @@ fn one_line(a: Line, b: Line, tol: f64) -> bool {
 }
 
 /// Each of the edges `sides` of a loop, with the line of its ends where it is straight. Those with no
-/// points are left out.
+/// points are left out. A piece of a curved edge cut off where the surface beside it closes can be so
+/// short that it is straight within `tol`: next to the rest of that edge it is no line ([`goes_on_bending`]).
 fn with_lines(sides: &[Vec<Point2>], tol: f64) -> Vec<(&Vec<Point2>, Option<Line>)> {
     let starts = || sides.iter().filter_map(|s| s.first().copied());
     let ends = starts().skip(1).chain(starts().take(1));
-    sides
+    let edges: Vec<(&Vec<Point2>, Option<Line>)> = sides
         .iter()
         .filter(|s| !s.is_empty())
         .zip(starts().zip(ends))
@@ -2690,7 +2691,46 @@ fn with_lines(sides: &[Vec<Point2>], tol: f64) -> Vec<(&Vec<Point2>, Option<Line
             let straight = side.iter().all(|&p| on_line(line, p, tol));
             (side, straight.then_some(line))
         })
+        .collect();
+    let after = edges.iter().cycle().skip(1);
+    let before = edges.iter().cycle().skip(edges.len().saturating_sub(1));
+    let around = before.zip(after);
+    edges
+        .iter()
+        .zip(around)
+        .map(
+            |(&(side, line), (&(last, last_line), &(next, next_line)))| {
+                let line = line.filter(|&(a, b)| {
+                    // the points of each curved edge beside it, from where they meet
+                    let back = last.iter().rev().take(2).copied();
+                    let on = next.iter().skip(1).take(2).copied();
+                    !(last_line.is_none() && goes_on_bending((b, a), back, tol)
+                        || next_line.is_none() && goes_on_bending((a, b), on, tol))
+                });
+                (side, line)
+            },
+        )
         .collect()
+}
+
+/// Whether the edge with the ends of `line` is too short to tell whether it is straight, beside a curved
+/// edge that goes on from its end with the points `beside`: bent as that one is there, it would still lie
+/// within twice `tol` of its line.
+fn goes_on_bending((from, at): Line, mut beside: impl Iterator<Item = Point2>, tol: f64) -> bool {
+    let (Some(p), Some(q)) = (beside.next(), beside.next()) else {
+        return false;
+    };
+    let long = |a: Point2, b: Point2| crate::math::det::hypot(b.x - a.x, b.y - a.y);
+    let (first, second, whole) = (long(at, p), long(p, q), long(at, q));
+    let turn = ((p.x - at.x) * (q.y - at.y) - (p.y - at.y) * (q.x - at.x)).abs();
+    // (that edge is straight where the two meet)
+    if turn <= SQUARE * first * whole {
+        return false;
+    }
+    // the sagitta of a chord is its square over eight radii, and the circle through the three points has
+    // the radius first * second * whole / (2 * turn)
+    let chord = long(from, at);
+    chord * chord * turn <= 8.0 * tol * first * second * whole
 }
 
 /// A closed loop of concave edges round a boss's foot on a flat face, and the slab that carries
@@ -4189,6 +4229,59 @@ mod tests {
             line(p(32.0, 0.0), p(32.0, 6.0)),
         ];
         assert!(bitten(&notch, 1e-6).is_empty());
+    }
+
+    /// The round bite of radius 2 about (10, 6) in a wall's top, its edge cut in two 0.003 from one of its
+    /// ends. That piece is straight to 6e-7, within the tolerance, and still a part of the bite. A straight
+    /// side 0.1 long next to an arc is a side of its own, and what it is in is no round bite.
+    #[test]
+    fn a_sliver_of_a_bite_s_edge_belongs_to_the_bite() {
+        let p = Point2::new;
+        let line = |a: Point2, b: Point2| vec![a, a + (b - a) * 0.5];
+        let arc = |from: f64, to: f64| -> Vec<Point2> {
+            let at = |i: u32| from + (to - from) * f64::from(i) / 32.0;
+            let on = |a: f64| {
+                let (x, y) = (crate::math::det::cos(a), crate::math::det::sin(a));
+                p(10.0 + 2.0 * x, 6.0 + 2.0 * y)
+            };
+            (0..32).map(|i| on(at(i))).collect()
+        };
+        for cut in [-0.0015, 0.0015 - PI] {
+            let mut wall = vec![
+                line(p(0.0, 0.0), p(32.0, 0.0)),
+                line(p(32.0, 0.0), p(32.0, 6.0)),
+                line(p(32.0, 6.0), p(12.0, 6.0)),
+                arc(0.0, cut),
+                arc(cut, -PI),
+                line(p(8.0, 6.0), p(0.0, 6.0)),
+                line(p(0.0, 6.0), p(0.0, 0.0)),
+            ];
+            for turned in 0..wall.len() {
+                let found = bitten(&wall, 1e-6);
+                let [(_, edges)] = found.as_slice() else {
+                    panic!("{cut}, {turned}: {found:?}");
+                };
+                let at = |i: usize| (i + wall.len() - turned) % wall.len();
+                assert_eq!(edges, &[at(3), at(4)], "{cut}, {turned}");
+                let whole = without_bites(&wall, 1e-6).signed_area().unwrap().value;
+                assert!(
+                    (whole - 32.0 * 6.0).abs() < 1e-9,
+                    "{cut}, {turned}: {whole}"
+                );
+                wall.rotate_left(1);
+            }
+        }
+        let deeper = [
+            line(p(32.0, 6.1), p(12.0, 6.1)),
+            line(p(12.0, 6.1), p(12.0, 6.0)),
+            arc(0.0, -PI),
+            line(p(8.0, 6.0), p(8.0, 6.1)),
+            line(p(8.0, 6.1), p(0.0, 6.1)),
+            line(p(0.0, 6.1), p(0.0, 0.0)),
+            line(p(0.0, 0.0), p(32.0, 0.0)),
+            line(p(32.0, 0.0), p(32.0, 6.1)),
+        ];
+        assert!(bitten(&deeper, 1e-6).is_empty());
     }
 
     /// A round of radius 2 on a floor against an upright post of radius 3, its edge where their
