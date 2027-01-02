@@ -72,9 +72,9 @@ use solidcore::topology::brep::trim_extend::curved::{
     extend_closed_cylindrical_rim, extend_trim_on_surface, extend_trim_past_the_sides_told,
 };
 use solidcore::topology::brep::trim_extend::shrink::shrink_trim;
-use solidcore::topology::brep::trim_extend::turn::room_to_a_turn;
+use solidcore::topology::brep::trim_extend::turn::{plane_on_the_way, room_to_a_turn};
 /// The room a sheet's edges have round their cylinder ([`extend_room_to_a_turn`]).
-pub use solidcore::topology::brep::trim_extend::turn::TurnRoom;
+pub use solidcore::topology::brep::trim_extend::turn::{PlaneOnTheWay, TurnRoom};
 use solidcore::topology::brep::trim_extend::{
     extend_circular_rim, extend_trim_together, TrimExtension,
 };
@@ -1338,6 +1338,36 @@ pub fn extend_room_to_a_turn(
             picks.push((f, e));
         }
         Ok(Ok(room_to_a_turn(k, b, &picks)?))
+    })
+    .and_then(|r| r)
+}
+
+/// How far the record edge `edge` of the sheet `sheet` (of one face), extended naturally round the
+/// cylinder its face lies on, moves to end on the plane through `origin` square to `normal`, where
+/// it meets it first: the kernel's [`plane_on_the_way`], with nothing built. `None` where that is
+/// not certain or the plane is not met before the sheet begins again. It computes nothing.
+///
+/// # Errors
+/// - [`Error::Argument`]: an edge past the record's list, of no face or of two;
+/// - the kernel's errors.
+pub fn extend_to_plane_on_the_way(
+    sheet: &Body,
+    order: &Order,
+    edge: usize,
+    origin: [f64; 3],
+    normal: [f64; 3],
+) -> Result<Option<PlaneOnTheWay>> {
+    let e = order.edges.get(edge).copied().ok_or(Error::Argument)?;
+    let ([ox, oy, oz], [nx, ny, nz]) = (origin, normal);
+    let (origin, normal) = (
+        solidcore::Point3::new(ox, oy, oz),
+        solidcore::Vec3::new(nx, ny, nz),
+    );
+    read_body("extend_to_plane_on_the_way", sheet, |k, b| {
+        let &[f] = faces_of(b, e)?.as_slice() else {
+            return Ok(Err(Error::Argument));
+        };
+        Ok(Ok(plane_on_the_way(k, b, f, e, origin, normal)?))
     })
     .and_then(|r| r)
 }

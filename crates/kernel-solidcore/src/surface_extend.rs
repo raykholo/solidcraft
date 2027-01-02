@@ -2947,6 +2947,30 @@ pub(crate) fn was_stopped(_e: &KernelError) -> bool {
     stopped()
 }
 
+/// How near its closing length, as a part of it, an extension up to a plane is built at its length
+/// by formula ([`ends_on_plane`]): more than [`CLOSING`] and the gap of [`continued_open`] take
+/// together, past which no extension is built long and cut.
+const NEARLY_CLOSED: f64 = 3e-3;
+/// The angle a plane meets a cylinder at, in radians, below which an extension up to it is built at
+/// its length by formula ([`ends_on_plane`]). At 5.2e-4 the cut took the two as touching and left
+/// what lies past the plane on the sheet; at 8.7e-4 it cut it off.
+const GRAZES: f64 = 2e-3;
+
+/// The length at which the one edge picked of a face on a cylinder, continued naturally, ends on the
+/// plane `tool`, where an extension built long can't be cut there: the plane is met in the last
+/// of the turn the sheet leaves open, so none is built past it (#41885), or it only grazes the
+/// cylinder. The kernel reads that length off the sheet and the plane with nothing built. `None`
+/// for any other extension, built long and cut as ever.
+fn ends_on_plane(body: &Body, picked: &[(usize, usize)], tool: &SplitTool, mode: ExtendMode) -> Result<Option<f64>> {
+    let (ExtendMode::Natural, [(edge, _)], SplitTool::Plane(plane), 1) = (mode, picked, tool, body.face_count()) else {
+        return Ok(None);
+    };
+    let form = body.ops_body_result("the extension's plane crossing", || failed("extend", "a body has no solidcore form"))?;
+    let met = solidcore_ops::extend::extend_to_plane_on_the_way(&form.0, &form.1, *edge, plane.origin.into(), plane.normal().into())
+        .map_err(|e| crate::body::ops_failure("the extension's plane crossing", e))?;
+    Ok(met.filter(|m| m.angle < GRAZES || m.distance > m.limit * (1.0 - NEARLY_CLOSED)).map(|m| m.distance))
+}
+
 /// The faces extended past the target and cut back where the target meets them ([`cut_back`]):
 /// of the shells that grew, the pieces the faces themselves lie in; a shell apart kept whole. The
 /// extension is first built a little past the least length that can reach the target
@@ -2973,6 +2997,9 @@ pub(crate) fn was_stopped(_e: &KernelError) -> bool {
 fn up_to(body: &Body, at: &[Vec3], picked: &[(usize, usize)], tool: &SplitTool, mode: ExtendMode, onto: Option<&Body>) -> Result<Body> {
     let longest = body.size().max(1e-6) * REACH;
     let longest = onto.map_or(Ok(longest), |sheet| Ok::<_, KernelError>(longest.min(past_all_of(body, at, sheet)?)))?;
+    if let Some(distance) = ends_on_plane(body, picked, tool, mode)?.filter(|d| *d <= longest && onto.is_none()) {
+        return continued(body, at, picked, distance, mode, false).map(|(out, ..)| out).map_err(KernelError::from);
+    }
     let first = first_length(body, body.record(), picked.iter().map(|(e, _)| *e), toward_tool(tool), longest);
     // the cut's first refusal (the target misses the extension), said where no length reaches it
     let mut missed = None;
@@ -7730,6 +7757,62 @@ mod tests {
         let want = 10.0 * (FRAC_PI_2 + 0.5) * 20.0;
         assert!(rel(area(&round), want) < 1e-3, "{} vs {want}", area(&round)); // (measured on meshes)
         assert!(matches!(crate::face_surface(&round, 0), Some(crate::FaceSurface::Cylinder { radius, .. }) if (radius - 10.0).abs() < 1e-6));
+    }
+
+    /// The issue's quarter cylinder, radius 20 and height 40, ends at the first plane crossing
+    /// 359.865 degrees, not the second at 359.986: area 800 * 359.865 * pi / 180 =
+    /// 5024.66329015 mm^2. Its mirror grows clockwise; the neighbour's first crossing at
+    /// 359.46 degrees uses (359.46 - 90) / 270 = 99.8 percent of the open turn
+    /// and must keep its correct result. The near crossing uses 269.865 / 270 = 99.95
+    /// percent. A chord at radius * cos(half the crossing separation), normal at their
+    /// midpoint, places both crossings; area is radius * height * total angle in radians.
+    #[test]
+    fn a_cylinder_extends_to_the_first_plane_crossing_just_before_a_full_turn() {
+        for sign in [1.0, -1.0] {
+            let arc = vec![Seg2::Arc { center: Vec2::ZERO, radius: 20.0, start: 0.0, sweep: sign * FRAC_PI_2 }];
+            let sheet = crate::extrude_sheet(&Plane::XY, &[arc], 0.0, 40.0).unwrap();
+            let at = [Vec3::new(0.0, sign * 20.0, 20.0)];
+            for (first, second) in [(359.865_f64, 359.986_f64), (359.46, 359.8)] {
+                let mid = sign * (first + second) * 0.5;
+                let half = (second - first) * 0.5;
+                let n = Vec3::new(mid.to_radians().det_cos(), mid.to_radians().det_sin(), 0.0);
+                let tool = SplitTool::Plane(Plane::from_normal(n * (20.0 * half.to_radians().det_cos()), n).unwrap());
+                let out = extend_surface(&sheet, &at, &with(ExtendMode::Natural, ExtendLimit::UpTo(&tool), true)).unwrap();
+                let want = 800.0 * first.to_radians();
+                assert!((area(&out) - want).abs() < 1e-5, "{sign} {first}: {} vs {want}", area(&out));
+                assert_eq!((out.face_count(), edges(&out)), (1, 4), "no second piece past the plane");
+                let end = Vec3::new(20.0 * first.to_radians().det_cos(), sign * 20.0 * first.to_radians().det_sin(), 20.0);
+                let rim = out.rim_edges(&[0]).unwrap();
+                assert!(out.closest_to_point(&[], &rim, end.into()).unwrap().unwrap().distance < 1e-7);
+                let history = out.history().unwrap();
+                assert_eq!(history.faces[0].origins, vec![FaceOrigin::Face { operand: 0, face: 0 }]);
+                assert_eq!(history.faces[0].change, Change::Modified);
+            }
+        }
+    }
+
+    /// A plane that only grazes the cylinder, its two crossings 0.03 or 0.06 degrees apart, ends the
+    /// sheet at the first, wherever that is round the turn: area radius * height * angle. The cut of
+    /// a longer extension left the strip past the plane on it, 0.35 mm^2 at radius 20 and height 40.
+    /// At 0.5 degrees apart the cut is as it was.
+    #[test]
+    fn a_cylinder_extends_to_a_plane_that_only_grazes_it() {
+        for sign in [1.0, -1.0] {
+            let arc = vec![Seg2::Arc { center: Vec2::ZERO, radius: 20.0, start: 0.0, sweep: sign * FRAC_PI_2 }];
+            let sheet = crate::extrude_sheet(&Plane::XY, &[arc], 0.0, 40.0).unwrap();
+            let at = [Vec3::new(0.0, sign * 20.0, 20.0)];
+            for first in [120.0_f64, 200.0, 310.0] {
+                for apart in [0.03_f64, 0.06, 0.5] {
+                    let mid = (sign * (first + 0.5 * apart)).to_radians();
+                    let n = Vec3::new(mid.det_cos(), mid.det_sin(), 0.0);
+                    let tool = SplitTool::Plane(Plane::from_normal(n * (20.0 * (0.5 * apart).to_radians().det_cos()), n).unwrap());
+                    let out = extend_surface(&sheet, &at, &with(ExtendMode::Natural, ExtendLimit::UpTo(&tool), true)).unwrap();
+                    let want = 800.0 * first.to_radians();
+                    assert!((area(&out) - want).abs() < 1e-4, "{sign} {first} {apart}: {} vs {want}", area(&out));
+                    assert_eq!((out.face_count(), edges(&out)), (1, 4), "{sign} {first} {apart}");
+                }
+            }
+        }
     }
 
     /// #34464's strip (0° to 90°, radius 10, 20 tall) continued in Tangent mode past its straight

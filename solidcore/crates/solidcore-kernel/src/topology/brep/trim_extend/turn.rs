@@ -19,6 +19,9 @@
 //! and any longer extension laps it. A face across another surface, or not joined, is not taken
 //! as the sheet's: extensions leave those as they are.
 //!
+//! On the same way round a plane parallel to the axis is met along a ruling, so how far the edge
+//! moves to end on it is as certain ([`plane_on_the_way`]).
+//!
 //! Deviations: none (no upstream counterpart). No recursion.
 
 use std::f64::consts::TAU;
@@ -28,7 +31,7 @@ use crate::curve::curve::Curve;
 use crate::curve::from_parameters::intersection_tolerance;
 use crate::error::Result;
 use crate::kernel::Kernel;
-use crate::math::{det, Point3};
+use crate::math::{det, Point3, Vec3};
 use crate::nurbs::b_spline_surface::p1::SurfParamType;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::surface::cylinder_circle::Cylinder;
@@ -248,15 +251,113 @@ fn fills_box(k: &Kernel, s: &Surface, outer: &[Use], on: &Cylinder, tol: f64) ->
     Ok(true)
 }
 
-/// The room of edge `e` of face `f`: how far it may move, and the distance named as building
-/// ([`TurnRoom`]).
-fn room_of(
+/// The way of a ruling edge out of its face round its cylinder, to the first ruling of the sheet
+/// it meets there.
+struct WayRound {
+    on: Cylinder,
+    /// The unit direction from the axis to the edge, and the one it sets out in, square to it.
+    radial: Vec3,
+    out: Vec3,
+    /// The point of the axis level with the middle of the edge, and the edge's length.
+    middle: Vec3,
+    length: f64,
+    /// How far the first ruling is, the share of that the edge has (half where the other comes to
+    /// meet it), and the face that ruling bounds.
+    way: f64,
+    share: f64,
+    facing: FaceId,
+}
+
+/// How far round `on` the direction `there` from its axis is from `radial` the way `out` turns, in
+/// [0, a turn).
+fn way_round(on: &Cylinder, radial: Vec3, out: Vec3, there: Vec3) -> f64 {
+    let turned = det::atan2(there.dot(out), there.dot(radial));
+    on.radius * if turned < 0.0 { turned + TAU } else { turned }
+}
+
+/// Where and how a plane is met by an edge moved out round its cylinder ([`plane_on_the_way`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaneOnTheWay {
+    /// How far the edge moves to end on the plane where it meets it first.
+    pub distance: f64,
+    /// How far it may move before the sheet meets itself again, as [`TurnRoom::limit`].
+    pub limit: f64,
+    /// The angle between the plane and the cylinder where they meet, in radians, at most a right
+    /// angle.
+    pub angle: f64,
+}
+
+/// How far edge `e` of face `f`, continued naturally round its cylinder, moves to end on the plane
+/// through `origin` square to `normal`: the radius times the angle to the first of the two rulings
+/// the plane cuts the cylinder in, past the edge and before the sheet begins again. Nothing is
+/// built. `None` where the way is not certain (module docs), where the plane leans so far off the
+/// axis that the edge would be off it by over a tenth of the sheet's tolerance at one end, and
+/// where it misses the cylinder or is not met on the way.
+///
+/// # Errors
+///
+/// A cancellation or an unported path; any other failure to read the sheet is `None`.
+pub fn plane_on_the_way(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    e: EdgeId,
+    origin: Point3,
+    normal: Vec3,
+) -> Result<Option<PlaneOnTheWay>> {
+    let WayRound {
+        on,
+        radial,
+        out,
+        middle,
+        length,
+        way,
+        ..
+    } = match way_of(k, b, f, e, &[(f, e)]) {
+        Ok(Some(round)) => round,
+        Err(e) if e.is_unported() || e.is_cancelled() => return Err(e),
+        Ok(None) | Err(_) => return Ok(None),
+    };
+    let tol = b.tolerance();
+    let size = normal.length();
+    if !(size.is_finite() && size > 0.0) {
+        return Ok(None);
+    }
+    let n = normal / size;
+    // the half angle between the plane's two rulings, by how far it is from the axis
+    let cos = (origin - middle).dot(n) / on.radius;
+    if cos.is_nan() || cos.abs() >= 1.0 {
+        return Ok(None);
+    }
+    // sqrt(1 - cos^2) as a product: a plane that only grazes the cylinder keeps its digits
+    let sin = ((1.0 - cos) * (1.0 + cos)).sqrt();
+    // a lean moves the ruling's ends by the lean over half the edge, divided by how steeply they meet
+    if n.dot(on.axis).abs() * 0.5 * length > 0.1 * tol * sin {
+        return Ok(None);
+    }
+    let across = on.axis.cross(n);
+    let met = [1.0, -1.0].map(|side| way_round(&on, radial, out, n * cos + across * (side * sin)));
+    let limit = way - gap_needed(tol);
+    // one at the edge itself is no way out
+    let first = met
+        .into_iter()
+        .filter(|d| *d > tol && *d < limit)
+        .reduce(f64::min);
+    Ok(first.map(|distance| PlaneOnTheWay {
+        distance,
+        limit,
+        angle: det::asin(sin.min(1.0)),
+    }))
+}
+
+/// The way of edge `e` of face `f` ([`WayRound`]), the edges `picked` moving with it.
+fn way_of(
     k: &Kernel,
     b: &Brep,
     f: FaceId,
     e: EdgeId,
     picked: &[(FaceId, EdgeId)],
-) -> Result<Option<(f64, Option<f64>)>> {
+) -> Result<Option<WayRound>> {
     let tol = b.tolerance();
     let near = ON_EDGE * tol;
     let gap = gap_needed(tol);
@@ -308,11 +409,7 @@ fn room_of(
     }
 
     // How far round `p` lies on the way out, in [0, a turn).
-    let way_to = |p: Point3| {
-        let (there, _) = on.frame_at(p);
-        let turned = det::atan2(there.dot(out), there.dot(radial));
-        on.radius * if turned < 0.0 { turned + TAU } else { turned }
-    };
+    let way_to = |p: Point3| way_round(&on, radial, out, on.frame_at(p).0);
     let turn = TAU * on.radius;
 
     // The first ruling met on the way out, each picked one coming to meet this one.
@@ -351,7 +448,48 @@ fn room_of(
             }
         }
     }
-    let Some((way, share, facing)) = least else {
+    Ok(least.map(|(way, share, facing)| WayRound {
+        middle: on.origin + on.axis * (0.5 * (low + high)),
+        length: high - low,
+        on,
+        radial,
+        out,
+        way,
+        share,
+        facing,
+    }))
+}
+
+/// The room of edge `e` of face `f`: how far it may move, and the distance named as building
+/// ([`TurnRoom`]).
+fn room_of(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    e: EdgeId,
+    picked: &[(FaceId, EdgeId)],
+) -> Result<Option<(f64, Option<f64>)>> {
+    let Some(WayRound {
+        on,
+        radial,
+        out,
+        way,
+        share,
+        facing,
+        ..
+    }) = way_of(k, b, f, e, picked)?
+    else {
+        return Ok(None);
+    };
+    let tol = b.tolerance();
+    let near = ON_EDGE * tol;
+    let gap = gap_needed(tol);
+    let turn = TAU * on.radius;
+    let Some(surface) = fp2::surface(b, f)? else {
+        return Ok(None);
+    };
+    let loops = loops_of(k, b, f)?;
+    let Some(outer) = loops.first() else {
         return Ok(None);
     };
     let whole = loops.len() == 1 && fills_box(k, surface, outer, &on, tol)?;
@@ -360,7 +498,7 @@ fn room_of(
         None if whole && facing == f => return Ok(None),
         None => whole,
         Some(p) => {
-            let seam = way_to(p);
+            let seam = way_round(&on, radial, out, on.frame_at(p).0);
             seam >= way - near && turn - seam > near
         }
     };
