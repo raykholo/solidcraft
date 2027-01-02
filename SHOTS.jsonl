@@ -1,0 +1,26 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Drafted wall"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"length": 100, "width": 10, "height": 80, "corner": [0, 0, 0], "operation": "new", "body_name": "Wall"}}}
+{"method": "engine.execute", "params": {"command": "solid.draft", "params": {"faces": [[50, 10, 40]], "angle": 3, "neutral": "XY", "pull": [0, 0, 1]}}}
+{"method": "engine.execute", "params": {"command": "solid.cone", "params": {"radius": 20, "top_radius": 6, "height": 14, "base": [50, -2, 40], "axis": [0, 1, 0], "operation": "cut", "targets": ["Wall"]}}}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/mid-1-wall.png"}}
+{"method": "engine.execute", "params": {"command": "surface.midsurface", "params": {"body": "Wall", "max_thickness": 16, "include_review_pairs": true, "body_name": "Mid"}}}
+{"method": "engine.execute", "params": {"command": "browser.visibility", "params": {"items": ["Wall"], "visible": false}}}
+{"method": "engine.execute", "params": {"command": "inspect.measure", "params": {"bodies": ["Mid"]}}}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"sleep": 3}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/mid-2-sheet.png"}}
+{"method": "ui.view", "params": {"view": "front"}}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/mid-3-sheet-front.png"}}
