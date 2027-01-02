@@ -1,0 +1,29 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Hinge"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "component.activate", "params": {"component": "root"}}}
+{"method": "engine.execute", "params": {"command": "component.create", "params": {"name": "Base"}}}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"length": 28, "width": 16, "height": 3, "corner": [0, 0, 0], "body_name": "Base plate"}}}
+{"method": "engine.execute", "params": {"command": "component.activate", "params": {"component": "root"}}}
+{"method": "engine.execute", "params": {"command": "component.create", "params": {"name": "Arm"}}}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"length": 18, "width": 4, "height": 3, "corner": [0, 6, 3], "body_name": "Arm plate"}}}
+{"method": "engine.execute", "params": {"command": "component.activate", "params": {"component": "root"}}}
+{"method": "engine.execute", "params": {"command": "occurrence.ground", "params": {"occurrence": "Base", "grounded": true}}}
+{"method": "engine.execute", "params": {"command": "joint.create", "params": {"type": "revolute", "name": "Swing", "flip": true, "a": {"occurrence": "Base", "point": [0, 8, 4.5], "z": [0, 0, 1]}, "b": {"occurrence": "Arm", "point": [0, 8, 4.5], "z": [0, 0, 1]}}}}
+{"method": "engine.execute", "params": {"command": "file.save", "params": {"path": "@SHOTS@/hinge.sc"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Assembly"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "component.insert_design", "params": {"path": "@SHOTS@/hinge.sc", "flexible": true, "translate": [0, 0, 0]}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "joint.drive", "params": {"joint": "Swing", "value": 90}}}
+{"method": "engine.execute", "params": {"command": "motion.study", "params": {"name": "Turn", "steps": 4, "keys": [{"joint": "Swing", "points": [[0, 90], [4, 270]]}]}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/view.png"}}
+{"method": "engine.execute", "params": {"command": "motion.export_animation", "params": {"study": "Turn", "path": "@SHOTS@/frames", "samples": 5, "width": 960, "height": 540}}}
+{"sleep": 6}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/end.png"}}
