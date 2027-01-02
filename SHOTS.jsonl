@@ -1,0 +1,183 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 4}
+{"method": "ui.click", "params": {"x": 1245, "y": 576}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Sheet with nuts", "new_tab": true}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "sheet.manage_rules", "params": {"name": "Steel 2", "thickness": 2, "k_factor": 0.44, "bend_radius": 2, "active": true}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "name": "Outline"}}}
+{"method": "engine.execute", "params": {"command": "sketch.rectangle.two_point", "params": {"p0": [0, 0], "p1": [80, 50]}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "sheet.flange", "params": {"type": "base", "sketch": "Outline", "profiles": [0]}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": {"origin": [0, 0, 2], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "Nuts"}}}
+{"method": "engine.execute", "params": {"command": "sketch.point", "params": {"point": [22, 25], "id": "a"}}}
+{"method": "engine.execute", "params": {"command": "sketch.point", "params": {"point": [58, 25], "id": "b"}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.camera", "params": {"target": [40, 20, 0], "yaw": -0.5, "pitch": 0.75, "distance": 170}}
+{"sleep": 2}
+{"click_match": "ssemble"}
+{"sleep": 1.5}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/a1-ribbon.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/a1-ribbon.handles.json"}
+{"method": "ui.start", "params": {"command": "solid.amalgamate"}}
+{"sleep": 2}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/a2-open.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/a2-open.handles.json"}
+{"click_handle": "dialog:amalgam:tool"}
+{"sleep": 1}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/a3-tools.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/a3-tools.handles.json"}
+{"click_match": "Press-in nut"}
+{"sleep": 4}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/a4-nut.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/a4-nut.handles.json"}
+{"method": "ui.dialogInput", "params": {"index": 0}}
+{"click_world": [22, 25, 2]}
+{"sleep": 1}
+{"click_world": [58, 25, 2]}
+{"sleep": 1}
+{"method": "ui.dialogInput", "params": {"index": 1}}
+{"click_world": [40, 8, 2]}
+{"sleep": 4}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/a5-picked.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/a5-picked.handles.json"}
+{"method": "ui.key", "params": {"key": "Enter"}}
+{"sleep": 4}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/a6-result.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/a6-result.handles.json"}
+{"method": "engine.execute", "params": {"command": "sheet.unfold", "params": {}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/a7-flat.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/a7-flat.handles.json"}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Collar tool", "new_tab": true}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"base": [0, 0, -6], "radius": 3, "height": 14, "axis": "Z", "operation": "new", "body_name": "Bore"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"base": [0, 0, 0], "radius": 8, "height": 3, "axis": "Z", "operation": "new", "body_name": "Collar"}}}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.camera", "params": {"target": [0, 0, 1], "yaw": -0.5, "pitch": 0.6, "distance": 50}}
+{"sleep": 2}
+{"method": "ui.start", "params": {"command": "solid.amalgam_tag"}}
+{"sleep": 2}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/b1-open.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/b1-open.handles.json"}
+{"method": "ui.dialogInput", "params": {"index": 0}}
+{"click_world": [0, 0, 8]}
+{"sleep": 1}
+{"method": "ui.dialogInput", "params": {"index": 1}}
+{"click_world": [5.5, 0, 3]}
+{"sleep": 1}
+{"click_handle": "dialog:amalgam:name"}
+{"sleep": 0.5}
+{"method": "ui.text", "params": {"text": "Collar"}}
+{"sleep": 1}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/b2-picked.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/b2-picked.handles.json"}
+{"method": "ui.key", "params": {"key": "Enter"}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/b3-result.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/b3-result.handles.json"}
+{"method": "ui.resize", "params": {"width": 960, "height": 600}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Small window", "new_tab": true}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "sheet.manage_rules", "params": {"name": "Steel 2", "thickness": 2, "k_factor": 0.44, "bend_radius": 2, "active": true}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "name": "Outline"}}}
+{"method": "engine.execute", "params": {"command": "sketch.rectangle.two_point", "params": {"p0": [0, 0], "p1": [80, 50]}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "sheet.flange", "params": {"type": "base", "sketch": "Outline", "profiles": [0]}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": {"origin": [0, 0, 2], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "Nuts"}}}
+{"method": "engine.execute", "params": {"command": "sketch.point", "params": {"point": [22, 25], "id": "a"}}}
+{"method": "engine.execute", "params": {"command": "sketch.point", "params": {"point": [58, 25], "id": "b"}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.camera", "params": {"target": [40, 20, 0], "yaw": -0.5, "pitch": 0.75, "distance": 170}}
+{"sleep": 2}
+{"method": "ui.start", "params": {"command": "solid.amalgamate"}}
+{"sleep": 2}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/c2-open.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/c2-open.handles.json"}
+{"click_handle": "dialog:amalgam:tool"}
+{"sleep": 1}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/c3-tools.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/c3-tools.handles.json"}
+{"click_match": "Press-in nut"}
+{"sleep": 4}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/c4-nut.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/c4-nut.handles.json"}
+{"method": "ui.dialogInput", "params": {"index": 0}}
+{"click_world": [22, 25, 2]}
+{"sleep": 1}
+{"click_world": [58, 25, 2]}
+{"sleep": 1}
+{"method": "ui.dialogInput", "params": {"index": 1}}
+{"click_world": [40, 8, 2]}
+{"sleep": 4}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/c5-picked.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/c5-picked.handles.json"}
+{"method": "ui.key", "params": {"key": "Enter"}}
+{"sleep": 4}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/c6-result.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/c6-result.handles.json"}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Collar tool", "new_tab": true}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"base": [0, 0, -6], "radius": 3, "height": 14, "axis": "Z", "operation": "new", "body_name": "Bore"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"base": [0, 0, 0], "radius": 8, "height": 3, "axis": "Z", "operation": "new", "body_name": "Collar"}}}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.camera", "params": {"target": [0, 0, 1], "yaw": -0.5, "pitch": 0.6, "distance": 50}}
+{"sleep": 2}
+{"method": "ui.start", "params": {"command": "solid.amalgam_tag"}}
+{"sleep": 2}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/d1-open.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/d1-open.handles.json"}
+{"method": "ui.dialogInput", "params": {"index": 0}}
+{"click_world": [0, 0, 8]}
+{"sleep": 1}
+{"method": "ui.dialogInput", "params": {"index": 1}}
+{"click_world": [5.5, 0, 3]}
+{"sleep": 1}
+{"click_handle": "dialog:amalgam:name"}
+{"sleep": 0.5}
+{"method": "ui.text", "params": {"text": "Collar"}}
+{"sleep": 1}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/d2-picked.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/d2-picked.handles.json"}
+{"method": "ui.key", "params": {"key": "Enter"}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"sleep": 1.5}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/d3-result.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/d3-result.handles.json"}
+{"method": "engine.execute", "params": {"command": "timeline.list", "params": {}}}
