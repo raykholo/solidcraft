@@ -17,7 +17,9 @@
 //! Sizes with no chamfer on that section (an angle's line that misses the other face, distances
 //! whose feet leave the wedge, a chord longer than the faces allow, offsets whose setbacks on the
 //! straight section fold at the wedge) give [`Section::NoChamfer`]. For a fixed angle the
-//! distance that fits is then limited by the same section ([`angle_limit`]).
+//! distance that fits is then limited by the same section ([`angle_limit`]). An angle whose only
+//! fault is such a setback still has its feet and its offsets: they are held where the faces'
+//! tangents at the feet cross instead ([`offsets_at_feet`]).
 //!
 //! A cone's section square to an edge is no circle, and it changes along the edge as the cone
 //! narrows. Beside a flat its two distances are measured on that section itself, at the one
@@ -234,6 +236,52 @@ fn offsets_at(a: &Support, b: &Support, fa: f64, fb: f64, sin_cos: (f64, f64)) -
         ));
     }
     Section::Fits([ra, rb])
+}
+
+/// The offsets of the chamfer of `distance` at `angle` that [`offsets`] refuses only because one of
+/// its setbacks on the edge's straight section is behind the edge, and the wedge that holds them:
+/// the one between the faces' tangents at the feet. The offsets and the feet are the same
+/// whichever crossing they are held at. `None` for a chamfer with no feet, with an offset that is
+/// not positive or that reaches the centre of a face's circle, past the place where the normals at
+/// its feet are parallel, or whose setbacks from that crossing are not positive either.
+pub(crate) fn offsets_at_feet(
+    wedge: f64,
+    kappa: [f64; 2],
+    distance: f64,
+    angle: f64,
+) -> Option<([f64; 2], f64)> {
+    let [a, b] = supports(wedge, kappa);
+    let (fa, fb) = feet(
+        &a,
+        &b,
+        wedge,
+        ChamferSize::DistanceAngle { distance, angle },
+    )
+    .ok()?;
+    if !(fa.is_finite() && fb.is_finite() && fa > 0.0 && fb > 0.0) {
+        return None;
+    }
+    held_at_feet(&a, &b, fa, fb)
+}
+
+/// [`offsets_at_feet`] of the feet at the arc lengths `fa`, `fb`.
+fn held_at_feet(a: &Support, b: &Support, fa: f64, fb: f64) -> Option<([f64; 2], f64)> {
+    let [ra, rb] = stand_off(a, b, fa, fb).ok()?;
+    let (ma, mb) = (a.inward(fa), b.inward(fb));
+    // the normals' angle is the supplement of the wedge, whose sine is positive at the edge and
+    // stays so up to parallel normals
+    let sin = cross(mb, ma);
+    // at the centre of its circle a face's offset folds
+    let clear = |f: &Support, r: f64| r.is_finite() && r > 0.0 && 1.0 - f.kappa * r > 0.0;
+    if !(clear(a, ra) && clear(b, rb) && sin > 0.0) {
+        return None;
+    }
+    let wedge = det::atan2(sin, -dot(ma, mb));
+    let (s, c) = det::sin_cos(wedge);
+    [(rb + ra * c) / s, (ra + rb * c) / s]
+        .iter()
+        .all(|d| d.is_finite() && *d > 0.0)
+        .then_some(([ra, rb], wedge))
 }
 
 /// The arc length along `b` where the ray from `from` along the unit `dir` meets it first.
@@ -512,15 +560,16 @@ pub(crate) fn cut(wedge: f64, kappa: [f64; 2], size: ChamferSize) -> Result<Opti
     Ok(None)
 }
 
-/// Whether `distance` at `angle` lies on the edge-connected `Fits` branch starting at `0+`.
+/// Whether `distance` at `angle` lies on the edge-connected `Fits` branch starting at `0+`, where
+/// `at_feet` with the chamfers only [`offsets_at_feet`] holds.
 /// At the edge the inward normals satisfy `det = cross(m_a, -m_b) = sin(wedge) > 0`; a point on
 /// the connected branch cannot cross a parallel-normals pole (`det == 0`) to `det <= 0`.
 fn on_edge_branch(
     a: &Support,
     b: &Support,
     sin_cos: (f64, f64),
-    distance: f64,
-    angle: f64,
+    (distance, angle): (f64, f64),
+    at_feet: bool,
 ) -> bool {
     let Some(fa) = a.arc_at(distance) else {
         return false;
@@ -536,18 +585,22 @@ fn on_edge_branch(
         return false;
     }
     matches!(offsets_at(a, b, fa, fb, sin_cos), Section::Fits(_))
+        || (at_feet && held_at_feet(a, b, fa, fb).is_some())
 }
 
 /// The open limit on the distance at a fixed angle, given a distance the exact section
 /// refused. Bracket the edge-connected fitting branch starting at the edge before bisecting,
 /// keeping the angle at the moving foot. A tangent ray, a missing foot, parallel normals, or a
 /// setback fold can each end that branch before a later disconnected island. Keep the failing
-/// end to identify the support in the way at the limit.
+/// end to identify the support in the way at the limit. `at_feet`: whether the caller also takes
+/// what [`offsets_at_feet`] holds, so that a setback behind the edge ends the branch only where
+/// that holds nothing.
 pub(crate) fn angle_limit(
     wedge: f64,
     kappa: [f64; 2],
     distance: f64,
     angle: f64,
+    at_feet: bool,
 ) -> Result<(f64, Option<usize>)> {
     const SCAN_STEPS: usize = 256;
     if !(wedge.is_finite() && wedge > 0.0 && wedge < crate::math::PI) {
@@ -556,7 +609,7 @@ pub(crate) fn angle_limit(
     let size = |distance| ChamferSize::DistanceAngle { distance, angle };
     let [a, b] = supports(wedge, kappa);
     let sin_cos = det::sin_cos(wedge);
-    let fits = |d: f64| on_edge_branch(&a, &b, sin_cos, d, angle);
+    let fits = |d: f64| on_edge_branch(&a, &b, sin_cos, (d, angle), at_feet);
 
     // Cap the search at the curved support's geometric domain so the bracket does not depend on
     // how far past the limit the caller asked.
@@ -881,6 +934,68 @@ mod tests {
         assert!(close(pa[0], pb[0]) && close(pa[1], pb[1]));
     }
 
+    /// A cylinder of radius 2 that ends in a ball of radius 3, whose tangents at the edge are
+    /// `pi - acos(2 / 3)` apart, chamfered by a distance on the ball and a shallow angle there. The
+    /// chord `d` turns the ball's tangent by `phi = 2 asin(d / 6)`, so the tangents at the feet are
+    /// that much less apart (the cylinder's does not turn). Their crossing holds the offsets where
+    /// the edge's does not; where the edge's does, [`offsets`] answers as before. The point of the
+    /// offsets stands off both feet.
+    #[test]
+    fn a_shallow_angle_s_offsets_are_held_where_its_feet_s_tangents_cross() {
+        use crate::surface::procedural_blend::chamfer::ChamferDefinition;
+
+        let wedge = crate::math::PI - det::acos(2.0 / 3.0);
+        let kappa = [1.0 / 3.0, 0.0];
+        let size = |distance, angle| ChamferSize::DistanceAngle { distance, angle };
+        let five = 5.0_f64.to_radians();
+        assert!(matches!(
+            offsets(wedge, kappa, size(0.27, five)),
+            Ok(Section::Fits(_))
+        ));
+        for (distance, degrees) in [(0.3, 5.0_f64), (0.5, 5.0), (1.0, 15.0)] {
+            let angle = degrees.to_radians();
+            let refused = offsets(wedge, kappa, size(distance, angle)).unwrap();
+            assert!(matches!(refused, Section::NoChamfer(_)), "{refused:?}");
+            let (r, at_feet) = offsets_at_feet(wedge, kappa, distance, angle).unwrap();
+            assert!(close(at_feet, wedge - 2.0 * det::asin(distance / 6.0)));
+            assert!(ChamferDefinition::of_offsets(r, at_feet).unwrap().holds(r));
+            let [a, b] = supports(wedge, kappa);
+            let (fa, fb) = feet(&a, &b, wedge, size(distance, angle)).unwrap();
+            let p = add(a.point(fa), scale(a.inward(fa), r[0]));
+            let q = add(b.point(fb), scale(b.inward(fb), r[1]));
+            assert!(close(p[0], q[0]) && close(p[1], q[1]), "{p:?} {q:?}");
+        }
+        assert!(offsets_at_feet(wedge, kappa, 1.0, five).is_none());
+        // Measured along the cylinder, the foot there is level with the ball's centre at sqrt(5),
+        // and the point that stands off both feet is past the centre from there on. Nothing holds
+        // that, and the limit is that distance with and without the feet's crossing.
+        let along = [0.0, 1.0 / 3.0];
+        assert!(offsets_at_feet(wedge, along, 2.5, five).is_none());
+        for at_feet in [false, true] {
+            let (limit, _) = angle_limit(wedge, along, 2.5, five, at_feet).unwrap();
+            assert!((limit - 5.0_f64.sqrt()).abs() < 1e-9, "{at_feet}: {limit}");
+        }
+    }
+
+    /// The same pin's limit. A chord makes half its central angle with the tangent at its foot, so
+    /// the chamfer's line comes back to the edge, and its other setback to 0, where
+    /// `asin(d / 6) = angle`: at `d = 6 sin(angle)`, 0.5229 at 5 degrees and 1.5529 at 15.
+    /// Without the feet's crossing the limit is where the edge's stops holding the offsets.
+    #[test]
+    fn a_shallow_angle_is_limited_where_its_line_comes_back_to_the_edge() {
+        let wedge = crate::math::PI - det::acos(2.0 / 3.0);
+        for degrees in [5.0_f64, 15.0] {
+            let angle = degrees.to_radians();
+            let limit =
+                |at_feet| angle_limit(wedge, [1.0 / 3.0, 0.0], 2.0, angle, at_feet).unwrap();
+            let want = 6.0 * det::sin(angle);
+            let (got, on) = limit(true);
+            assert!((got - want).abs() < 1e-9, "{degrees}: {got} against {want}");
+            assert_eq!(on, None);
+            assert!(limit(false).0 < 0.6 * want, "{degrees}");
+        }
+    }
+
     /// A face that bends very little keeps its rise off the tangent: 10 along a bend of
     /// 1e-10 rises k s^2 / 2 = 5e-9 (less 2e-28), where 1 - cos(k s) would cancel to nothing.
     #[test]
@@ -940,7 +1055,7 @@ mod tests {
             let turn = start - angle - det::acos((b - a * det::cos(angle)) / 5.0);
             let tangent = 2.0 * a * det::sin(0.5 * turn);
             for distance in [4.8, 4.1, 3.0] {
-                let (limit, side) = angle_limit(wedge, bends, distance, angle).unwrap();
+                let (limit, side) = angle_limit(wedge, bends, distance, angle, true).unwrap();
                 assert!(close(limit, tangent), "{a} first: {limit} vs {tangent}");
                 assert_eq!(side, Some(1));
             }
@@ -1246,8 +1361,8 @@ mod tests {
         // disconnected island around 0.8..1.0. Any oversized request must report the same ~0.5
         // limit on the branch starting at the edge.
         let pi = crate::math::PI;
-        let (lim_a, _) = angle_limit(pi / 6.0, [0.0, 1.0], 2.8, pi / 4.0).unwrap();
-        let (lim_b, _) = angle_limit(pi / 6.0, [0.0, 1.0], 3.6, pi / 4.0).unwrap();
+        let (lim_a, _) = angle_limit(pi / 6.0, [0.0, 1.0], 2.8, pi / 4.0, true).unwrap();
+        let (lim_b, _) = angle_limit(pi / 6.0, [0.0, 1.0], 3.6, pi / 4.0, true).unwrap();
         assert!((lim_a - 0.5).abs() < 1e-6, "got {lim_a}");
         assert!((lim_a - lim_b).abs() < 1e-12, "{lim_a} vs {lim_b}");
         for k in 1..32 {
@@ -1271,7 +1386,7 @@ mod tests {
 
         // Right-angle section of R = 0.2 cylinders: the edge-connected branch ends near 0.0789,
         // well below the disconnected island near 0.398. Subtracting 0.01 must still fit.
-        let (lim_c, _) = angle_limit(0.5 * pi, [5.0, 5.0], 0.796, pi / 6.0).unwrap();
+        let (lim_c, _) = angle_limit(0.5 * pi, [5.0, 5.0], 0.796, pi / 6.0, true).unwrap();
         assert!(lim_c > 0.07 && lim_c < 0.08, "got {lim_c}");
         assert!(matches!(
             offsets(
@@ -1293,6 +1408,7 @@ mod tests {
             [0.0, 3.2384382967441034],
             18.97,
             1.5806108879846377,
+            true,
         )
         .unwrap();
         assert!(lim_p > 0.12 && lim_p < 0.135, "got {lim_p}");
