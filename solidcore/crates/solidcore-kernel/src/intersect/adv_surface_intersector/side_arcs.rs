@@ -23,7 +23,6 @@
 //! other (the ball's centre a hair along the ring's axis too). An arc that leaves a domain at both
 //! ends is sought straight across from the side.
 //!
-<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
 //! An arc traced from a point where the domain's side itself crosses the other surface ends no more
 //! surely at a far tip than one traced from inside, so it is found the same way
 //! ([`end_at_the_tips`], #39711).
@@ -33,22 +32,11 @@
 //! contact, by what their fits are off. A loop whose tips turn in less than twenty tolerances
 //! is left out, as before: the B-spline check takes an edge that turns in under nine for a
 //! kink, and a span within the tolerance of the tip can turn about half as wide as the tip does.
-||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
-//! Only for surfaces that are exact: fitted ones cross each other all along a contact, by what
-//! their fits are off. A loop whose tips turn in less than twenty tolerances is left out, as before:
-//! the B-spline check takes an edge that turns in under nine for a kink, and a span within the
-//! tolerance of the tip can turn about half as wide as the tip does.
-=======
-//! Only for surfaces that are exact: fitted ones cross each other all along a contact, by what
-//! their fits are off. A loop whose tips turn in less than twenty tolerances is left out, as before:
-//! the B-spline check takes an edge that turns in under nine for a kink, and a span within the
-//! tolerance of the tip can turn about half as wide as the tip does.
 //!
 //! An obliquely swept circle against a sphere centred on its cylinder has a stronger proof
 //! ([`prove_circle_crossing`]): the full control net satisfies the exact cylinder equation,
 //! and its sphere intersection factors into two transversal circles. Such an open trace is
 //! kept without the side-depth or tip-radius restrictions of the thin-loop construction.
->>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
 
 use core::cell::Cell;
 use std::borrow::Cow;
@@ -67,16 +55,10 @@ use crate::intersect::surface_intersector::p1::{
 };
 use crate::intersect::surface_intersector::p2::drop_crv_deriv;
 use crate::kernel::Kernel;
-<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
 use crate::math::{det, min2, EFF_ZERO, PI};
-||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
-use crate::math::{det, min2, PI};
-=======
-use crate::math::{det, min2, PI};
 use crate::nurbs::b_spline_surface::BSplineSurface;
 use crate::nurbs::math::CPoint;
 use crate::surface::implicit::{lies_on_conic, ConicSection};
->>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
 use crate::surface::surface::p2::SurfaceKind;
 use crate::surface::surface::Surface;
 
@@ -134,7 +116,6 @@ fn exact_kind(s: &Surface) -> bool {
     )
 }
 
-<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
 /// Whether `s` is exact: an analytic kind, or a NURBS form that [`crate::surface::recognise::analytic_of`]
 /// proves exact at zero tolerance.
 fn exact(k: &Kernel, s: &Surface) -> Result<bool> {
@@ -148,8 +129,6 @@ fn exact(k: &Kernel, s: &Surface) -> Result<bool> {
     }
 }
 
-||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
-=======
 /// An open arc of a sphere against a circle swept obliquely through its centre is a
 /// crossing, even when both ends are tangent. Certify the whole cylinder from its control
 /// net; a fitted surface near a contact does not acquire an exact class by this test.
@@ -264,12 +243,11 @@ fn swept_circle_crosses_sphere(
             origin: centre,
             forms: [-fy, fx + fy, -fx],
             offsets: [1.0, -1.0, 1.0],
-            weight: 0.5_f64.sqrt(),
+            weight: det::sqrt(0.5),
         },
     )
 }
 
->>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
 /// The side with the deepest crossing beside it that a point of the curve just traced proves:
 /// going out from the point on one surface, straight across towards the side and as far the
 /// other way, the two points come to lie more than [`CLEAR_TOLERANCES`] off the other surface on

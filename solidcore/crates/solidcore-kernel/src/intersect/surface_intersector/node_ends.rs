@@ -88,14 +88,8 @@ use crate::nurbs::knots::Side;
 use crate::surface::surface::p2::TsectCurveType;
 use crate::surface::surface::Surface;
 
-<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
 use super::singular_splits::{branch_lines, singular_point, NearPass};
-||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
-use super::singular_splits::{branch_lines, singular_point};
-=======
-use super::singular_splits::{branch_lines, singular_point};
 use super::sphere_span::{sphere_bezier_image, SpanImage};
->>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
 use super::tangent_curves::{along_one_line, node_reach};
 use super::tangent_tracer::{SolveMode, TangentTracer, TcPt};
 
@@ -1378,22 +1372,8 @@ fn replace_end(
     ends: &[End],
     ii: usize,
     start: bool,
-<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
     near: Option<&NearEnd<'_, '_>>,
-    curves_3d: &mut [Curve],
-    uv1_curves: &mut [Curve],
-    uv2_curves: &mut [Curve],
-    deviations: &mut [f64],
-||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
-    near: Option<(&TcPt, &TangentTracer<'_>)>,
-    curves_3d: &mut [Curve],
-    uv1_curves: &mut [Curve],
-    uv2_curves: &mut [Curve],
-    deviations: &mut [f64],
-=======
-    near: Option<(&TcPt, &TangentTracer<'_>)>,
     (c, a, b, d): (&mut Curve, &mut Curve, &mut Curve, &mut f64),
->>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
 ) -> Result<bool> {
     k.check_cancelled("intersect::node_ends")?;
     let mut made = soft(new_end(
@@ -1765,27 +1745,13 @@ fn end_at_near_nodes(
                     ends,
                     end.curve,
                     end.start,
-<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
                     Some(&NearEnd {
                         node,
                         tracer: &tracer,
                         clear: 0.0,
                         along_branch: false,
                     }),
-                    &mut c,
-                    &mut u1,
-                    &mut u2,
-                    &mut d,
-||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
-                    Some((node, &tracer)),
-                    &mut c,
-                    &mut u1,
-                    &mut u2,
-                    &mut d,
-=======
-                    Some((node, &tracer)),
                     (c, a, b, d),
->>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
                 )?;
         }
         for (end, _) in &away {
@@ -1915,6 +1881,15 @@ fn cut_at_near_nodes(
                         clear,
                         along_branch: true,
                     };
+                    let (Some(c), Some(a), Some(b), Some(d)) = (
+                        c.get_mut(piece),
+                        u1.get_mut(piece),
+                        u2.get_mut(piece),
+                        devs.get_mut(piece),
+                    ) else {
+                        all = false;
+                        break;
+                    };
                     made = all
                         && replace_end(
                             k,
@@ -1926,10 +1901,7 @@ fn cut_at_near_nodes(
                             piece,
                             start,
                             Some(&near),
-                            c,
-                            u1,
-                            u2,
-                            &mut devs,
+                            (c, a, b, d),
                         )?;
                     if made || !all {
                         break;
@@ -1938,8 +1910,25 @@ fn cut_at_near_nodes(
                 all = made;
             }
         }
+        // Both new ends and every retained span must pass before any cut is published.
+        for (_, lead, tail) in &cuts {
+            for i in [*lead, *tail] {
+                let (Some(c), Some(a), Some(b)) = (c.get(i), u1.get(i), u2.get(i)) else {
+                    all = false;
+                    break;
+                };
+                all = all && passes_family(k, [srf1, srf2], [c, a, b])?;
+            }
+        }
         if !all {
             continue;
+        }
+        for (_, lead, tail) in &cuts {
+            for i in [*lead, *tail] {
+                if let Some(curve) = c.get(i) {
+                    note_pairs_turned(k, curve, i, &ends, tol_3d)?;
+                }
+            }
         }
         let ends = crossing_ends(k, c, crossing)?;
         let mut caches = DropPointCaches::default();

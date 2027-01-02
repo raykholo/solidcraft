@@ -204,14 +204,8 @@ pub fn find_infinite_region(
             Some(bounds) => bounds,
             None => qbrep::calculate_bounding_box(k, &mut *b, BoundingBoxOptions::default())?,
         };
-        if shell_to_test.is_none() && supplied_box.is_none() {
-            // A transverse face hit avoids reading a sector beside a thin neck.
-            // This optional witness must not turn a failed attempt into a new
-            // refusal: all ordinary failures leave the original rays in charge.
-            let witness = crate::query::face::p1::probe(exterior_from_planar_face(
-                k, b, query, &bounds, &regions,
-            ))?;
-            if let Some(region) = witness.flatten() {
+        if shell_to_test.is_none() && supplied_box.is_none() && has_offset_screw_wall(b) {
+            if let Some(region) = exterior_from_planar_face(k, b, query, &bounds, &regions)? {
                 return Ok(Some(region));
             }
         }
@@ -464,10 +458,20 @@ pub fn find_infinite_region(
     ))
 }
 
+/// Use the extra witness only for bodies with an exact offset screw wall.
+fn has_offset_screw_wall(b: &Brep) -> bool {
+    b.face_list().iter().any(|&face| {
+        b.face(face)
+            .ok()
+            .and_then(|face| face.surface.as_ref())
+            .and_then(Surface::procedural_sweep)
+            .is_some_and(|definition| definition.sweep.normal_offset_source().is_some())
+    })
+}
+
 /// With two closed face shells of one solid, try a short ray from outside the body box
-/// towards the interior of a nearby plane. Only a first hit on that planar face
-/// determines the exterior; another face or an ambiguous hit leaves the original
-/// search in charge. The trial runs on a copy, keeping the fallback's trims intact.
+/// towards the interior of a nearby plane. The first face hit still determines the exterior.
+/// A missed or ambiguous ray leaves the original search in charge.
 fn exterior_from_planar_face(
     k: &Kernel,
     b: &mut Brep,
@@ -491,6 +495,7 @@ fn exterior_from_planar_face(
         }
     }
 
+    let axes = [Vec3::X, Vec3::Y, Vec3::Z];
     let mut best = None;
     // Look only near the outside of the box so the witness ray is short.
     // These limits affect the choice of ray, never the region classification.
@@ -505,20 +510,17 @@ fn exterior_from_planar_face(
         let frame = plane.position();
         let normal = frame.z_axis();
         let origin = frame.origin();
-        // The support of an axis-aligned box along an arbitrary normal is
-        // the sum of the three independent coordinate supports, not the dot
-        // product of just its min and max corners. This remains valid after
-        // turning or reflecting the part.
-        for outward in [normal, -normal] {
-            let min = bounds.min();
-            let max = bounds.max();
-            let bound = (min.x * outward.x).max(max.x * outward.x)
-                + (min.y * outward.y).max(max.y * outward.y)
-                + (min.z * outward.z).max(max.z * outward.z);
-            let gap = (bound - origin.dot(outward)).abs();
-            if gap < closest {
-                closest = gap;
-                best = Some((face, bound, outward));
+        for axis in axes {
+            if normal.dot(axis).abs() < 0.999_999_999_999 {
+                continue;
+            }
+            for outward in [axis, -axis] {
+                let bound = bounds.max().dot(outward).max(bounds.min().dot(outward));
+                let gap = (bound - origin.dot(outward)).abs();
+                if gap < closest {
+                    closest = gap;
+                    best = Some((face, bound, outward));
+                }
             }
         }
     }
@@ -621,37 +623,14 @@ fn fire_straight_at(
     if start.dot(outward) <= bound + tolerance {
         return Ok(None);
     }
-<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
     crate::error::native_failure(query.ray_fire_live(
-||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
-    let hit = crate::error::native_failure(query.ray_fire_live(
-=======
-    // A failed witness must not create trims in the body the fallback reads.
-    let mut copy = b.clone_standing_for_self()?;
-    let query = BrepQuery::new(query.effective_identity());
-    let hit = crate::error::native_failure(query.ray_fire_live(
->>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
         k,
-        &mut copy,
+        b,
         start,
         -outward,
         tolerance,
         Some(travel + margin),
-<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
     ))
-||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
-    ))?;
-    Ok(hit
-        .filter(|hit| hit.intersection.face_object().is_some())
-        .and_then(|hit| hit.region)
-        .filter(|region| regions.contains(region)))
-=======
-    ))?;
-    Ok(hit
-        .filter(|hit| hit.intersection.face_object() == Some(EntityRef::Face(face)))
-        .and_then(|hit| hit.region)
-        .filter(|region| regions.contains(region)))
->>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
 }
 
 fn brep_regions(b: &Brep) -> Result<Vec<RegionId>> {
@@ -4460,7 +4439,7 @@ mod tests {
 
     /// A box has one bounded interior and one exterior. Turning it preserves
     /// them: a ray from beyond its box support to a face's interior first meets
-    /// that face from the exterior. The old witness only considered normals
+    /// that face from the exterior. The restricted witness only considered normals
     /// parallel to world axes, so it found nothing for either turned row. The
     /// unturned box is the unchanged neighbour. The sphere test below preserves
     /// the no-planar-witness route.
@@ -4486,9 +4465,8 @@ mod tests {
             let query = BrepQuery::of_brep(&b);
             let bounds =
                 qbrep::calculate_bounding_box(&k, &mut b, BoundingBoxOptions::default()).unwrap();
-            let regions = brep_regions(&b).unwrap();
             assert_eq!(
-                exterior_from_planar_face(&k, &mut b, &query, &bounds, &regions).unwrap(),
+                region_before_a_flat_face(&k, &query, &b, &bounds).unwrap(),
                 outside,
                 "turn={sign}"
             );

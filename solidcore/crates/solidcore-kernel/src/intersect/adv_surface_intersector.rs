@@ -842,12 +842,18 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
             // loop that is not a single point within tolerance, or an arc of a
             // crossing that is proved to be one ([`side_arcs`])
             let mut proved_crossing = None;
+            let mut proved_circle = false;
             let mut keep_curve = if !low_angle_start || self.probation_loop_is_large()? {
                 true
             } else {
-<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
                 match side_arcs::find(k, &self.base, &out.curves_3d, &mut drop_caches)? {
-                    side_arcs::Found::Nothing => {}
+                    side_arcs::Found::Nothing => {
+                        proved_circle = match side_arcs::prove_circle_crossing(k, &self.base) {
+                            Err(e) if e.is_unported_or_cancelled() => return Err(e),
+                            Err(_) => false,
+                            Ok(proved) => proved,
+                        };
+                    }
                     // (dropped, as a trace that is not proved)
                     side_arcs::Found::Lost(_) if !k.caches.side_pieces.are_joined() => {}
                     side_arcs::Found::Lost(place) => {
@@ -856,86 +862,19 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                     side_arcs::Found::Arc(arc, place) => {
                         side_arcs::take_as_trace(&mut self.base, arc);
                         proved_crossing = Some((place, side_arcs::samples(&self.base)?));
-||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
-                // `Err`: not proved, so the trace is dropped, as without this
-                let mut proved_arc = || -> Result<Option<Vec<_>>> {
-                    let Some(side) = side_arcs::prove(k, &self.base)? else {
-                        return Ok(None);
-                    };
-                    let known = self.base.is_point_on_curve_cached(
-                        k,
-                        side.found_at(k)?,
-                        &out.curves_3d,
-                        None,
-                        &mut drop_caches,
-                    )?;
-                    if known {
-                        return Ok(None);
-=======
-                // `Err`: not proved, so the trace is dropped, as without this
-                let mut proved_arc = || -> Result<bool> {
-                    if side_arcs::prove_circle_crossing(k, &self.base)? {
-                        return Ok(true);
                     }
-                    let Some(side) = side_arcs::prove(k, &self.base)? else {
-                        return Ok(false);
-                    };
-                    let known = self.base.is_point_on_curve_cached(
-                        k,
-                        side.found_at(k)?,
-                        &out.curves_3d,
-                        None,
-                        &mut drop_caches,
-                    )?;
-                    if known {
-                        return Ok(false);
->>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
-                    }
-<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
                 }
-                proved_crossing.is_some()
-||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
-                    let Some(arc) = side.arc(k)? else {
-                        return Ok(None);
-                    };
-                    let known = side.is_among(k, &arc, &out.curves_3d, &mut drop_caches)?;
-                    Ok((!known).then_some(arc))
-                };
-                let arc = match proved_arc() {
-                    Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                    Err(_) => None,
-                    Ok(arc) => arc,
-                };
-                if let Some(arc) = arc {
-                    side_arcs::take_as_trace(&mut self.base, arc);
-                    proved_crossing = true;
-                }
-                proved_crossing
-=======
-                    let Some(arc) = side.arc(k)? else {
-                        return Ok(false);
-                    };
-                    let known = side.is_among(k, &arc, &out.curves_3d, &mut drop_caches)?;
-                    if known {
-                        return Ok(false);
-                    }
-                    side_arcs::take_as_trace(&mut self.base, arc);
-                    Ok(true)
-                };
-                proved_crossing = match proved_arc() {
-                    Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                    Err(_) => false,
-                    Ok(proved) => proved,
-                };
-                proved_crossing
->>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
+                proved_crossing.is_some() || proved_circle
             };
 
             // turn m_vCurvePoints into an intersection curve
             let num_curves = out.curves_3d.len();
             match flush_curve(k, &mut self.base, out) {
                 // an arc no curve can be made of is dropped like one that is not proved
-                Err(e) if proved_crossing.is_some() && !e.is_unported_or_cancelled() => {
+                Err(e)
+                    if (proved_crossing.is_some() || proved_circle)
+                        && !e.is_unported_or_cancelled() =>
+                {
                     keep_curve = false;
                 }
                 flushed => flushed?,
@@ -944,6 +883,11 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
 
             // the surfaces change sides across a proved crossing, whatever the angle at its
             // first point says
+            if proved_circle && keep_curve && out.curves_3d.len() > num_curves {
+                if let Some(t @ TsectCurveType::Tangent) = out.curve_types.last_mut() {
+                    *t = TsectCurveType::NearTangent;
+                }
+            }
             if let Some(crossing) = proved_crossing {
                 if keep_curve && out.curves_3d.len() > num_curves {
                     if let Some(t @ TsectCurveType::Tangent) = out.curve_types.last_mut() {

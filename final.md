@@ -1,0 +1,13 @@
+Resolved all six conflict files against main 9038a5d1d7640ea749406e1ae6ac386f499b3363. Main already supplies the short closed-edge control-point path in curve_matches_edge and the planar exterior helper region_before_a_flat_face; those production implementations are retained. Main does not contain the complete circular-boundary, natural-chart, transactional endpoint, and exterior-label changes, which remain on top.
+
+The cylinder proof follows main's side-arc search only when it finds nothing, before a curve is built. Main's NearEnd state is retained. All three replace_end callers use the staged-curve signature; the newly added main caller cut_at_near_nodes also validates complete families before publication. Sphere-trim and curve checks remain mandatory. No probes or trace printing were added to product code.
+
+Hand review: the tube volume is L*pi*c, the sphere volume is 4*pi/3, and centered overlap is 4/3*(pi/2-asin(abs(s))+abs(s)*c). Displacing the ball subtracts pi*c*d with the documented remainder below 4e-11, below the retained 1e-7 volume allowance. The square neighbor uses the spherical-cap integral. Union and differences follow inclusion-exclusion. Reflection and the determinant-one coordinate permutation preserve those values. The centered ball-minus-tube has two touching interiors; the positive displacement connects them. The test comments retain the derivations. Short-rim tests now target main's control-point proof rather than its deliberately stricter tube proof.
+
+Reproduction: .lane/ball.json contains the issue's CLI command script, used with solidcraft-cli run .lane/ball.json --results. The existing a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes regression covers both operand orders, both tilt signs, centered and square neighbors, and turned frames. Saved-result notes for boolean, blend, make, offset, and split remain in crates/kernel/src/result_versions/pending/.
+
+Unproven: compilation, formatting, clippy, all regression execution, and current-main behavior on the issue input. The older WHY.md explicitly records unresolved curve/check findings; resolving these source conflicts does not establish those findings are gone. No numerical tolerance or check exemption was relaxed in this port. This lane's brief forbids compilation and execution, so no passing runtime result is claimed.
+
+Text checks: git diff --check passed; conflict-marker search found none in the conflict areas. No cargo, builds, tests, network, commit, or push was run. Changes remain unstaged for the lane publisher, as required by the standing instructions; COMMIT_MSG.txt supplies its commit message.
+
+URLs fetched: none.

@@ -1037,16 +1037,13 @@ impl SurfaceIntersector<'_> {
     pub fn flush_curve(&mut self, k: &Kernel, out: &mut TsectCurves) -> Result<()> {
         // take (and clear) the curve points
         let ids = core::mem::take(&mut self.curve_points);
-        let mut pnts = ids
+        let pnts = ids
             .iter()
             .map(|&id| self.point(id).cloned())
             .collect::<Result<Vec<_>>>()?;
 
-<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
-        let pnts = self.close_ring_at_its_side(k, pnts)?;
+        let mut pnts = self.close_ring_at_its_side(k, pnts)?;
 
-||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
-=======
         // Several one-sided jets can end at the same station, on different
         // images of a seam. Align all of them to the next distinct station before
         // comparing them or constructing spans. An immediate neighbour can itself
@@ -1073,7 +1070,6 @@ impl SurfaceIntersector<'_> {
             same
         });
 
->>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
         let lone_start_on_found_curve = self.lone_start_on_found_curve.take();
 
         // check no points to flush.

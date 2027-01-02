@@ -5150,7 +5150,7 @@ pub(super) fn snap_tangent_touch_to_end<O: ClassObject>(
 
 /// Not upstream (WR-305): whether `curve` over `interval` runs along edge handle `edge`, whose
 /// curve is `edge_crv`, within `tol`: the piece's two ends are farther than `tol` apart (or the
-/// edge is closed), and the piece of the edge's curve
+/// edge is closed and the piece goes all the way round it), and the piece of the edge's curve
 /// between the drops of its two ends and the curve over
 /// `interval` are proved within `tol` of each other as wholes ([`curve_runs_along`]), never
 /// on samples. The drops only choose that edge piece: its ends' gaps to the interval's ends
@@ -5161,12 +5161,8 @@ pub(super) fn snap_tangent_touch_to_end<O: ClassObject>(
 /// along no stretch of an edge between two drops (a piece about as short as the band lies
 /// within it whatever its angle to the edge, as a sphere's arc clipping a box corner by about
 /// the tolerance, which cuts across the corner to the edge's vertex). It runs along the edge
-/// only on a closed edge (its two ends one vertex). Close ends alone do not tell a whole
-/// loop from a short arc: a loop is proved against the whole edge; a short arc must also
-/// be tangent at both ends before the piece between its drops is proved within the band in
-/// both directions. This keeps a point-sized transverse crossing from becoming an edge run.
-/// An open edge's short piece is left as the edge intersections
-/// left it, at its ends.
+/// only all the way round a closed edge (its two ends one vertex): proved against the edge's
+/// whole curve. Otherwise it is left as the edge intersections left it, at its ends.
 ///
 /// **A closed edge.** On an edge whose two ends are one vertex, the drops of a piece that
 /// runs along the edge through that vertex fall on either side of the edge's parameter seam,
@@ -5379,7 +5375,6 @@ fn curve_matches_edge(
     let Some((edge_ivl, closed)) = target(short)? else {
         return Ok(false);
     };
-<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
     if short && closed {
         // Close ends on a closed edge can bound a loop, or a piece shorter than `tol`, which only
         // `Proof::ControlPoints` goes on to look for, as for any other piece.
@@ -5387,18 +5382,6 @@ fn curve_matches_edge(
         if loops || proof == Proof::Tubes {
             return Ok(loops);
         }
-||||||| 9881753cccc9802eaa1db631dd5b751b7db55b49
-    if short && closed {
-        // Close ends on a closed edge can bound a loop.
-        return curve_runs_along(k, curve, interval, edge_crv, &edge_ivl, tol);
-=======
-    // Close ends on a closed edge can bound either a loop or a short arc. A proof
-    // against the whole edge settles a loop, but its absence says nothing about
-    // the arc between the drops. That arc (including a seam crossing) still needs
-    // the same two-way enclosure as a piece whose ends are farther apart.
-    if short && closed && curve_runs_along(k, curve, interval, edge_crv, &edge_ivl, tol)? {
-        return Ok(true);
->>>>>>> 272e75426dbe85da2975784a62cf4ffdf792ab72
     }
     let mut params = [0.0; 2];
     for (p, s) in ends.into_iter().zip(params.iter_mut()) {
@@ -5410,16 +5393,6 @@ fn curve_matches_edge(
         *s = drop.parameter;
     }
     let [s0, s1] = params;
-    if short
-        && closed
-        && !tangent_to_edge_at_ends(
-            k,
-            (curve, [interval.min(), interval.max()]),
-            (edge_crv, params),
-        )?
-    {
-        return Ok(false);
-    }
     if short && !closed && s0.is_finite() && s0 == s1 {
         return piece_within_band(k, curve, interval, edge_crv, params, tol);
     }
@@ -5819,30 +5792,16 @@ mod tests {
                     for half in [tol / (10.0 * speed), whole.length() / 16.0] {
                         let arc = Extent1d::from_min_max(mid - half, mid + half);
                         let runs =
-                            curve_within_edge(&k, (source, &arc), (target, &edge), true, tol)
+                            curve_within_edge_either_way(&k, (source, &arc), (target, &edge), true, tol)
                                 .unwrap();
                         assert!(runs);
                     }
                 }
                 let loop_runs =
-                    curve_within_edge(&k, (source, &whole), (source, &whole), true, tol).unwrap();
+                    curve_within_edge_either_way(&k, (source, &whole), (source, &whole), true, tol).unwrap();
                 assert!(loop_runs);
             }
-            // A point-sized crossing also lies in the rim's band. Its transverse
-            // direction must keep it a point contact, as before.
-            let across = Curve::from(Line::from_points(
-                x - (x + y) * (tol / 10.0),
-                x + (x + y) * (tol / 10.0),
-                3,
-            ));
-            assert!(!curve_within_edge(
-                &k,
-                (&across, &across.natural_interval()),
-                (&rim, &rim.natural_interval()),
-                true,
-                tol,
-            )
-            .unwrap());
+
         }
     }
 

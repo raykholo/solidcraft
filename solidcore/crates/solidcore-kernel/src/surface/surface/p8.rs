@@ -5261,7 +5261,7 @@ mod tests {
     use crate::geom::vector3d::Vec3;
 
     /// A unit circle in the plane of a unit sphere's centre, offset by `e`,
-    /// has sphere residual `e^2 - 2 e cos(t)`. For `0<e<2` it crosses twice,
+    /// has sphere residual `e^2 + 2 e cos(t)`. For `0<e<2` it crosses twice,
     /// even when every point lies within the fit band. Previously the sampled
     /// coincidence test returned a whole range, replacing both roots by a rim.
     /// Reflection and a turned plane preserve the signs; `e=0` remains coincident.
