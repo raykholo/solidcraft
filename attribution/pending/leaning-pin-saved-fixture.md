@@ -1,0 +1,1 @@
+| `crates/engine/src/tests/fixtures/leaning-pin-clipped-by-its-end-0.80.0.sc` | SolidCraft | made for the test, not from anyone's model: a 40 mm long block with a low step, a square pin leaning on the step, and a 5.33 mm round on the step's edge, saved by SolidCraft 0.80.0 | MIT OR Apache-2.0 |
