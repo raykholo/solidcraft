@@ -2717,26 +2717,28 @@ pub(crate) fn was_stopped(_e: &KernelError) -> bool {
 /// `onto`: the sheet the extension has to come down on, where only that is of use ([`Landing`]).
 fn up_to(body: &Body, at: &[Vec3], picked: &[(usize, usize)], tool: &SplitTool, mode: ExtendMode, onto: Option<&Body>) -> Result<Body> {
     let longest = body.size().max(1e-6) * REACH;
-<<<<<<< 9038a5d1d7640ea749406e1ae6ac386f499b3363
     let longest = onto.map_or(Ok(longest), |sheet| Ok::<_, KernelError>(longest.min(past_all_of(body, at, sheet)?)))?;
-||||||| 62b6b0cbaf1e1314452c937113e518f3e61653fb
-=======
+    // Only the closing gap needs a new construction; all earlier crossings keep the search below.
     // A constant-distance plane crossing is an exact stopping event. Constructing a full-turn
     // trial first joins its far end to the sheet's other edge; trimming that closed trial can
     // then keep a second piece beyond the plane. Let the kernel find the first crossing while
     // the two sides are still distinct, and grow directly to it with the usual history.
     if let (ExtendMode::Natural, [(edge, _)], SplitTool::Plane(plane)) = (mode, picked, tool)
         && body.face_count() == 1
+        && onto.is_none()
     {
         let form = body.ops_body_result("the extension's plane crossing", || failed("extend", "a body has no solidcore form"))?;
         let (origin, normal) = (plane.origin, plane.normal());
         let distance = solidcore_ops::extend::distance_to_plane(&form.0, &form.1, *edge, origin.into(), normal.into())
             .map_err(|e| crate::body::ops_failure("the extension's plane crossing", e))?;
-        if let Some(distance) = distance.filter(|d| *d > body.tolerance() && *d <= longest) {
+        let room = solidcore_ops::extend::extend_room_to_a_turn(&form.0, &form.1, &[*edge])
+            .map_err(|e| crate::body::ops_failure("the extension's room to a turn", e))?;
+        if let Some(distance) = distance.filter(|d| {
+            *d > body.tolerance() && *d <= longest && room.is_some_and(|r| *d >= r.limit * (1.0 - CLOSING) && *d < r.limit)
+        }) {
             return continued(body, at, picked, distance, mode, false).map(|(out, ..)| out).map_err(KernelError::from);
         }
     }
->>>>>>> 1c23a836cde73f246cb3e95c412a84e8a9ef279f
     let first = first_length(body, body.record(), picked.iter().map(|(e, _)| *e), toward_tool(tool), longest);
     // the cut's first refusal (the target misses the extension), said where no length reaches it
     let mut missed = None;
@@ -7097,7 +7099,10 @@ mod tests {
     /// The issue's quarter cylinder, radius 20 and height 40, ends at the first plane crossing
     /// 359.865 degrees, not the second at 359.986: area 800 * 359.865 * pi / 180 =
     /// 5024.66329015 mm^2. Its mirror grows clockwise; the neighbour's first crossing at
-    /// 359.46 degrees uses 99.8 percent of the open turn and must keep its correct result.
+    /// 359.46 degrees uses (359.46 - 90) / 270 = 99.8 percent of the open turn
+    /// and must keep its correct result. The near crossing uses 269.865 / 270 = 99.95
+    /// percent. A chord at radius * cos(half the crossing separation), normal at their
+    /// midpoint, places both crossings; area is radius * height * total angle in radians.
     #[test]
     fn a_cylinder_extends_to_the_first_plane_crossing_just_before_a_full_turn() {
         for sign in [1.0, -1.0] {
