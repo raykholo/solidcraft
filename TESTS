@@ -1,0 +1,9 @@
+solidcore-ops tiny_notch
+solidcore-ops notch_rim
+solidcore-ops a_hair
+solidcore-blend fillet_corner
+solidcore-blend fillet_solver
+solidcore-blend fillet_geom
+solidcore-kernel stitch
+solidcraft-kernel-solidcore fillet
+solidcraft-engine fillet
