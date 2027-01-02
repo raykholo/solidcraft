@@ -14,7 +14,7 @@ fn geo_plane(chain: &str) -> Value {
 }
 
 fn along(chain: &str) -> Value {
-    json!({"type": "along_path", "path": {"type": "edge", "at": [0, 0, 0]}, "t": format!("{chain}.t")})
+    json!({"type": "along_path", "path": {"type": "edge", "at": [0, 0, 0]}, "t": format!("{chain}.t"), "distance": format!("{chain}.further")})
 }
 
 pub(super) fn fixtures() -> Vec<(&'static str, Value)> {
@@ -117,7 +117,7 @@ pub(super) fn fixtures() -> Vec<(&'static str, Value)> {
         ),
         (
             "frame_joint_plate",
-            json!({"type":"frame_joint_plate","joints":[{"plane":plane("jp1"),"members":[{"member":{"feature":7,"line":"l1"},"reach":"jp.member_reach"},{"member":{"feature":7,"line":"l2"}}]}],"reach":"jp.reach","fit_holes":3,"edges":"straight","thickness":"jp.thickness","sides":"one","cutback":"jp.cutback","setback":"jp.setback","lines":"two","pattern":"staggered","hole_diameter":"jp.hole_diameter","edge_distance":"jp.edge_distance","pitch":"jp.pitch","gauge":"jp.gauge","end_clearance":"jp.end_clearance"}),
+            json!({"type":"frame_joint_plate","joints":[{"plane":plane("jp1"),"members":[{"member":{"feature":7,"line":"l1"},"reach":"jp.member_reach"},{"member":{"feature":7,"line":"l2"}}]}],"reach":"jp.reach","fit_holes":3,"edges":"straight","thickness":"jp.thickness","sides":"one","cutback":"jp.cutback","setback":"jp.setback","lines":"two","pattern":"staggered","hole_diameter":"jp.hole_diameter","edge_distance":"jp.edge_distance","pitch":"jp.pitch","gauge":"jp.gauge","end_clearance":"jp.end_clearance","weld":{"prep":"bevel_top","leg":"jp.leg","angle":"jp.bevel_angle","land":"jp.land","top_chamfer":"jp.top_chamfer"},"hole_chamfer":"jp.hole_chamfer","fixing":"wood_screw","pilot_depth":"jp.pilot_depth","pilot_diameter":"jp.pilot_diameter"}),
         ),
         (
             "body_transfer",
@@ -261,7 +261,7 @@ pub(super) fn fixtures() -> Vec<(&'static str, Value)> {
         (
             "construction_plane_square_to_line",
             json!({"type": "construction_plane", "plane": {"type": "square_to_line",
-                "line": {"type": "edge", "at": [1.0, 2.0, 3.0]}, "point": {"type": "point", "p": [4.0, 5.0, 6.0]}}}),
+                "line": {"type": "edge", "at": [1.0, 2.0, 3.0]}, "point": {"type": "point", "p": [4.0, 5.0, 6.0]}, "distance": "square.distance"}}),
         ),
         ("split", json!({"type": "split", "body": "B", "plane": plane("split")})),
         ("split_line", json!({"type": "split", "body": "B", "plane": plane("split_line")})),
@@ -459,6 +459,21 @@ pub(super) fn fixtures() -> Vec<(&'static str, Value)> {
             json!({"type": "surface_rebuild", "body": "B", "faces": [o], "degree": {"u": 3, "v": 3}, "spans": {"u": 4, "v": 4},
                 "tolerance": "srebuild.tolerance", "keeps_directions": true}),
         ),
+        (
+            "surface_insert_knot",
+            json!({"type": "surface_insert_knot", "body": "B", "face": o, "direction": "u", "value": 0.5,
+                "made_on": {"degree": {"u": 1, "v": 1}, "count": {"u": 2, "v": 2}, "same_sense": true,
+                    "knots": {"u": [0.0, 0.0, 1.0, 1.0], "v": [0.0, 0.0, 1.0, 1.0]},
+                    "runs": {"u": [1.0, 0.0, 0.0], "v": [0.0, 1.0, 0.0]}}}),
+        ),
+        (
+            "surface_remove_knots",
+            json!({"type": "surface_remove_knots", "body": "B", "face": o, "knots": [{"direction": "v", "value": 0.25, "times": 2}],
+                "made_on": {"degree": {"u": 1, "v": 1}, "count": {"u": 2, "v": 4},
+                    "knots": {"u": [0.0, 0.0, 1.0, 1.0], "v": [0.0, 0.0, 0.25, 0.25, 1.0, 1.0]},
+                    "runs": {"u": [1.0, 0.0, 0.0], "v": [0.0, 1.0, 0.0]}},
+                "tolerance": "sremk.tolerance"}),
+        ),
         ("surface_convert_to_nurbs", json!({"type": "surface_convert_to_nurbs", "body": "B", "faces": [o]})),
         (
             "surface_from_net",
@@ -493,7 +508,8 @@ pub(super) fn fixtures() -> Vec<(&'static str, Value)> {
         ),
         (
             "surface_extend_law",
-            json!({"type": "surface_extend", "body": "B", "edges": [o], "distance": "extend.distance", "mode": "law", "angle": "extend.law_angle"}),
+            json!({"type": "surface_extend", "body": "B", "edges": [o], "distance": "extend.distance", "mode": "law", "angle": "extend.law_angle",
+                "face": [1, 0, 0]}),
         ),
         (
             "surface_ruled",

@@ -47,6 +47,12 @@ pub enum SurfaceDirection {
     /// The face's own normal: each point of the curve goes to its foot on the face's surface,
     /// its nearest point there.
     FaceNormal,
+    /// The X axis of the design: each point of the curve moves parallel to it to the face.
+    X,
+    /// The Y axis of the design.
+    Y,
+    /// The Z axis of the design.
+    Z,
 }
 
 impl SurfaceDirection {
@@ -286,6 +292,9 @@ pub struct TextExprs {
     pub letter_spacing: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_spacing: Option<String>,
+    /// The width of the box the text is laid out in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<String>,
     /// The words: text parameters and quoted texts joined by `+` (`Label + '-L'`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -302,7 +311,10 @@ impl TextExprs {
     /// Whether only the font family follows a parameter (position, size, angle, spacing and words
     /// are all stored literally).
     pub fn has_only_font(&self) -> bool {
-        matches!(self, Self { x: None, y: None, height: None, angle: None, letter_spacing: None, line_spacing: None, text: None, font: Some(_) })
+        matches!(
+            self,
+            Self { x: None, y: None, height: None, angle: None, letter_spacing: None, line_spacing: None, width: None, text: None, font: Some(_) }
+        )
     }
 
     /// The numeric expressions and the values they control.
@@ -314,6 +326,7 @@ impl TextExprs {
             ("Text angle", &self.angle),
             ("Text letter spacing", &self.letter_spacing),
             ("Text line spacing", &self.line_spacing),
+            ("Text width", &self.width),
         ]
         .into_iter()
         .filter_map(|(what, e)| e.as_ref().map(|e| (what, e)))
@@ -321,7 +334,7 @@ impl TextExprs {
     }
 
     pub fn list_mut(&mut self) -> Vec<&mut String> {
-        [&mut self.x, &mut self.y, &mut self.height, &mut self.angle, &mut self.letter_spacing, &mut self.line_spacing]
+        [&mut self.x, &mut self.y, &mut self.height, &mut self.angle, &mut self.letter_spacing, &mut self.line_spacing, &mut self.width]
             .into_iter()
             .filter_map(Option::as_mut)
             .collect()
@@ -2633,6 +2646,26 @@ impl Sketch {
             link.curve_edges = if keep { edges } else { Vec::new() };
         }
         Ok(update)
+    }
+
+    /// How many separate outlines link `id` holds, a hole's not counted: one for a projected face,
+    /// one for each piece of a face a cut left in several. `None` when its lines, arcs and circles
+    /// do not close, or it holds other curves.
+    pub fn link_outlines(&self, id: &str) -> Option<usize> {
+        let points = self.link_points(id);
+        let local = |p: usize| points.binary_search(&p).ok();
+        let curves: Vec<LCurve> = self
+            .link_curves(id)
+            .into_iter()
+            .map(|i| match self.curves.get(i).map(|c| &c.kind)? {
+                CurveKind::Line { a, b } => Some(LCurve::Line(local(*a)?, local(*b)?)),
+                CurveKind::Circle { c, r } => Some(LCurve::Circle(local(*c)?, *r)),
+                CurveKind::Arc { c, a, b } => Some(LCurve::Arc(local(*c)?, local(*a)?, local(*b)?)),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        let at: Vec<Vec2> = points.iter().map(|p| self.points.get(*p).map(|p| p.pos)).collect::<Option<_>>()?;
+        loops::outlines(&curves, &at)
     }
 
     /// Link `id` made again from `geom`, a fresh reading of its source, with new points and

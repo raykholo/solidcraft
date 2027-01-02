@@ -5884,6 +5884,7 @@ fn reads_placements(st: &ModelState, o: &JointOrigin) -> bool {
             | PlaneRef::TwoEdges { .. }
             | PlaneRef::AxisPoint { .. }
             | PlaneRef::ThreePoints { .. }
+            | PlaneRef::BestFit { .. }
             | PlaneRef::Tangent { .. }
             | PlaneRef::AlongPath { .. }
             | PlaneRef::Perpendicular { .. }
@@ -5908,6 +5909,7 @@ fn reads_placements(st: &ModelState, o: &JointOrigin) -> bool {
                 | GeoRef::PlacedEdge { .. }
                 | GeoRef::Plane { .. }
                 | GeoRef::ConstructPoint { .. }
+                | GeoRef::CloudPoint { .. }
                 | GeoRef::SketchPoint { .. }
                 | GeoRef::SketchPlane { .. }
                 | GeoRef::Snap { .. } => true,
@@ -6685,7 +6687,7 @@ pub mod cam;
 
 #[path = "joints_placed.rs"]
 pub(crate) mod placed;
-pub use placed::{Inside, PlacedCopy, PlacedPose, SolvedSide, both_datums, frame_snap, occurrence_worlds};
+pub use placed::{Inside, PlacedCopy, PlacedPose, SolvedSide, both_datums, frame_snap, occurrence_worlds, worlds_apart};
 
 #[path = "joints_edge.rs"]
 pub(crate) mod edge;

@@ -311,8 +311,15 @@ finds none of them as planar 3D loops; with it, it finds the loops that are flat
 
 The Sketch Palette's **Sketch Grid** option, under **More**, hides the open sketch's grid. New
 sketches start with the choice you made last, in other designs and after a restart too. A sketch
-you already have keeps its own choice. Outside a sketch, **Grid** in the view bar's **Display**
-menu decides: with it off, selecting a plane shows no grid either.
+you already have keeps its own choice. **Grid on Faces**, right below it, shows the
+grid on the face you sketch on, which hides it otherwise. Outside a sketch, **Grid** in the view bar's
+**Display** menu decides: with it off, selecting a plane shows no grid either.
+
+With **Snap** on, a point that lines up with nothing else lands on the grid, whose spacing follows
+the zoom. To keep one spacing at every zoom, switch on **Fixed snap step** under **More** and set
+the **Snap step**, say 0.5 mm: points then land on multiples of it, counted from the sketch's
+origin, and the arrows of the sketch's Move/Copy take the same step. The grid on screen stays as it
+is. The step is kept for your next sketches until you switch it off.
 
 The Sketch Palette's **Construction Geometries** option hides construction curves while you
 work. A hidden construction curve cannot be picked by a click or by a box. Nothing invisible
@@ -399,6 +406,8 @@ that names no parameter is the number it comes to. The same two commands refuse 
 not two numbers or expressions, a `height` or `angle` that is neither (or a `height` that is not positive) and an
 expression that cannot be worked out with a message, instead of drawing the text with a default; left out, they
 keep their defaults.
+Both commands return the text's `size`, the `width` and `height` of its outlines in mm, so a script can fit
+a label into a gap. A turned text is measured along its own lines, a text on a path along the sketch's X and Y.
 
 To share a font across labels, create a text parameter called `LabelFont` and set its value to
 an installed font family such as `Liberation Sans`. Choose `=LabelFont` in **Edit Text** under
@@ -423,6 +432,13 @@ The **Text** tool starts each new text with the font and height of the one place
 SolidCraft closes. To place several, choose **Apply** instead of **Done**: the text is kept, the dialog
 stays open with its settings, and the next click in the sketch places another text with the words
 selected, ready to be typed over. **Esc** ends the run and keeps the texts already applied.
+
+To lay a text out in a box, press and drag with the **Text** tool instead of clicking. The first line
+goes at the top of the box, the lines break between words to fit its width, and **Left**, **Center** and
+**Right** under **Alignment** set them inside it. A word wider than the box stays whole and sticks out.
+**Width** in **Edit Text** changes the box, or gives one to a text that has none; it takes expressions,
+and `0` takes the box away. The text takes as many lines as it needs, so the box has no height of its own.
+A text on a path has no box. In scripts it is the `width` of `sketch.text` and `sketch.edit_text`.
 
 To work on the letters' shapes themselves, right-click the text and choose **Explode Text**
 (`sketch.break_link` with the text's `link`). Its outlines stay where they are as ordinary
@@ -545,7 +561,8 @@ its menu offers:
 A projection whose source is gone keeps the last geometry it was stored with (Update
 References stores it) and says it is lost; it is never moved onto another copy of the part
 or a nearby edge. **Repair Link…** in a lost projection's menu (while its sketch is edited)
-starts a pick: the edge, face or vertex clicked next becomes its source
+starts a pick: the edge, face or vertex clicked next becomes its source, or the whole body
+clicked when the projection was made from a body
 (`sketch.repair_link {link, ref}`), keeping its curve ids and the constraints on them when the
 new geometry has the same shape. `sketch.references` lists every projection with its source,
 placements and status; `stale` means the model already shows the projection where its source
@@ -601,6 +618,12 @@ Other chains of lines and arcs, such as an L with a small fillet in its inside c
 open chain, get a sharp corner too where the offset uses up a fillet. There the arc is left
 out for good: the corner follows a new distance, but a distance that would leave the arc
 room again is refused, and the offset has to be deleted and made again.
+
+**Ends** closes an offset of an open chain, with straight lines (**Line**) or half circles
+(**Arc**) at both ends. A one-sided offset is joined to the curves you picked, a symmetric or
+two-sided one to its other side. The new curves are ordinary sketch geometry and follow the
+distance. **Open** leaves the ends as they are. With **Free endpoints**, a half circle keeps
+the two ends it joins straight across from each other; a line lets them slide.
 
 An offset's distance dimension can be made driven, as any other dimension
 (`sketch.toggle_driven`). The offset curves then stay one offset of their sources, at one
@@ -770,6 +793,9 @@ turns into the next, and carry on. They are the active component's planes, so in
 turned they turn with it. The status bar and a label beside the cursor name the plane.
 Once you have pressed Tab the plane stays as it is after each point and while you orbit, pan or
 zoom, until you press Tab again or start the tool again. In a flat sketch, and in every other tool, Tab does what it did before.
+Near the X, Y or Z line through the last point the next point snaps onto that line, and the segment
+is held along the axis. Bring the pointer to where the line meets a face and the point lands on the
+face; move on past it and the line goes through.
 
 **Fillet** rounds the corner where two 3D lines share an end point, for the bends of a tube or
 pipe path: pick the two lines and give the radius. Both lines are shortened and a 3D arc in
@@ -902,6 +928,9 @@ You can still place the text first. Before you type, a click on empty sketch spa
 text there and keeps the value box focused; a click on another point or line makes the
 dimension a distance or angle instead; Tab leaves the picks waiting for a click to place the
 text.
+
+A single point has no size. If you click a line's end instead of the line and then empty space, the
+tool says so and lets go of the point, so you can click the line itself, away from its ends, next.
 
 To keep new values in the middle, turn on **Values in the middle** under **More** in the Sketch
 Palette. The value then goes halfway between the ends of its dimension line, or halfway round an
