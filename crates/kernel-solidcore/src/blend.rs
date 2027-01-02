@@ -8637,6 +8637,14 @@ mod closing_group_tests {
     #[cfg(feature = "solidcore-attempts")]
     #[test]
     fn p42239_section_reads() {
+        #[allow(unused_imports)]
+        use super::*;
+        #[allow(unused_imports)]
+        use cad_geom::det::DetMath;
+        #[allow(unused_imports)]
+        use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
+        #[allow(unused_imports)]
+        use std::f64::consts::PI;
         struct Case {
             name: &'static str,
             axis: Vec3,
