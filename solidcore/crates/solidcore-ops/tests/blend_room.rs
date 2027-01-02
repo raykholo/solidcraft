@@ -19,7 +19,9 @@ mod common;
 #[path = "../../solidcore/tests/support/solidcraft_fixes.rs"]
 mod solidcraft_fixes;
 
+use solidcore::blend::run_out::leaning_columns;
 use solidcore::curve::curve::Curve;
+use solidcore::eval::Frame;
 use solidcore::math::det;
 use solidcore::primitive::api_curves::create_line_segment;
 use solidcore::sweep::api_brep::create_taper_extrude;
@@ -3134,6 +3136,221 @@ fn what_leans_on_a_low_step_within_a_wide_blend_goes_on_along_its_lean() {
             (got - want).abs() < 1e-7 * want,
             "{label}: {got}, not {want}"
         );
+    }
+}
+
+/// A starting cap that sticks out of the step clips the footprint, not the pin's section.
+/// Its full section must continue to the round, including the corner above the old top plane.
+///
+/// Derivation (mm and mm³): write `H = top`, `h = H-20`, `r = radius` and
+/// `F(s) = (s*sqrt(r²-s²) + r²*asin(s/r))/2`. With `KeepEdges`, the circle through
+/// `(20,20)` tangent to the top has centre `(cx,cz) = (20-d,H-r)`, where
+/// `d = sqrt(2*r*h-h²)`. The step section loses `r*d-F(d)`, so its volume is
+/// `40*(800+20*h-r*d+F(d))`.
+///
+/// Write the pin as `o+s*u+t*v+l*n`, with `n = u cross v`, `s,t in [-a,a]`
+/// and far cap `l = 8`. In the orthonormal xz frame `(u,(-u.z,u.x))`, put
+/// `p = u.x*(o.x-cx)+u.z*(o.z-cz)` and `w = -u.z*(o.x-cx)+u.x*(o.z-cz)`.
+/// The cylinder is `(p+s)²+(w-n.y*t+v.y*l)² = r²`. Its upper root is
+/// `l = (-w+n.y*t+sqrt(r²-(p+s)²))/v.y`. Integrating `8-l` over the square
+/// cancels the odd term in `t`, leaving
+/// `4*a²*(8+w/v.y)-(2*a/v.y)*(F(p+a)-F(p-a))` outside the step.
+/// These contacts lie below the far cap and between the round's rails, for both
+/// the exposed cap and its neighbour buried 1 mm deeper. The supplied decimal frame
+/// is orthonormal to rounding, far inside the 1e-5 mm³ assertion bound.
+/// A rigid turn or reflection preserves both volumes.
+///
+/// Without cap recognition the reported, turned and mirrored rows lose their
+/// leaning column (the cap normal cannot be perpendicular to its own ruling).
+/// The buried-cap row is a preservation control, exercised in the same test.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed-form oracle and test placement, not ops geometry
+fn a_leaning_pins_exposed_starting_cap_does_not_clip_its_continuation() {
+    all_fixes();
+    let top: f64 = 22.359_268_885_445_708;
+    let radius: f64 = 5.334_060_575_235_639;
+    let a: f64 = 0.339_512_381_443_393_35;
+    let u = Vec3::new(0.844_428_950_232_207_9, 0.0, -0.535_667_572_296_225_1);
+    let v = Vec3::new(
+        -0.215_086_765_244_880_18,
+        0.915_845_735_822_710_2,
+        -0.339_063_816_400_176_47,
+    );
+    let n = u.cross(v);
+    let h = top - 20.0;
+    let d = (2.0 * radius * h - h * h).sqrt();
+    let cx = 20.0 - d;
+    let cz = top - radius;
+    let integral = |s: f64| {
+        0.5 * (s * (radius * radius - s * s).sqrt() + radius * radius * det::asin(s / radius))
+    };
+    // KeepEdges: the circle is tangent at (cx, top) and passes through (20, 20).
+    // Integrating its upper arc removes radius*d - integral(d) from the step section.
+    let step_volume = 40.0 * (800.0 + 20.0 * h - radius * d + integral(d));
+    for (label, shift, turned, mirrored) in [
+        (
+            "reported pin with an exposed start cap",
+            0.0_f64,
+            false,
+            false,
+        ),
+        (
+            "the same pin with its step on another axis",
+            0.0,
+            true,
+            false,
+        ),
+        ("the same pin reflected across y", 0.0, false, true),
+        (
+            "neighbour with the start cap wholly buried",
+            -1.0,
+            false,
+            false,
+        ),
+        // two of the cap's corners are above the step, so the side between them is not at its foot
+        (
+            "the same pin higher up, one side wholly above the step",
+            0.15,
+            false,
+            false,
+        ),
+    ] {
+        let o = Vec3::new(
+            18.113_843_902_754_756,
+            -5.221_667_132_520_011,
+            22.210_749_073_614_934 + shift,
+        );
+        // In the xz frame (u, (-u.z, u.x)), the circle equation along a pin ray is
+        // (p+s)^2 + (w-n.y*t+v.y*l)^2 = radius^2, s,t in [-a,a]. The upper root
+        // is l=(-w+n.y*t+sqrt(radius^2-(p+s)^2))/v.y. Integrate 8-l over the
+        // square: the odd t term vanishes. No body measurement supplies this oracle.
+        let p = u.x * (o.x - cx) + u.z * (o.z - cz);
+        let w = -u.z * (o.x - cx) + u.x * (o.z - cz);
+        let pin_volume =
+            4.0 * a * a * (8.0 + w / v.y) - 2.0 * a / v.y * (integral(p + a) - integral(p - a));
+        let want = step_volume + pin_volume;
+        if shift == 0.0 {
+            assert!(
+                (want - 33_767.284_2).abs() < 0.000_05,
+                "{label}: oracle {want}"
+            );
+        }
+        let base = prism(
+            &[
+                (0.0, 0.0),
+                (40.0, 0.0),
+                (40.0, 20.0),
+                (20.0, 20.0),
+                (20.0, top),
+                (0.0, top),
+            ],
+            40.0,
+        );
+        base.transform(&[
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0, 0.0],
+            [0.0, 20.0, 0.0, 1.0],
+        ])
+        .unwrap_or_else(|e| panic!("{label}: step placement: {e:?}"));
+        let pin = make_box([-a, -a, 0.0], [2.0 * a, 2.0 * a, 8.0])
+            .unwrap_or_else(|e| panic!("{label}: pin: {e:?}"));
+        pin.transform(&[
+            [u.x, u.y, u.z, 0.0],
+            [v.x, v.y, v.z, 0.0],
+            [n.x, n.y, n.z, 0.0],
+            [o.x, o.y, o.z, 1.0],
+        ])
+        .unwrap_or_else(|e| panic!("{label}: pin placement: {e:?}"));
+        let body = boolean::boolean(base, pin, BooleanOp::Union)
+            .unwrap_or_else(|e| panic!("{label}: join: {e:?}"))
+            .unwrap_or_else(|| panic!("{label}: empty join"));
+        if !turned && !mirrored {
+            let above = make_box([0.0, -20.0, top], [40.0, 40.0, 20.0])
+                .unwrap_or_else(|e| panic!("{label}: layer: {e:?}"));
+            let standing = boolean::boolean(
+                body.copy()
+                    .unwrap_or_else(|e| panic!("{label}: copy: {e:?}")),
+                above,
+                BooleanOp::Intersect,
+            )
+            .unwrap_or_else(|e| panic!("{label}: standing: {e:?}"))
+            .unwrap_or_else(|| panic!("{label}: empty standing part"));
+            let (k, mut b) = kernel_copy(&standing);
+            for (frame_label, x_axis, y_axis) in [
+                ("up", [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+                ("down", [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+                ("swapped axes", [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+            ] {
+                let frame = Frame {
+                    origin: [0.0, 0.0, top],
+                    x_axis,
+                    y_axis,
+                };
+                let columns = leaning_columns(&k, &mut b, &frame, 20.0, 1e-8)
+                    .unwrap_or_else(|e| panic!("{label}, {frame_label}: columns: {e:?}"));
+                assert_eq!(columns.len(), 1, "{label}, {frame_label}");
+                let column = &columns[0];
+                let area = column
+                    .region
+                    .signed_area()
+                    .unwrap_or_else(|e| panic!("{label}, {frame_label}: section area: {e:?}"));
+                assert!(
+                    (area.value - 4.0 * a * a).abs() < 1e-10,
+                    "{label}: {area:?}"
+                );
+            }
+        }
+        let pick = if turned {
+            body.transform(&[
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("{label}: part placement: {e:?}"));
+            [top, 20.0, 0.0]
+        } else if mirrored {
+            body.transform(&[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, -1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("{label}: part reflection: {e:?}"));
+            [20.0, 0.0, top]
+        } else {
+            [20.0, 0.0, top]
+        };
+        let e = edge_at(&body, pick);
+        let options = BlendOptions {
+            edge_overflow: EdgeOverflow::KeepEdges,
+            ..BlendOptions::default()
+        };
+        blend_with(
+            &body,
+            Blend::Round,
+            &[e],
+            &[radius],
+            &[],
+            Corners::Filled,
+            options,
+        )
+        .unwrap_or_else(|e| panic!("{label}: round: {e:?}"));
+        let report = body
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{label}: check: {e:?}"));
+        assert!(report.is_valid(), "{label}: {report}");
+        assert_eq!(
+            body.solid_count()
+                .unwrap_or_else(|e| panic!("{label}: solids: {e:?}")),
+            1,
+            "{label}"
+        );
+        let got = body
+            .volume(1e-12)
+            .unwrap_or_else(|e| panic!("{label}: volume: {e:?}"));
+        assert!((got - want).abs() < 1e-5, "{label}: {got}, not {want}");
     }
 }
 

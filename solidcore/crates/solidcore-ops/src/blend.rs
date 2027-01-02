@@ -17875,6 +17875,7 @@ fn less_what_stands(
 ) -> Result<Option<Body>> {
     let mut kept = Vec::new();
     let mut slanted = Vec::new();
+    let mut result = out.copy()?;
     for (i, (p, f, footprints)) in found.iter().enumerate() {
         // the layer first, so no side of what stands is left for its column's sides to meet
         kept.push(layer_past(p, f, f.across)?);
@@ -17888,13 +17889,29 @@ fn less_what_stands(
         }
         for c in columns {
             if footprints.iter().any(|x| c.stands_on(x)) {
+                // A starting cap can cut the footprint. Carry its missing corner down to
+                // the support plane too: keeping only the old material leaves a notch there.
+                if let Some(levels) = c.fill {
+                    let below = crate::prism::extrude_in_frame(&c.frame, &c.region, levels)?;
+                    if let Some(gap) = crate::boolean::boolean(
+                        below,
+                        layer_past(p, f, f.across)?,
+                        crate::BooleanOp::Intersect,
+                    )? {
+                        let Some(filled) =
+                            crate::boolean::boolean(result, gap, crate::BooleanOp::Union)?
+                        else {
+                            return Ok(None);
+                        };
+                        result = filled;
+                    }
+                }
                 let column = crate::prism::extrude_in_frame(&c.frame, &c.region, c.levels)?;
                 slanted.push((f, column, p.tolerance));
             }
         }
     }
     // the pieces the cut took, whole: what is kept can cover the inside point, or part one
-    let mut result = out.copy()?;
     for piece in pieces {
         let mut taken = Some(piece.copy()?);
         for k in &kept {
