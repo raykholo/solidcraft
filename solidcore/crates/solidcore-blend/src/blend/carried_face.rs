@@ -22,6 +22,7 @@
 
 use crate::blend::chamfer_side::outward;
 use crate::blend::fillet_solver::p5::is_concave_edge;
+use crate::error::ignored;
 use crate::eval::Frame;
 use crate::geom::vector2d::Point2;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
@@ -996,7 +997,34 @@ pub struct Raised {
     /// low wall's top, including slots whose far side still lies inside the plate beyond the round,
     /// unlike a curved or notched top).
     pub straight_ledge_edge: bool,
+    /// The round holes that bite into the straight end of the face, in the outer boundary and so not
+    /// among its holes above.
+    pub bites: Vec<Bite>,
 }
+
+/// A round hole that bites into the straight end of a carried face ([`Raised::bites`]): it runs out
+/// through the face and through what lies past that end, so its opening is a part of the face's outer
+/// boundary and not a loop of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bite {
+    /// A point in the opening, on the face's plane.
+    pub at: Point3,
+    /// What closes it, in the frame of the face's slab: a rectangle up to the face's straight end and a
+    /// little wider than the opening elsewhere. `None` where there is no room for it on the face.
+    pub lid: Option<Region2>,
+    /// How far along the face's normal the lid goes, up to the face, as [`Raised::lid_depth`].
+    pub lid_depth: [f64; 2],
+    /// The hole as [`Raised::open_aside`] has one: the two directions of the plane square to its axis
+    /// and its circle there, one for each hole where two meet in the opening. None where a wall is no
+    /// cylinder: a blend over it can't be opened again.
+    pub columns: Vec<([Vec3; 2], Region2)>,
+    /// From where to where along the edge's line the opening takes the face's straight end away, and
+    /// how far across the line that end lies there.
+    gap: [Point2; 2],
+}
+
+/// A hole as one of [`Bite::columns`].
+type Column = ([Vec3; 2], Region2);
 
 /// The mouth of a hole in a carried face ([`raised`]).
 struct Mouth {
@@ -1355,20 +1383,41 @@ fn chain_boundary_loops(
 /// within `(tol, level)` cover the picked edge's band `[AT_THE_ENDS, 1 - AT_THE_ENDS]` in the
 /// slab's affine along-coordinate. Distinguishes a flat low wall or straight slot rim (where
 /// carrying the face on and clipping leaves a flat ridge instead of resting on the rim) from a
-/// curved or partially notched boundary (#39163).
+/// curved or partially notched boundary (#39163). Where one of `bites` takes a piece of such an edge
+/// away, the edge counts as whole: the flat ridge is there on both sides of the hole.
 fn straight_far_edge_covers_band(
     k: &Kernel,
     b: &mut Brep,
     c: &CarriedFace,
     rim: &[(EdgeId, OrientType)],
     picked: EdgeId,
-    level: f64,
+    (level, bites): (f64, &[Bite]),
 ) -> Result<bool> {
     use crate::blend::fillet_solver::p1::test_manifold_tangent_rollover;
-    use crate::error::ignored;
     let tol = b.tolerance().max(MIN_SECTION_TOL);
     let side_dir = c.across * (-c.other_side);
+    // where a point of the face lies between the slab's two ends
+    let between = |u: f64, v: f64| -> Option<f64> {
+        let from = c.ends[0] * v;
+        let to = c.length + c.ends[1] * v;
+        let span = to - from;
+        (span.abs() > tol).then(|| (u - from) / span)
+    };
     let mut spans: Vec<(f64, f64)> = Vec::new();
+    for bite in bites {
+        let inside = |p: &Point2| {
+            let d = -c.other_side * p.y;
+            d > tol && d < level
+        };
+        let [from, to] = &bite.gap;
+        if let (true, Some(a), Some(z)) = (
+            inside(from) && inside(to),
+            between(from.x, from.y),
+            between(to.x, to.y),
+        ) {
+            spans.push((a.min(z), a.max(z)));
+        }
+    }
     for &(e, _) in rim {
         if e == picked {
             continue;
@@ -1405,12 +1454,7 @@ fn straight_far_edge_covers_band(
         }
         let norm_t = |p: Point3| -> Option<f64> {
             let rel = p - c.origin;
-            let u = rel.dot(c.along);
-            let v = rel.dot(c.across);
-            let from = c.ends[0] * v;
-            let to = c.length + c.ends[1] * v;
-            let span = to - from;
-            (span.abs() > tol).then(|| (u - from) / span)
+            between(rel.dot(c.along), rel.dot(c.across))
         };
         let (Some(a), Some(z)) = (norm_t(p0), norm_t(p1)) else {
             continue;
@@ -1445,20 +1489,245 @@ fn outer_short_and_ledge(
     c: &CarriedFace,
     rim: &[(EdgeId, OrientType)],
     picked: EdgeId,
+    bites: &[Bite],
 ) -> Result<(bool, bool, bool, bool)> {
-    let mut sides = Vec::new();
-    for &side in rim {
-        let side = foot_outline(k, b, c, &[side])?;
-        sides.push(side.segs.iter().map(|s| s.point_at(0.0)).collect());
-    }
+    let sides = rim_sides(k, b, c, rim)?;
     let outline = without_bites(&sides, b.tolerance().max(MIN_SECTION_TOL));
     let [contact, level] = c.contact;
     let short = ends_short(c, &outline, contact);
     let ledge = level > 0.0 && ends_short(c, &outline, level);
     let wholly_past_ledge = level > 0.0 && wholly_short(c, &outline, level);
     let straight_ledge_edge =
-        level > 0.0 && straight_far_edge_covers_band(k, b, c, rim, picked, level)?;
+        level > 0.0 && straight_far_edge_covers_band(k, b, c, rim, picked, (level, bites))?;
     Ok((short, ledge, wholly_past_ledge, straight_ledge_edge))
+}
+
+/// The points along each edge of the loop `rim` of the face of `c`, without its end, in the frame of
+/// its slab ([`foot_outline`]).
+fn rim_sides(
+    k: &Kernel,
+    b: &Brep,
+    c: &CarriedFace,
+    rim: &[(EdgeId, OrientType)],
+) -> Result<Vec<Vec<Point2>>> {
+    let mut sides = Vec::new();
+    for &side in rim {
+        let side = foot_outline(k, b, c, &[side])?;
+        sides.push(side.segs.iter().map(|s| s.point_at(0.0)).collect());
+    }
+    Ok(sides)
+}
+
+/// The round holes that bite into the straight end of the face of `c`, whose outer loop is `rim`
+/// ([`Raised::bites`]): curved edges between two pieces of one line ([`bitten`]), all of which the face
+/// falls away at, beside walls that are cylinders or cones. Only on a side that looks away from the
+/// edge's line. `faces`: the face and the pieces of it beside it ([`run_on_in_plane`]).
+///
+/// # Errors
+/// Those of the topology, curve and surface queries.
+fn bites(
+    k: &Kernel,
+    b: &mut Brep,
+    c: &CarriedFace,
+    faces: &[FaceId],
+    rim: &[(EdgeId, OrientType)],
+) -> Result<Vec<Bite>> {
+    let tol = b.tolerance().max(MIN_SECTION_TOL);
+    let sides = rim_sides(k, b, c, rim)?;
+    let found = bitten(&sides, tol);
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    let turns = polygon_through(&sides.concat()).signed_area()?.sign();
+    let mut out = Vec::new();
+    for (line, edges) in found {
+        let rim_points = edges.iter().filter_map(|&i| sides.get(i));
+        let rim_points = rim_points.flatten().copied();
+        let Some(opening) = Opening::of(c, line, turns == Some(true), tol, rim_points) else {
+            continue;
+        };
+        let edges: Vec<(EdgeId, OrientType)> =
+            edges.iter().filter_map(|&i| rim.get(i)).copied().collect();
+        let Some(columns) = round_hole(k, b, c, faces, &edges, tol)? else {
+            continue;
+        };
+        let [u, v] = opening.middle();
+        out.push(Bite {
+            at: c.origin + c.along * u + c.across * v,
+            lid: opening.lid(c, tol).map(left_turning).transpose()?,
+            lid_depth: [-LID * c.contact[0], 0.0],
+            columns,
+            gap: opening.gap(),
+        });
+    }
+    Ok(out)
+}
+
+/// The columns of the round hole with the edges `edges` in the outer boundary of the face of `c`, as
+/// [`Bite::columns`] has them. `None` where the face does not fall away at all of these edges, or where
+/// a wall there is neither a cylinder nor a cone.
+fn round_hole(
+    k: &Kernel,
+    b: &mut Brep,
+    c: &CarriedFace,
+    faces: &[FaceId],
+    edges: &[(EdgeId, OrientType)],
+    tol: f64,
+) -> Result<Option<Vec<Column>>> {
+    let up = c.along.cross(c.across);
+    let mut found: Vec<([Vec3; 2], Point2, f64)> = Vec::new();
+    let mut cone = false;
+    for &(e, _) in edges {
+        // (an edge the face rises at is the foot of what stands beside it)
+        if is_concave_edge(k, b, e)? {
+            return Ok(None);
+        }
+        let beyond = edge::faces(b, e, None)?;
+        let Some(&wall) = beyond.iter().find(|f| !faces.contains(f)) else {
+            return Ok(None);
+        };
+        let (placement, radius) = match wall_support(k, b, wall)? {
+            Some(AnalyticSupport::Cylinder { placement, radius }) => (placement, radius),
+            Some(AnalyticSupport::Cone { .. }) => {
+                cone = true;
+                continue;
+            }
+            _ => return Ok(None),
+        };
+        let axis = placement.z_axis();
+        let axis = if axis.dot(up) < 0.0 { -axis } else { axis };
+        // square to the axis, whichever way that lies in the face
+        let Ok(x) = (c.along - axis * axis.dot(c.along))
+            .unitize()
+            .or_else(|_| (c.across - axis * axis.dot(c.across)).unitize())
+        else {
+            return Ok(None);
+        };
+        let y = axis.cross(x);
+        let d = placement.origin() - c.origin;
+        let center = Point2::new(d.dot(x), d.dot(y));
+        let known = found.iter().any(|([p, q], at, r)| {
+            p.cross(*q).cross(axis).length() <= SQUARE
+                && crate::math::det::hypot(at.x - center.x, at.y - center.y) <= tol
+                && (r - radius).abs() <= tol
+        });
+        if !known {
+            found.push(([x, y], center, radius));
+        }
+    }
+    if cone {
+        return Ok(Some(Vec::new()));
+    }
+    let columns = found.into_iter();
+    Ok(Some(
+        columns
+            .map(|(plane, center, radius)| (plane, whole_circle(center, radius)))
+            .collect(),
+    ))
+}
+
+/// What a bite takes out of a flat face, measured along the line of the straight end it is in and into
+/// the face from there, in the frame of the face's slab.
+struct Opening {
+    /// Where the line starts, its unit direction, and the unit direction into the face.
+    origin: Point2,
+    dir: Point2,
+    into: Point2,
+    /// The face's straight end, from 0 to here along the line, with the bite in it.
+    length: f64,
+    /// From where to where the opening reaches along the line, and how far into the face.
+    along: [f64; 2],
+    deep: f64,
+    /// Where it starts and ends on the line itself.
+    on_line: [f64; 2],
+}
+
+impl Opening {
+    /// The opening with the boundary `points` (from one end on the line to the other) in the end `line`
+    /// of the face of `c`, whose outer loop turns to the left where `left`. `None` where the points do
+    /// not lie within the face's own side of that line, or where that side looks towards the edge's line
+    /// and not away from it.
+    fn of(
+        c: &CarriedFace,
+        [before, after]: [Line; 2],
+        left: bool,
+        tol: f64,
+        points: impl Iterator<Item = Point2>,
+    ) -> Option<Self> {
+        let (origin, end) = (before.0, after.1);
+        let (x, y) = (end.x - origin.x, end.y - origin.y);
+        let length = crate::math::det::hypot(x, y);
+        let dir = Point2::new(x / length, y / length);
+        let into = if left {
+            Point2::new(-dir.y, dir.x)
+        } else {
+            Point2::new(dir.y, -dir.x)
+        };
+        let seen = |p: Point2| {
+            let (x, y) = (p.x - origin.x, p.y - origin.y);
+            [x * dir.x + y * dir.y, x * into.x + y * into.y]
+        };
+        let (mut along, mut deep) = ([f64::INFINITY, f64::NEG_INFINITY], 0.0_f64);
+        for p in points.chain([before.1, after.0]) {
+            let [t, s] = seen(p);
+            if s.is_nan() || s < -tol {
+                return None;
+            }
+            along = [along[0].min(t), along[1].max(t)];
+            deep = deep.max(s);
+        }
+        let away = into.y * c.other_side;
+        (length > tol && deep > tol && away > SQUARE).then(|| Self {
+            origin,
+            dir,
+            into,
+            length,
+            along,
+            deep,
+            on_line: [seen(before.1)[0], seen(after.0)[0]],
+        })
+    }
+
+    /// The point `t` along the line and `s` into the face.
+    fn at(&self, t: f64, s: f64) -> Point2 {
+        Point2::new(
+            self.origin.x + self.dir.x * t + self.into.x * s,
+            self.origin.y + self.dir.y * t + self.into.y * s,
+        )
+    }
+
+    /// Its middle.
+    fn middle(&self) -> [f64; 2] {
+        let p = self.at(0.5 * (self.along[0] + self.along[1]), 0.5 * self.deep);
+        [p.x, p.y]
+    }
+
+    /// What it takes of the line.
+    fn gap(&self) -> [Point2; 2] {
+        self.on_line.map(|t| self.at(t, 0.0))
+    }
+
+    /// The rectangle that holds it: along the line its side is the face's own end, and elsewhere it is
+    /// [`WIDER`] wider than the opening, but no more than half of what the face of `c` has there. `None`
+    /// where the face has nothing there.
+    fn lid(&self, c: &CarriedFace, tol: f64) -> Option<Loop2> {
+        let wider = WIDER * self.deep.max(self.along[1] - self.along[0]);
+        let room = [self.along[0], self.length - self.along[1]];
+        let [first, last] = room.map(|r| wider.min(0.5 * r));
+        let (from, to) = (self.along[0] - first, self.along[1] + last);
+        // how far the corners are from the edge's line
+        let off = |t: f64| -c.other_side * self.at(t, self.deep).y;
+        let below = off(from).min(off(to));
+        let deep = self.deep + wider.min(0.5 * below);
+        (first > tol && last > tol && below > tol).then(|| {
+            polygon_through(&[
+                self.at(from, 0.0),
+                self.at(to, 0.0),
+                self.at(to, deep),
+                self.at(from, deep),
+            ])
+        })
+    }
 }
 
 /// What stands up on the face of `c` and the faces it runs on into in its plane
@@ -1497,8 +1766,9 @@ pub fn raised(k: &Kernel, b: &mut Brep, c: &CarriedFace, picked: EdgeId) -> Resu
             let rim: Vec<(EdgeId, OrientType)> = uses.by_ref().take(count).collect();
             if i == 0 {
                 if faces.len() == 1 {
+                    out.bites = ignored(bites(k, b, c, &faces, &rim))?.unwrap_or_default();
                     let (short, ledge, wholly_past_ledge, straight_ledge_edge) =
-                        outer_short_and_ledge(k, b, c, &rim, picked)?;
+                        outer_short_and_ledge(k, b, c, &rim, picked, &out.bites)?;
                     out.short = short;
                     out.ledge = ledge;
                     out.wholly_past_ledge = wholly_past_ledge;
@@ -1560,8 +1830,9 @@ pub fn raised(k: &Kernel, b: &mut Brep, c: &CarriedFace, picked: EdgeId) -> Resu
             // positive signed area (`Some(true)`), whereas straddling interior loops (holes or
             // boss feet) have negative signed area (`Some(false)`).
             if outline.signed_area()?.sign() == Some(true) {
+                out.bites = ignored(bites(k, b, c, &faces, &rim))?.unwrap_or_default();
                 let (short, ledge, wholly_past_ledge, straight_ledge_edge) =
-                    outer_short_and_ledge(k, b, c, &rim, picked)?;
+                    outer_short_and_ledge(k, b, c, &rim, picked, &out.bites)?;
                 out.short = short;
                 out.ledge = ledge;
                 out.wholly_past_ledge = wholly_past_ledge;
@@ -1666,6 +1937,7 @@ pub fn raised(k: &Kernel, b: &mut Brep, c: &CarriedFace, picked: EdgeId) -> Resu
             ledge: out.ledge,
             wholly_past_ledge: out.wholly_past_ledge,
             straight_ledge_edge: out.straight_ledge_edge,
+            bites: out.bites,
             ..Raised::default()
         });
     }
@@ -2328,34 +2600,9 @@ type Line = (Point2, Point2);
 /// like any other. The wall itself is as long as its straight end, and with it a blend that stays
 /// below that end does not roll on over it.
 fn without_bites(sides: &[Vec<Point2>], tol: f64) -> Loop2 {
-    let starts = || sides.iter().filter_map(|s| s.first().copied());
-    let ends = starts().skip(1).chain(starts().take(1));
-    let off = |(a, b): Line, p: Point2| {
-        let (x, y) = (b.x - a.x, b.y - a.y);
-        let long = crate::math::det::hypot(x, y);
-        (((p.x - a.x) * y - (p.y - a.y) * x) / long).abs() <= tol
-    };
-    // each edge with the line of its ends where it is straight
-    let edges: Vec<(&Vec<Point2>, Option<Line>)> = sides
-        .iter()
-        .filter(|s| !s.is_empty())
-        .zip(starts().zip(ends))
-        .map(|(side, line)| (side, side.iter().all(|&p| off(line, p)).then_some(line)))
-        .collect();
+    let edges = with_lines(sides, tol);
     let Some(first) = edges.iter().position(|(_, line)| line.is_some()) else {
         return polygon_through(&sides.concat());
-    };
-    let along = |(a, b): Line| (b.x - a.x, b.y - a.y);
-    let one_line = |a: Line, b: Line| {
-        let ((ax, ay), (bx, by)) = (along(a), along(b));
-        let (long, short) = if ax * ax + ay * ay >= bx * bx + by * by {
-            (a, b)
-        } else {
-            (b, a)
-        };
-        // `b` goes on from where `a` ends: a face with one straight side comes round to it again
-        let on = (b.0.x - a.1.x) * ax + (b.0.y - a.1.y) * ay;
-        ax * bx + ay * by > 0.0 && on > 0.0 && off(long, short.0) && off(long, short.1)
     };
     let mut out: Vec<Point2> = Vec::new();
     let mut curved: Vec<Point2> = Vec::new();
@@ -2366,7 +2613,7 @@ fn without_bites(sides: &[Vec<Point2>], tol: f64) -> Loop2 {
             curved.extend(side.iter());
             continue;
         };
-        if before.is_none_or(|last| !one_line(last, line)) {
+        if before.is_none_or(|last| !one_line(last, line, tol)) {
             out.append(&mut curved);
         }
         curved.clear();
@@ -2376,6 +2623,114 @@ fn without_bites(sides: &[Vec<Point2>], tol: f64) -> Loop2 {
         before = Some(line);
     }
     polygon_through(&out)
+}
+
+/// The bites [`without_bites`] puts back: the straight edges before and after each, and which of `sides`
+/// lie between them.
+fn bitten(sides: &[Vec<Point2>], tol: f64) -> Vec<([Line; 2], Vec<usize>)> {
+    let edges = with_lines(sides, tol);
+    // (an edge with no points leaves the others unnumbered)
+    let first = edges.iter().position(|(_, line)| line.is_some());
+    let (Some(first), true) = (first, edges.len() == sides.len()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut curved: Vec<usize> = Vec::new();
+    let mut before = None;
+    let round = edges.iter().enumerate().cycle().skip(first);
+    for (i, (_, line)) in round.take(edges.len() + 1) {
+        let Some(line) = *line else {
+            curved.push(i);
+            continue;
+        };
+        let between = std::mem::take(&mut curved);
+        if let Some(last) = before.filter(|&last| !between.is_empty() && one_line(last, line, tol))
+        {
+            out.push(([last, line], between));
+        }
+        before = Some(line);
+    }
+    out
+}
+
+/// Whether `p` lies within `tol` of the line.
+fn on_line((a, b): Line, p: Point2, tol: f64) -> bool {
+    let (x, y) = (b.x - a.x, b.y - a.y);
+    let long = crate::math::det::hypot(x, y);
+    (((p.x - a.x) * y - (p.y - a.y) * x) / long).abs() <= tol
+}
+
+/// Whether `b` goes on along the line of `a` from where `a` ends: a face with one straight side comes
+/// round to it again.
+fn one_line(a: Line, b: Line, tol: f64) -> bool {
+    let along = |(a, b): Line| (b.x - a.x, b.y - a.y);
+    let ((ax, ay), (bx, by)) = (along(a), along(b));
+    let (long, short) = if ax * ax + ay * ay >= bx * bx + by * by {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let on = (b.0.x - a.1.x) * ax + (b.0.y - a.1.y) * ay;
+    ax * bx + ay * by > 0.0
+        && on > 0.0
+        && on_line(long, short.0, tol)
+        && on_line(long, short.1, tol)
+}
+
+/// Each of the edges `sides` of a loop, with the line of its ends where it is straight. Those with no
+/// points are left out. A piece of a curved edge cut off where the surface beside it closes can be so
+/// short that it is straight within `tol`: next to the rest of that edge it is no line ([`goes_on_bending`]).
+fn with_lines(sides: &[Vec<Point2>], tol: f64) -> Vec<(&Vec<Point2>, Option<Line>)> {
+    let starts = || sides.iter().filter_map(|s| s.first().copied());
+    let ends = starts().skip(1).chain(starts().take(1));
+    let edges: Vec<(&Vec<Point2>, Option<Line>)> = sides
+        .iter()
+        .filter(|s| !s.is_empty())
+        .zip(starts().zip(ends))
+        .map(|(side, line)| {
+            let straight = side.iter().all(|&p| on_line(line, p, tol));
+            (side, straight.then_some(line))
+        })
+        .collect();
+    let after = edges.iter().cycle().skip(1);
+    let before = edges.iter().cycle().skip(edges.len().saturating_sub(1));
+    let around = before.zip(after);
+    edges
+        .iter()
+        .zip(around)
+        .map(
+            |(&(side, line), (&(last, last_line), &(next, next_line)))| {
+                let line = line.filter(|&(a, b)| {
+                    // the points of each curved edge beside it, from where they meet
+                    let back = last.iter().rev().take(2).copied();
+                    let on = next.iter().skip(1).take(2).copied();
+                    !(last_line.is_none() && goes_on_bending((b, a), back, tol)
+                        || next_line.is_none() && goes_on_bending((a, b), on, tol))
+                });
+                (side, line)
+            },
+        )
+        .collect()
+}
+
+/// Whether the edge with the ends of `line` is too short to tell whether it is straight, beside a curved
+/// edge that goes on from its end with the points `beside`: bent as that one is there, it would still lie
+/// within twice `tol` of its line.
+fn goes_on_bending((from, at): Line, mut beside: impl Iterator<Item = Point2>, tol: f64) -> bool {
+    let (Some(p), Some(q)) = (beside.next(), beside.next()) else {
+        return false;
+    };
+    let long = |a: Point2, b: Point2| crate::math::det::hypot(b.x - a.x, b.y - a.y);
+    let (first, second, whole) = (long(at, p), long(p, q), long(at, q));
+    let turn = ((p.x - at.x) * (q.y - at.y) - (p.y - at.y) * (q.x - at.x)).abs();
+    // (that edge is straight where the two meet)
+    if turn <= SQUARE * first * whole {
+        return false;
+    }
+    // the sagitta of a chord is its square over eight radii, and the circle through the three points has
+    // the radius first * second * whole / (2 * turn)
+    let chord = long(from, at);
+    chord * chord * turn <= 8.0 * tol * first * second * whole
 }
 
 /// A closed loop of concave edges round a boss's foot on a flat face, and the slab that carries
@@ -3784,6 +4139,149 @@ mod tests {
             .map(|(a, b)| line(p(a.0, a.1), p(b.0, b.1)))
             .collect();
         assert!((area(&square) - (32.0 * 6.0 - 4.0)).abs() < 1e-9);
+    }
+
+    /// A wall 32 long and 6 high with a round bite of radius 2 about (10, 6) in its top. The bite is found
+    /// wherever the loop starts, between the two pieces of the top, and its opening runs from 8 to 12 along
+    /// the wall and 2 down. Its lid is 2 % of 4 wider to either side and below, and ends at the top. Under a
+    /// bite in the wall's foot, the edge's own side, there is none, and a square notch is no bite.
+    #[test]
+    fn a_round_hole_in_a_wall_s_top_has_a_lid_up_to_that_top() {
+        let p = Point2::new;
+        let c = CarriedFace {
+            face: FaceId::from_index(0),
+            origin: Point3::ZERO,
+            along: Vec3::new(1.0, 0.0, 0.0),
+            across: Vec3::new(0.0, 1.0, 0.0),
+            outline: [[0.0; 2]; 4],
+            length: 32.0,
+            ends: [0.0; 2],
+            depth: [-1.0, 0.0],
+            reach: 1.0,
+            contact: [8.0, 8.0],
+            // the face lies on the side of the edge where `across` points
+            other_side: -1.0,
+            other: None,
+            other_turns: None,
+            fills_past: false,
+            on_planes: false,
+            squared: false,
+            turn: None,
+        };
+        let line = |a: Point2, b: Point2| vec![a, a + (b - a) * 0.5];
+        let arc = |x: f64, y: f64, from: f64| -> Vec<Point2> {
+            let at = |i: u32| from - PI * f64::from(i) / 32.0;
+            (0..32)
+                .map(|i| {
+                    p(
+                        x + 2.0 * crate::math::det::cos(at(i)),
+                        y + 2.0 * crate::math::det::sin(at(i)),
+                    )
+                })
+                .collect()
+        };
+        let mut wall = vec![
+            line(p(0.0, 0.0), p(32.0, 0.0)),
+            line(p(32.0, 0.0), p(32.0, 6.0)),
+            line(p(32.0, 6.0), p(12.0, 6.0)),
+            arc(10.0, 6.0, 0.0),
+            line(p(8.0, 6.0), p(0.0, 6.0)),
+            line(p(0.0, 6.0), p(0.0, 0.0)),
+        ];
+        for turned in 0..wall.len() {
+            let found = bitten(&wall, 1e-6);
+            let [(ends, edges)] = found.as_slice() else {
+                panic!("{turned}: {found:?}");
+            };
+            assert_eq!(edges, &[(3 + wall.len() - turned) % wall.len()], "{turned}");
+            let points = wall[edges[0]].iter().copied();
+            let opening = Opening::of(&c, *ends, true, 1e-6, points).unwrap();
+            let lid = opening.lid(&c, 1e-6).unwrap();
+            let corners: Vec<Point2> = lid.segs.iter().map(|s| s.point_at(0.0)).collect();
+            let want = [(12.08, 6.0), (7.92, 6.0), (7.92, 3.92), (12.08, 3.92)];
+            for (at, (x, y)) in corners.iter().zip(want) {
+                let off = crate::math::det::hypot(at.x - x, at.y - y);
+                assert!(off < 1e-9, "{turned}: {corners:?}");
+            }
+            wall.rotate_left(1);
+        }
+        let foot = [
+            line(p(0.0, 0.0), p(8.0, 0.0)),
+            arc(10.0, 0.0, PI),
+            line(p(12.0, 0.0), p(32.0, 0.0)),
+            line(p(32.0, 0.0), p(16.0, 16.0)),
+            line(p(16.0, 16.0), p(0.0, 0.0)),
+        ];
+        let found = bitten(&foot, 1e-6);
+        let [(ends, edges)] = found.as_slice() else {
+            panic!("{found:?}");
+        };
+        let points = foot[edges[0]].iter().copied();
+        assert!(Opening::of(&c, *ends, true, 1e-6, points).is_none());
+        let notch = [
+            line(p(32.0, 6.0), p(12.0, 6.0)),
+            line(p(12.0, 6.0), p(12.0, 4.0)),
+            line(p(12.0, 4.0), p(8.0, 4.0)),
+            line(p(8.0, 4.0), p(8.0, 6.0)),
+            line(p(8.0, 6.0), p(0.0, 6.0)),
+            line(p(0.0, 6.0), p(0.0, 0.0)),
+            line(p(0.0, 0.0), p(32.0, 0.0)),
+            line(p(32.0, 0.0), p(32.0, 6.0)),
+        ];
+        assert!(bitten(&notch, 1e-6).is_empty());
+    }
+
+    /// The round bite of radius 2 about (10, 6) in a wall's top, its edge cut in two 0.003 from one of its
+    /// ends. That piece is straight to 6e-7, within the tolerance, and still a part of the bite. A straight
+    /// side 0.1 long next to an arc is a side of its own, and what it is in is no round bite.
+    #[test]
+    fn a_sliver_of_a_bite_s_edge_belongs_to_the_bite() {
+        let p = Point2::new;
+        let line = |a: Point2, b: Point2| vec![a, a + (b - a) * 0.5];
+        let arc = |from: f64, to: f64| -> Vec<Point2> {
+            let at = |i: u32| from + (to - from) * f64::from(i) / 32.0;
+            let on = |a: f64| {
+                let (x, y) = (crate::math::det::cos(a), crate::math::det::sin(a));
+                p(10.0 + 2.0 * x, 6.0 + 2.0 * y)
+            };
+            (0..32).map(|i| on(at(i))).collect()
+        };
+        for cut in [-0.0015, 0.0015 - PI] {
+            let mut wall = vec![
+                line(p(0.0, 0.0), p(32.0, 0.0)),
+                line(p(32.0, 0.0), p(32.0, 6.0)),
+                line(p(32.0, 6.0), p(12.0, 6.0)),
+                arc(0.0, cut),
+                arc(cut, -PI),
+                line(p(8.0, 6.0), p(0.0, 6.0)),
+                line(p(0.0, 6.0), p(0.0, 0.0)),
+            ];
+            for turned in 0..wall.len() {
+                let found = bitten(&wall, 1e-6);
+                let [(_, edges)] = found.as_slice() else {
+                    panic!("{cut}, {turned}: {found:?}");
+                };
+                let at = |i: usize| (i + wall.len() - turned) % wall.len();
+                assert_eq!(edges, &[at(3), at(4)], "{cut}, {turned}");
+                let whole = without_bites(&wall, 1e-6).signed_area().unwrap().value;
+                assert!(
+                    (whole - 32.0 * 6.0).abs() < 1e-9,
+                    "{cut}, {turned}: {whole}"
+                );
+                wall.rotate_left(1);
+            }
+        }
+        let deeper = [
+            line(p(32.0, 6.1), p(12.0, 6.1)),
+            line(p(12.0, 6.1), p(12.0, 6.0)),
+            arc(0.0, -PI),
+            line(p(8.0, 6.0), p(8.0, 6.1)),
+            line(p(8.0, 6.1), p(0.0, 6.1)),
+            line(p(0.0, 6.1), p(0.0, 0.0)),
+            line(p(0.0, 0.0), p(32.0, 0.0)),
+            line(p(32.0, 0.0), p(32.0, 6.1)),
+        ];
+        assert!(bitten(&deeper, 1e-6).is_empty());
     }
 
     /// A round of radius 2 on a floor against an upright post of radius 3, its edge where their
