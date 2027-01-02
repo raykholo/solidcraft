@@ -789,15 +789,18 @@ and version it needs and the component keeps its last bodies. A file read by a p
 read again by itself when a tab comes back; use **Update Links**. **Break Link** keeps the
 bodies and forgets both the file and the plugin.
 
-An assembly keeps each part's place relative to its own folder, so move or send the whole folder
-together. When the assembly opens and a part is not where it was, SolidCraft looks for it in the
-assembly's own folder: first at the end of the old path (`build/section/part.sc`), then by its name
-alone (`part.sc`), as when everything was downloaded into one folder. A file that still holds what
-the assembly last read is used, and the next save writes where it is. A file of the same name with
-other contents is not used by itself: the part keeps its bodies and its broken-chain badge, and
-right-clicking it in the Browser offers **Use “part.sc” from This Folder**. SolidCraft looks nowhere
-else; for a part that is somewhere else, use **Relink Source**. A linked STEP file is found the same
-way when its contents are the same.
+An assembly keeps each part's place relative to its own folder. Move or send the folder that holds
+the assembly and all its parts, not just the assembly's own when parts lie beside or above it. When
+the assembly opens and a part is not where it was, SolidCraft looks for it in the assembly's own
+folder: first at the end of the old path (`build/section/part.sc`), then by its name alone
+(`part.sc`), as when everything was downloaded into one folder. A file that still holds what the
+assembly last read is used, and the next save writes where it is. A linked STEP file is found the
+same way; a file that an importer plugin reads is not looked for.
+
+A linked design of the same name with other contents is not used by itself: the part keeps its
+bodies and its broken-chain badge, and right-clicking it in the Browser offers **Use “part.sc” from
+This Folder**. SolidCraft looks nowhere else; for a linked design that is somewhere else, use
+**Relink Source**.
 
 An assembly can be saved without the bodies of its linked parts:
 `file.save {linked_bodies: false}` (or `file.save_as`). The file then keeps each link, with its

@@ -10723,6 +10723,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A link to a network location written on Windows stays as it is on other systems, though the
+    /// same part lies beside the assembly: it isn't taken, and it isn't offered.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_windows_network_link_is_not_replaced_by_a_copy_beside_the_assembly() {
+        let dir = std::env::temp_dir().join(format!("solidcraft-link-beside-share-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (asm, part) = taken_apart(&dir, json!({}));
+        let new = dir.join("new");
+        std::fs::create_dir_all(&new).unwrap();
+        let shown = new.join("case.sc");
+        let mut disk = solidcraft_io::read_design(&asm).unwrap();
+        for link in disk.links.values_mut() {
+            link.path = r"\\server\share\plate.sc".into();
+        }
+        std::fs::write(&shown, solidcraft_io::write_design(&disk).unwrap()).unwrap();
+        std::fs::write(new.join("plate.sc"), &part).unwrap();
+        let mut s = Session::default();
+        run(&mut s, "doc.open", json!({"path": shown}));
+        let link = run(&mut s, "component.links", json!({}))["links"][0].clone();
+        assert_eq!(link["found"], false, "{link}");
+        assert!(link.get("beside").is_none(), "{link}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A part that is where the link says is used, whatever lies in the assembly's folder.
     #[test]
     fn a_linked_design_in_its_place_goes_before_a_copy_beside_the_assembly() {

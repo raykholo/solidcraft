@@ -239,16 +239,32 @@ const MAX_BESIDE_FOLDERS: usize = 8;
 pub(super) fn beside(design: Option<&str>, file: &Path) -> Vec<PathBuf> {
     let Some(base) = base_dir(design) else { return Vec::new() };
     let shown = file.to_string_lossy();
-    // A path written on Windows, met on another system, keeps its `\`.
-    let names: Vec<&str> = shown.split(['/', '\\']).filter(|name| !name.is_empty()).collect();
-    let longest = names.iter().rev().take_while(|name| win32_name(name)).take(MAX_BESIDE_FOLDERS + 1).count();
+    // Elsewhere than on Windows `\` and `:` may be part of a name. A path written on Windows that is
+    // met there is one name starting with its drive, or with the `\\` of a network location. The
+    // latter is refused on Windows, so it isn't looked for elsewhere on other systems either.
+    let on_drive = |name: &str| matches!(name.as_bytes(), [letter, b':', b'\\', ..] if letter.is_ascii_alphabetic());
+    if !cfg!(windows) && shown.split('/').any(|name| name.starts_with(r"\\")) {
+        return Vec::new();
+    }
+    let native = !cfg!(windows) && !shown.split('/').any(on_drive);
+    let mut ends: Vec<Vec<&str>> = Vec::new();
+    let mut add = |names: Vec<&str>, usable: fn(&str) -> bool| {
+        let names: Vec<&str> = names.into_iter().filter(|name| !name.is_empty()).collect();
+        let longest = names.iter().rev().take_while(|name| usable(name)).take(MAX_BESIDE_FOLDERS + 1).count();
+        for end in (1..=longest).rev().filter_map(|n| names.get(names.len().saturating_sub(n)..)) {
+            if !ends.iter().any(|known| known == end) {
+                ends.push(end.to_vec());
+            }
+        }
+    };
+    if native {
+        add(shown.split('/').collect(), |name| !matches!(name, "." | ".."));
+    }
+    if !native || shown.contains('\\') {
+        add(shown.split(['/', '\\']).collect(), win32_name);
+    }
     let missing = absolute(file);
-    (1..=longest)
-        .rev()
-        .filter_map(|n| names.get(names.len().saturating_sub(n)..))
-        .map(|end| end.iter().fold(base.clone(), |path, name| path.join(name)))
-        .filter(|path| *path != missing)
-        .collect()
+    ends.iter().map(|end| end.iter().fold(base.clone(), |path, name| path.join(name))).filter(|path| *path != missing).collect()
 }
 
 /// The first file [`beside`] names that is there, may be read and is not the design itself, and
@@ -994,6 +1010,25 @@ mod tests {
         assert_eq!(places("../build/part.sc"), ["build/part.sc", "part.sc"], "nothing above the folder");
         assert_eq!(places("/1/2/3/4/5/6/7/8/9/10/part.sc").len(), MAX_BESIDE_FOLDERS + 1);
         assert!(beside(None, Path::new("/work/part.sc")).is_empty(), "a design not saved yet has no folder");
+    }
+
+    /// Elsewhere than on Windows a name may hold `:` or `\`, and is looked for whole. A network
+    /// location written on Windows is looked for nowhere else, as on Windows, which refuses it:
+    /// neither as it is stored nor as it is once read against the design's folder.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_missing_file_keeps_its_unix_name_and_a_network_location_is_not_looked_for() {
+        let root = absolute(Path::new("beside-unix-names"));
+        let design = root.join("case.sc").to_string_lossy().into_owned();
+        let base = base_dir(Some(&design)).unwrap();
+        let places = |file: &str| {
+            beside(Some(&design), Path::new(file)).iter().map(|path| path.strip_prefix(&base).unwrap().to_path_buf()).collect::<Vec<_>>()
+        };
+        assert_eq!(places("../build/plate:rev.sc"), [Path::new("build/plate:rev.sc"), Path::new("plate:rev.sc")]);
+        assert_eq!(places("../build/plate\\rev.sc").first().unwrap(), Path::new("build/plate\\rev.sc"));
+        let share = r"\\server\share\plate.sc";
+        assert!(places(share).is_empty());
+        assert!(beside(Some(&design), &absolute(&resolve(Some(&design), share))).is_empty());
     }
 
     #[test]
