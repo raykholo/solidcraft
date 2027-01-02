@@ -2831,7 +2831,7 @@ fn a_round_rolls_over_a_low_wall_a_covered_slanted_hole_runs_out_of() {
     let middle = CoveredHole { at: [48.5, -2.94], ..block };
     let steep = CoveredHole { at: [30.0, -3.8], lean: [0.0, 0.45], radius: 1.0, boss: None };
     let first = 100.0 * rolled_over_a_low_wall(12.5, 9.0) - block.taken(12.5, 9.0);
-    assert!((first - 2812.921_164).abs() < 1e-5, "{first}");
+    assert!((first - 2_812.921_164).abs() < 1e-5, "{first}");
     for (what, r, holes) in [
         ("a block", 12.5, vec![block]),
         ("a boss", 12.5, vec![CoveredHole { boss: Some(1.6), ..block }]),
@@ -2898,4 +2898,58 @@ fn a_round_beside_a_bite_in_a_wall_high_enough_for_it_stays_as_it_was() {
         .sum();
     let want = 100.0 * r * r * (1.0 - PI / 4.0) - over;
     assert!((added - want).abs() < 1e-4, "{added} against {want}");
+}
+
+/// Five more such parts, each with what the round adds by hand: with a boss 0.8 high or a block over the
+/// mouth, holes open through the block's underside, walls 5, 9, and 12 high, and a round only 0.4 larger than
+/// its wall.
+#[test]
+fn a_round_over_a_low_wall_leaves_five_more_covered_slanted_holes_open() {
+    let hole = |at, lean, radius| CoveredHole { at, lean, radius, boss: None };
+    let boss = |x: f64, y: f64, radius: f64, high: f64| {
+        let part = json!({"base": [x, y, -1], "axis": [0, 0, 1], "radius": radius, "height": 1.0 + high, "operation": "join", "targets": ["B"]});
+        ("solid.cylinder", part, PI * radius * radius, high)
+    };
+    let block = |x: f64, y: f64, length: f64, width: f64| {
+        let part = json!({"corner": [x, y, -1], "length": length, "width": width, "height": 1.3, "operation": "join", "targets": ["B"]});
+        ("solid.box", part, length * width, 0.3)
+    };
+    for (long, high, r, hole, from, (cover, part, area, up), adds) in [
+        (100.0, 12.0, 18.3, hole([17.0, -4.74], [0.0, 0.45], 1.2), -1.0, boss(17.0, -4.29, 1.8985, 0.8), 5_560.81),
+        (40.0, 12.0, 18.2, hole([17.0, -2.18], [0.0, 0.2], 0.5), -1.0, block(15.9, -2.88, 2.2, 1.8), 2_223.11),
+        (100.0, 5.0, 7.6, hole([17.0, -3.2], [0.0, 0.45], 0.8), -1.0, block(15.24, -4.19, 3.52, 2.88), 962.95),
+        (40.0, 12.0, 16.2, hole([17.0, -2.74], [0.0, 0.2], 0.5), -40.0, boss(17.0, -2.54, 0.7982, 0.8), 1_946.76),
+        (40.0, 9.0, 9.4, hole([16.85, -5.21], [0.15, 0.45], 0.8), -40.0, boss(17.0, -4.76, 1.299, 0.3), 750.52),
+    ] {
+        let want = long * rolled_over_a_low_wall(r, high) - up * area - bore_in_a_low_wall_s_round(r, high, &hole, up);
+        assert!((want - adds).abs() < 1e-2, "{r}: {want}");
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [0, -60, -22], "length": long, "width": 72, "height": 22, "operation": "new", "body_name": "B"}));
+        run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": long, "width": 12, "height": high, "operation": "join", "targets": ["B"]}));
+        let base = [hole.at[0] + hole.lean[0] * (from + 1.0), hole.at[1] + hole.lean[1] * (from + 1.0), from];
+        let drill = json!({"base": base, "axis": hole.axis(), "radius": hole.radius, "height": 100, "operation": "cut", "targets": ["B"]});
+        run(&mut s, "solid.cylinder", drill);
+        run(&mut s, cover, part);
+        let added = foot_round_adds(&mut s, r);
+        assert!((added - want).abs() < 1e-3, "{r}: {added} against {want}");
+    }
+}
+
+/// `fillet-low-wall-covered-hole-flat-0.80.0.sc`, saved by SolidCraft 0.80.0 (`solidcraft-cli run --save`):
+/// the part above with its hole at the edge's middle, whose fillet was cut off flat at the wall's top and
+/// filled a part of the hole. Opened, it is shown as saved and said to come out differently, and Undo shows
+/// the round over the wall's top with the hole open.
+#[test]
+fn a_round_0_80_0_cut_off_flat_at_a_low_wall_s_top_says_so_when_opened() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/fillet-low-wall-covered-hole-flat-0.80.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    assert!((volume(&mut s) - 172_493.795_964).abs() < 1e-3, "as saved: {}", volume(&mut s));
+    let said = s.settle_recheck(true).join(" ");
+    assert!(said.contains("came out differently"), "{said}");
+    run(&mut s, "edit.undo", json!({}));
+    let middle = CoveredHole { at: [48.5, -2.94], ..COVERED_HOLE };
+    let before = volume(&mut low_wall_with(9.0, &middle.steps()));
+    let want = before + 100.0 * rolled_over_a_low_wall(12.5, 9.0) - middle.taken(12.5, 9.0);
+    assert!((volume(&mut s) - want).abs() < 1e-3, "{} against {want}", volume(&mut s));
 }
