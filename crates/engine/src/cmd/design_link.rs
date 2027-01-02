@@ -233,6 +233,18 @@ pub(super) fn inside_design_folder(design: Option<&str>, file: &Path) -> bool {
 /// How many folders of a missing file's path [`beside`] looks for below the design's folder.
 const MAX_BESIDE_FOLDERS: usize = 8;
 
+/// Add to `ends` the ends of a path of `names`, the longest first: as many of its last names as
+/// are `usable`, at most [`MAX_BESIDE_FOLDERS`] folders and the file's own name.
+fn add_ends<'a>(ends: &mut Vec<Vec<&'a str>>, names: impl Iterator<Item = &'a str>, usable: fn(&str) -> bool) {
+    let names: Vec<&str> = names.filter(|name| !name.is_empty()).collect();
+    let longest = names.iter().rev().take_while(|name| usable(name)).take(MAX_BESIDE_FOLDERS + 1).count();
+    for end in (1..=longest).rev().filter_map(|n| names.get(names.len().saturating_sub(n)..)) {
+        if !ends.iter().any(|known| known == end) {
+            ends.push(end.to_vec());
+        }
+    }
+}
+
 /// The files that may be the missing `file` of a design saved at `design` whose folder moved or
 /// was taken apart: the end of its path below the design's own folder, with the most folders
 /// first (`build/section/part.sc`), down to its name alone. Nothing outside that folder is named.
@@ -248,20 +260,11 @@ pub(super) fn beside(design: Option<&str>, file: &Path) -> Vec<PathBuf> {
     }
     let native = !cfg!(windows) && !shown.split('/').any(on_drive);
     let mut ends: Vec<Vec<&str>> = Vec::new();
-    let mut add = |names: Vec<&str>, usable: fn(&str) -> bool| {
-        let names: Vec<&str> = names.into_iter().filter(|name| !name.is_empty()).collect();
-        let longest = names.iter().rev().take_while(|name| usable(name)).take(MAX_BESIDE_FOLDERS + 1).count();
-        for end in (1..=longest).rev().filter_map(|n| names.get(names.len().saturating_sub(n)..)) {
-            if !ends.iter().any(|known| known == end) {
-                ends.push(end.to_vec());
-            }
-        }
-    };
     if native {
-        add(shown.split('/').collect(), |name| !matches!(name, "." | ".."));
+        add_ends(&mut ends, shown.split('/'), |name| !matches!(name, "." | ".."));
     }
     if !native || shown.contains('\\') {
-        add(shown.split(['/', '\\']).collect(), win32_name);
+        add_ends(&mut ends, shown.split(['/', '\\']), win32_name);
     }
     let missing = absolute(file);
     ends.iter().map(|end| end.iter().fold(base.clone(), |path, name| path.join(name))).filter(|path| *path != missing).collect()
