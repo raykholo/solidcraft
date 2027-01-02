@@ -1,0 +1,35 @@
+name: trace-45279d
+
+on:
+  push:
+    branches: [trace-45279d]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_RELEASE_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_OPT_LEVEL: 1
+  CARGO_PROFILE_CI_DEBUG: 0
+
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Room for the compiler
+        run: |
+          df -h / /mnt; free -g
+          for d in /mnt ""; do sudo fallocate -l 24G $d/more-swap && sudo chmod 600 $d/more-swap && sudo mkswap $d/more-swap && sudo swapon $d/more-swap && break; sudo rm -f $d/more-swap; done
+          swapon --show
+      - name: Tests
+        timeout-minutes: 240
+        if: always()
+        run: |
+          set -o pipefail
+          CARGO_BUILD_JOBS=2 cargo test --profile ci --locked -p solidcraft-engine --lib -- parameters::tests collinear 2>&1 | grep -avE '^ *(Compiling|Checking|Downloaded)|\.\.\. ok$' || echo 'ENGINE FAILED'
