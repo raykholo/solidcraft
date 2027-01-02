@@ -705,13 +705,7 @@ fn cone_pit(k: &mut Kernel, block: Brep) -> Result<Brep> {
 #[test]
 fn cylinders_keep_their_pinned_volumes() {
     let column = column_under_footprint();
-    let v = assert_pinned(
-        cylinder_boss,
-        8.0,
-        23528.165527389272,
-        23528.165493405155,
-        9,
-    );
+    let v = assert_pinned(cylinder_boss, 8.0, 23528.165527389272, 23528.16549340516, 9);
     assert_near_closed_form(v, featured_rounded(true, 8.0) + column);
     let v = assert_pinned(
         cylinder_hole,
@@ -772,6 +766,10 @@ fn prisms_keep_their_pinned_volumes() {
 /// two covers that factor. `exact` is the 70-digit reference (`pins-ref70-gk.py`, tanh-sinh at level 7,
 /// which moves each reference by at most 5.7e-45 from level 6), held here as its nearest
 /// double, whose own rounding (half an ulp) is added to the distance.
+///
+/// #3058: a trim piece the 7-point rule leaves short takes the 15-point rule before it is
+/// halved. That moves one of the pins by one last bit: the cylinder boss onto its reference's
+/// nearest double, within the same bound.
 #[test]
 fn transposed_pins_lie_within_their_sums_rounding_of_the_references() {
     // (feature, pinned volume, main's pin before WR-729, 70-digit reference, its nearest
@@ -779,7 +777,7 @@ fn transposed_pins_lie_within_their_sums_rounding_of_the_references() {
     let pins: [(Feature, f64, f64, &str, f64, usize); 2] = [
         (
             cylinder_boss,
-            23528.165493405155,
+            23528.16549340516,
             23528.165493405155,
             "23528.1654934051575356764322355",
             23528.16549340516,
