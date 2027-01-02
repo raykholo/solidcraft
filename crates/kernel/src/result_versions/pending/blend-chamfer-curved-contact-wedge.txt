@@ -1,0 +1,1 @@
+blend: a distance and a shallow angle on a curved face that fit are built at their size, no longer refused with too small a distance (#43089)
