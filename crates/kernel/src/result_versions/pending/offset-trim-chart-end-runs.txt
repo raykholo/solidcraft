@@ -1,0 +1,1 @@
+offset: keep sphere trims inside their longitude chart and validate both rebuilt intersection ends together; keep longitude and its derivative at regular near-pole sphere endpoints

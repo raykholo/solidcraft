@@ -1,0 +1,1 @@
+offset: preserve resolved circular crossings before boundary coincidence and subdivide sphere trims that reverse longitude inside the distance band
