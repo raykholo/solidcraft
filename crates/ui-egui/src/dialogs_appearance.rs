@@ -1688,7 +1688,7 @@ mod tests {
         let Kind::Appearance(k) = &h.app.dialog.as_ref().unwrap().kind else { panic!("appearance editor") };
         assert!(k.emissive.is_none(), "glow starts off");
         h.step(&json!({"click":{"handle":"dialog:Glow"}})).unwrap();
-        h.step(&json!({"click":{"handle":"dialog:widget:Glow strength"}})).unwrap();
+        h.step(&json!({"click":{"handle":"dialog:Glow strength"}})).unwrap();
         h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
         // Typing a fraction passes through zero without disabling the focused field.
         for text in ["0", ".", "5"] {
@@ -1696,7 +1696,7 @@ mod tests {
         }
         h.step(&json!({"key":"Tab"})).unwrap();
         assert_eq!(h.app.session.doc.appearances.bodies["Body1"].emissive.unwrap().strength(), 0.5);
-        h.step(&json!({"click":{"handle":"dialog:widget:Glow strength"}})).unwrap();
+        h.step(&json!({"click":{"handle":"dialog:Glow strength"}})).unwrap();
         h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
         h.step(&json!({"text":"3.25"})).unwrap();
         h.step(&json!({"key":"Tab"})).unwrap();
@@ -1769,6 +1769,7 @@ mod tests {
         let glow = h.app.session.doc.appearances.bodies["Body1"].emissive.unwrap();
         assert_eq!((glow.color(), glow.strength()), ([24, 44, 64], 1.0));
         h.app.run("config.configure", json!({"appearances":["Body1"]})).unwrap();
+        h.app.session.selection = vec![Sel::Body { name: "Body1".into() }];
         h.app.start("appearance.assign");
         h.frames(3);
         h.step(&json!({"click":{"handle":"dialog:Glow"}})).unwrap();
