@@ -1,0 +1,53 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Funnels"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "offset": 0, "name": "Neck 1"}}}
+{"method": "engine.execute", "params": {"command": "sketch.circle.center", "params": {"center": [0, 0], "radius": 14}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "offset": 40, "name": "Mouth 1"}}}
+{"method": "engine.execute", "params": {"command": "sketch.circle.center", "params": {"center": [0, 0], "radius": 34}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 14, "height": 20, "base": [0, 0, -20], "operation": "new", "body_name": "Pipe 1"}}}
+{"method": "engine.execute", "params": {"command": "solid.loft", "params": {"sections": [{"sketch": "Neck 1"}, {"sketch": "Mouth 1"}], "continuity": ["g1", "g0"], "leave": [{"strength": 0.4}, null], "operation": "new", "body_name": "Funnel 1", "name": "Strength 0.4"}}}
+{"sleep": 1}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "offset": 0, "name": "Neck 2"}}}
+{"method": "engine.execute", "params": {"command": "sketch.circle.center", "params": {"center": [90, 0], "radius": 14}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "offset": 40, "name": "Mouth 2"}}}
+{"method": "engine.execute", "params": {"command": "sketch.circle.center", "params": {"center": [90, 0], "radius": 34}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 14, "height": 20, "base": [90, 0, -20], "operation": "new", "body_name": "Pipe 2"}}}
+{"method": "engine.execute", "params": {"command": "solid.loft", "params": {"sections": [{"sketch": "Neck 2"}, {"sketch": "Mouth 2"}], "continuity": ["g1", "g0"], "leave": [null, null], "operation": "new", "body_name": "Funnel 2", "name": "Strength 1"}}}
+{"sleep": 1}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "offset": 0, "name": "Neck 3"}}}
+{"method": "engine.execute", "params": {"command": "sketch.circle.center", "params": {"center": [180, 0], "radius": 14}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "offset": 40, "name": "Mouth 3"}}}
+{"method": "engine.execute", "params": {"command": "sketch.circle.center", "params": {"center": [180, 0], "radius": 34}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 14, "height": 20, "base": [180, 0, -20], "operation": "new", "body_name": "Pipe 3"}}}
+{"method": "engine.execute", "params": {"command": "solid.loft", "params": {"sections": [{"sketch": "Neck 3"}, {"sketch": "Mouth 3"}], "continuity": ["g1", "g0"], "leave": [{"strength": 1.6}, null], "operation": "new", "body_name": "Funnel 3", "name": "Strength 1.6"}}}
+{"sleep": 1}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "front"}}
+{"sleep": 3}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/strength-1-three-shapes.png"}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.editFeature", "params": {"feature": "Strength 1.6"}}
+{"sleep": 4}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/strength-2-dialog.png"}}
+{"method": "ui.resize", "params": {"width": 1024, "height": 600}}
+{"sleep": 3}
+{"method": "ui.move", "params": {"x": 512, "y": 585}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/strength-3-dialog-small.png"}}
+{"method": "ui.key", "params": {"key": "Escape"}}
+{"sleep": 1}
