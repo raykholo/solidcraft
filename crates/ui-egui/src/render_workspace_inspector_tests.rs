@@ -27,6 +27,26 @@ fn reveal_inspector_target(h: &mut Harness, target: &str) -> egui::Rect {
     panic!("inspector target {target} is still clipped");
 }
 
+/// Selects `bodies` and opens their look in the inspector, as after an undo, which lets go of them.
+fn edit_looks_of(h: &mut Harness, bodies: &[&str]) {
+    h.app.session.selection = bodies.iter().map(|name| solidcraft_engine::Sel::Body { name: (*name).into() }).collect();
+    let selection = super::super::object_selection(&h.app);
+    super::super::selection_editor(&mut h.app, &selection);
+    h.app.run("view.render_stage", json!({"stage":"look"})).unwrap();
+    h.frames(20);
+}
+
+/// Scrolls to the Glow switch. Its handle covers only what the panel shows of it, so the strength
+/// field two rows below leads the way.
+fn reveal_glow(h: &mut Harness) -> egui::Rect {
+    let strength = crate::scenario::rect_of(&format!("dialog:scalar:{}", h.app.tr_by_id("appearance.glow_strength"))).unwrap();
+    let panel = super::super::test_panel(&h.app, "render-inspector").unwrap();
+    let body = crate::panel_runtime::egui_rect(panel.body.unwrap());
+    h.call("ui.scroll", json!({"x":body.center().x,"y":body.center().y,"delta":body.center().y - strength.center().y}));
+    h.frames(20);
+    reveal_inspector_target(h, "render:appearance:glow")
+}
+
 fn click_host_control(h: &mut Harness, bounds: solidcraft_engine::panels::LogicalRect) {
     let at = crate::panel_runtime::egui_rect(bounds).center();
     h.step(&json!({"click":[at.x, at.y]})).unwrap();
@@ -2550,7 +2570,7 @@ fn appearance_inspector_glow_edits_preserve_the_surface_and_undo() {
     h.app.run("view.render_stage", json!({"stage":"look"})).unwrap();
     h.frames(3);
     let undo = h.app.session.undo.len();
-    reveal_inspector_target(&mut h, "render:appearance:glow");
+    reveal_glow(&mut h);
     h.step(&json!({"click":{"handle":"render:appearance:glow"}})).unwrap();
     assert_eq!(h.app.session.undo.len(), undo + 1);
     let strength = format!("dialog:scalar:{}", h.app.tr_by_id("appearance.glow_strength"));
@@ -2578,10 +2598,11 @@ fn appearance_inspector_glow_edits_preserve_the_surface_and_undo() {
     assert_ne!(h.app.session.doc.appearances.bodies["Subject"].emissive, before_drag.emissive);
     h.app.run("edit.undo", json!({})).unwrap();
     assert_eq!(h.app.session.doc.appearances.bodies["Subject"], before_drag);
-    h.frames(3);
+    edit_looks_of(&mut h, &["Subject"]);
     let colour = format!("dialog:color:{}", h.app.tr_by_id("appearance.glow_colour"));
     reveal_inspector_target(&mut h, &colour);
     h.step(&json!({"click":{"handle":colour}})).unwrap();
+    h.step(&json!({"click":{"handle":"color:format:Hex"}})).unwrap();
     appearance_picker_paste(&mut h, "#27a54d");
     h.step(&json!({"key":"Enter"})).unwrap();
     h.step(&json!({"click":{"handle":colour}})).unwrap();
@@ -2591,7 +2612,7 @@ fn appearance_inspector_glow_edits_preserve_the_surface_and_undo() {
     expected.emissive = Emissive::new([39, 165, 77], 3.75).unwrap();
     assert_eq!(h.app.session.doc.appearances.bodies["Subject"], expected);
     let undo = h.app.session.undo.len();
-    reveal_inspector_target(&mut h, "render:appearance:glow");
+    reveal_glow(&mut h);
     h.step(&json!({"click":{"handle":"render:appearance:glow"}})).unwrap();
     assert_eq!(h.app.session.doc.appearances.bodies["Subject"], original);
     assert_eq!(h.app.session.undo.len(), undo + 1);
@@ -2635,10 +2656,10 @@ fn mixed_glows_are_inert_until_edited_in_a_small_inspector() {
     h.app.run("edit.undo", json!({})).unwrap();
     assert_eq!(h.app.session.doc.to_json(), before);
     h.app.run("appearance.assign", json!({"bodies":["Other"],"color":"#182c40","emissive":null})).unwrap();
-    h.frames(3);
+    edit_looks_of(&mut h, &["Subject", "Other"]);
     let before = h.app.session.doc.to_json();
     let undo = h.app.session.undo.len();
-    reveal_inspector_target(&mut h, "render:appearance:glow");
+    reveal_glow(&mut h);
     h.step(&json!({"click":{"handle":"render:appearance:glow"}})).unwrap();
     assert!(h.app.session.doc.appearances.bodies["Other"].emissive.is_some(), "a mixed checkbox sets every target on");
     assert_eq!(h.app.session.undo.len(), undo + 1);
