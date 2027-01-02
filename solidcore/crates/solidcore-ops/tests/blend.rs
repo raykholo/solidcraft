@@ -62014,3 +62014,235 @@ mod beside_earlier_round {
         }
     }
 }
+
+fn half_disc_with_seam(seam: f64, side: f64) -> Body {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp;
+
+    let circle = Curve::Arc {
+        center: [0.0; 3],
+        axis: [0.0, 0.0, 1.0],
+        reference: [1.0, 0.0, 0.0],
+        radius: 50.0,
+        start: seam,
+        end: seam + 2.0 * PI,
+    };
+    let cylinder = extrude(
+        &[circle],
+        [0.0, 0.0, 1.0],
+        75.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap_or_else(|e| panic!("seam {seam}, side {side}, cylinder: {e:?}"));
+    let bottom = if side > 0.0 { -100.0 } else { 0.0 };
+    let cutter = make_box([-100.0, bottom, -1.0], [200.0, 100.0, 77.0])
+        .unwrap_or_else(|e| panic!("seam {seam}, side {side}, box: {e:?}"));
+    boolean(cylinder, cutter, BooleanOp::Subtract)
+        .unwrap_or_else(|e| panic!("seam {seam}, side {side}, cut: {e:?}"))
+        .unwrap_or_else(|| panic!("seam {seam}, side {side}, empty cut"))
+}
+
+/// Independent volume integral for the half-disc's varying-ball envelope. Put R = 50,
+/// H = 75, b = (r1-r0)/pi and C(theta) = ((R-r)cos(theta), (R-r)sin(theta), H-r),
+/// where r = r0+b theta. In the radial plane phi, write a point below the sharp rim as
+/// P = ((R-q cos(beta))cos(phi), (R-q cos(beta))sin(phi), H-q sin(beta)).
+/// A ball covers P iff F = r²-|P-C|² >= 0. With rho = R-q cos(beta), delta = theta-phi,
+/// F = -(rho-(R-r))² - 2 rho (R-r)(1-cos(delta)) + 2 r q sin(beta) - q² sin²(beta).
+/// The first covered q solves `max_theta` F = 0; its maximizer solves
+/// b((R-r)-rho cos(delta)+q sin(beta)) - rho (R-r) sin(delta) = 0.
+/// This is the balls' envelope, rather than independent quarter-circle sections.
+///
+/// The removed volume follows by hand from the cylindrical Jacobian (R-q cos(beta))q:
+/// integral(phi=0..pi, beta=0..pi/2) [R q²/2 - cos(beta) q³/3] d beta d phi.
+/// Continue the linear law past each end on the supports, then cut on y = 0, as for an
+/// open round. The integral is independent of the seam and invariant under reflection
+/// and exchange of the two radii. Constant r gives
+/// pi [R(1-pi/4)r² - (5/6-pi/4)r³] by Pappus; the unrounded volume is R² H pi/2.
+/// Integrating circular sections of the 10-to-7.5 law alone would give
+/// (17369375/192)pi + (304375/384)pi². Maximizing F instead retains more volume:
+/// its leading correction is (5/4)(1-3/pi)[2500 log(17/16)-1175/8], about 0.264 mm³.
+/// That expansion is not an expected decimal; the oracle evaluates the full envelope.
+///
+/// This test-only quadrature evaluates that integral without kernel geometry. Substituting
+/// beta = (pi/2) sin²(t) removes the square-root endpoint behavior of q. Composite Simpson
+/// quadrature at two resolutions checks convergence; the constant case checks the closed form.
+///
+/// Its truncation error matters at this size. For constant r, at distance u from either
+/// t endpoint, q = r(1 - sqrt(pi)u + pi u²/2) + O(u³). For the transformed integrand
+/// g(t) = pi sin(t)cos(t)[R q²/2 - cos(beta)q³/3], this gives
+/// g'''(pi/2) - g'''(0) = -6 pi c(r), where
+/// c(r) = 2 R r²(pi - 1/3) + r³(-5 pi/3 + 2/9).
+/// Simpson's leading error is h⁴ times that jump / 180, h = pi/(2 N).
+/// For circular sections, after the phi integral,
+/// V(N) - V(2 N) = pi⁶ mean(c)/(512 N⁴) + O(N^-6).
+/// For the linear 10-to-7.5 law, mean(r²) = 925/12, mean(r³) = 21875/32, hence
+/// mean(c) = 630625 pi/96 - 348125/144. The envelope's slope adds less than 18 to c:
+/// expand F = 0 and `F_theta` = 0 at each endpoint, using R-r >= 40 and b² < 0.634.
+/// Thus the leading 128/256 difference is about 1.27e-4 mm³ (1.61e-4 for constant 10),
+/// already above 1e-4 without any kernel fit. At 256/512 it is sixteen times smaller,
+/// about 8e-6 mm³. This predicts the truncation error, not a certified remainder bound;
+/// the convergence and closed-form assertions below still check it independently.
+fn half_disc_envelope_volume(radii: [f64; 2], steps: u32) -> f64 {
+    let slope = (radii[1] - radii[0]) / PI;
+    let weight = |i, n| {
+        if i == 0 || i == n {
+            1.0
+        } else if i & 1 == 0 {
+            2.0
+        } else {
+            4.0
+        }
+    };
+    let mut integral = 0.0;
+    for i in 0..=steps {
+        let phi = PI * f64::from(i) / f64::from(steps);
+        let mut radial = 0.0;
+        for j in 1..steps {
+            let t = (PI / 2.0) * f64::from(j) / f64::from(steps);
+            let (st, ct) = det::sin_cos(t);
+            let beta = (PI / 2.0) * st * st;
+            let (sb, cb) = det::sin_cos(beta);
+            let r_phi = radii[0] + slope * phi;
+            let sum = sb + cb;
+            // At theta=phi the nearer sphere intersection brackets the first entry into
+            // the union. Rationalize sum-sqrt(sum²-1) to avoid cancellation.
+            let mut hi = r_phi / (sum + (sum * sum - 1.0).sqrt());
+            let mut lo = 0.0;
+            for _ in 0..48 {
+                let q = (lo + hi) * 0.5;
+                let rho = 50.0 - q * cb;
+                let mut delta = 0.0_f64;
+                // For these radii, rho >= 40 and 37 < R-r < 44 within |delta| <= pi/4.
+                // Outside that interval the transverse distance exceeds every ball radius.
+                // The stationary equation is strictly decreasing there: its derivative is
+                // -b² + 2 rho b sin(delta) - rho (R-r) cos(delta). Newton starts at 0,
+                // within 0.004 rad of its unique maximum for |b| <= 2.5/pi.
+                for _ in 0..8 {
+                    let r = r_phi + slope * delta;
+                    let a = 50.0 - r;
+                    let (sd, cd) = det::sin_cos(delta);
+                    let f = slope * (a - rho * cd + q * sb) - rho * a * sd;
+                    let df = -slope * slope + 2.0 * rho * slope * sd - rho * a * cd;
+                    delta -= f / df;
+                }
+                let r = r_phi + slope * delta;
+                let a = 50.0 - r;
+                // 1-cos(delta) = 2 sin²(delta/2), avoiding cancellation near zero.
+                let half_sin = det::sin(delta * 0.5);
+                let f = -(rho - a) * (rho - a) - 4.0 * rho * a * half_sin * half_sin
+                    + 2.0 * r * q * sb
+                    - q * q * sb * sb;
+                if f >= 0.0 {
+                    hi = q;
+                } else {
+                    lo = q;
+                }
+            }
+            let q = (lo + hi) * 0.5;
+            radial += weight(j, steps) * (25.0 * q * q - cb * q * q * q / 3.0) * PI * st * ct;
+        }
+        integral += weight(i, steps) * radial;
+    }
+    let step = PI / f64::from(steps);
+    let removed = integral * (step / 3.0) * (step / 6.0);
+    93_750.0 * PI - removed
+}
+
+/// #43016: the whole half-disc rim, including its first 0.6131 radians, is rounded. The
+/// endpoint sizes follow by hand from the ball centres: at theta = 0 they are (50-r0, 0, 75)
+/// on the top and (50, 0, 75-r0) on the wall; at pi replace 50 with -50 and r0 with r1.
+/// These sizes catch a sharp first piece independently of volume. The volume is derived
+/// in `half_disc_envelope_volume`; the constant neighbour has Pappus's closed form, and an
+/// unsplit rim must stay correct. No expected number is taken from a kernel run.
+#[test]
+fn a_variable_round_takes_the_whole_half_disc_rim_across_its_seam() {
+    use solidcore_ops::blend::fillet_variable_chain_from;
+
+    all_fixes();
+    let knots = [0.0, 0.0, 1.0, 1.0];
+    // Refine the independent oracle; its convergence check measures no fitted kernel face.
+    // See the endpoint-error derivation in `half_disc_envelope_volume`.
+    let variable_volume = half_disc_envelope_volume([10.0, 7.5], 256);
+    let refined_volume = half_disc_envelope_volume([10.0, 7.5], 512);
+    assert!(
+        (variable_volume - refined_volume).abs() < 0.0001,
+        "oracle V256 {variable_volume:.12} vs V512 {refined_volume:.12} mm³, difference {:.12}",
+        variable_volume - refined_volume
+    );
+    let constant_loss = PI * (50.0 * (1.0 - PI / 4.0) * 100.0 - (5.0 / 6.0 - PI / 4.0) * 1000.0);
+    let constant_volume = 93_750.0 * PI - constant_loss;
+    let integrated_constant = half_disc_envelope_volume([10.0, 10.0], 256);
+    assert!(
+        (integrated_constant - constant_volume).abs() < 0.0001,
+        "constant oracle V256 {integrated_constant:.12} vs Pappus {constant_volume:.12} mm³"
+    );
+    let mut refusals = Vec::new();
+    for (side, seam, radii) in [
+        (1.0, 0.6131, [10.0, 7.5]),
+        (-1.0, -0.6131, [10.0, 7.5]),
+        (1.0, -PI / 2.0, [10.0, 7.5]),
+        (1.0, 0.6131, [7.5, 10.0]),
+        (1.0, 0.6131, [10.0, 10.0]),
+    ] {
+        let row = format!("side {side}, seam {seam}, radii {radii:?}");
+        let b = half_disc_with_seam(seam, side);
+        let e = edge_at(&b, [0.0, side * 50.0, 75.0]);
+        let chain = tangent_chain(&b, None, &[e], &[], 2.0_f64.to_radians())
+            .unwrap_or_else(|e| panic!("{row}, chain: {e:?}"))
+            .members;
+        let rounded = b.copy().unwrap_or_else(|e| panic!("{row}, copy: {e:?}"));
+        let chain_result =
+            fillet_variable_chain_from(&rounded, &chain, [50.0, 0.0, 75.0], 1, &knots, &radii);
+        // The single-pick path also follows representation seams and must use the same law.
+        let pick_result = fillet_variable_from(&b, e, [50.0, 0.0, 75.0], 1, &knots, &radii);
+        // Try every orientation and both entry points even if the first one is refused.
+        for (part, result, path) in [
+            (&rounded, chain_result, "chain"),
+            (&b, pick_result, "single pick"),
+        ] {
+            if let Err(e) = result {
+                refusals.push(format!("{row}, {path}: {e:?}"));
+                continue;
+            }
+            assert!(
+                part.check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{row}, check: {e:?}"))
+                    .is_valid(),
+                "{row}"
+            );
+            let record = part
+                .to_record()
+                .unwrap_or_else(|e| panic!("{row}, record: {e:?}"))
+                .0;
+            for point in [
+                [50.0 - radii[0], 0.0, 75.0],
+                [50.0, 0.0, 75.0 - radii[0]],
+                [-50.0 + radii[1], 0.0, 75.0],
+                [-50.0, 0.0, 75.0 - radii[1]],
+            ] {
+                let point = [point[0], point[1] * side, point[2]];
+                let near = record
+                    .vertices
+                    .iter()
+                    .map(|v| v.point.iter().zip(point).map(|(a, b)| (a - b).abs()).sum::<f64>())
+                    .fold(f64::INFINITY, f64::min);
+                if near > 1e-6 {
+                    refusals.push(format!("{row}, {path}: end {point:?} is {near:e} away"));
+                }
+            }
+            let want = if radii[0] == radii[1] {
+                let r = radii[0];
+                let removed =
+                    PI * (50.0 * (1.0 - PI / 4.0) * r * r - (5.0 / 6.0 - PI / 4.0) * r * r * r);
+                93_750.0 * PI - removed
+            } else {
+                refined_volume
+            };
+            let got = volume(part);
+            refusals.push(format!("{row}, {path}: volume off by {:e}, {} faces", got - want, record.faces.len()));
+        }
+    }
+    assert!(refusals.is_empty(), "{}", refusals.join("\n"));
+}
