@@ -3363,7 +3363,7 @@ mod tests {
         let specs = solidcraft_engine_app::command_specs();
         let (commands, promoted) = super::layout("ASSEMBLE", "COMPONENTS", &specs).unwrap();
         let buttons: Vec<_> = commands.iter().take(promoted).map(|command| command.id).collect();
-        assert_eq!(buttons, ["component.create", "component.from_bodies", "component.insert_design", "solid.amalgam_tag", "solid.amalgamate"]);
+        assert_eq!(buttons, ["component.create", "component.from_bodies", "component.insert_design", "solid.amalgamate", "solid.amalgam_tag"]);
         for (command, icon) in [("solid.amalgam_tag", "amalgam_tag"), ("solid.amalgamate", "amalgamate")] {
             assert_eq!(solidcraft_engine_app::find_command(command).unwrap().icon, icon);
         }
